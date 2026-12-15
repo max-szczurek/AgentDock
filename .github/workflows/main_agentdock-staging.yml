@@ -20,8 +20,10 @@ env:
   PUBLISH_DIR: ${{ github.workspace }}/output
 
 jobs:
-  build-and-deploy:
+  build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -37,13 +39,55 @@ jobs:
       - name: Publish
         run: dotnet publish ${{ env.PROJECT }} -c Release -o "${{ env.PUBLISH_DIR }}"
 
+      - name: Package the published app
+        working-directory: ${{ env.PUBLISH_DIR }}
+        run: zip -q -r "$RUNNER_TEMP/agentdock.zip" .
+
+      - name: Upload the deployment package
+        uses: actions/upload-artifact@v4
+        with:
+          name: agentdock-staging-package
+          path: ${{ runner.temp }}/agentdock.zip
+          if-no-files-found: error
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - name: Download the deployment package
+        uses: actions/download-artifact@v4
+        with:
+          name: agentdock-staging-package
+
       - name: Azure login
         uses: azure/login@v2
         with:
-          creds: ${{ secrets.AZURE_CREDENTIALS_AGENTDOCK }}
+          client-id: ${{ vars.AGENTDOCK_AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AGENTDOCK_AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AGENTDOCK_AZURE_SUBSCRIPTION_ID }}
+
+      - name: Verify the staging target
+        run: |
+          az webapp show --resource-group AgentDock --name agentdock-staging \
+            --query "{name:name,state:state}" --output table
 
       - name: Deploy to agentdock-staging
         uses: azure/webapps-deploy@v3
         with:
           app-name: agentdock-staging
-          package: ${{ env.PUBLISH_DIR }}
+          resource-group-name: AgentDock
+          package: agentdock.zip
+
+      - name: Verify staging health
+        run: |
+          for attempt in {1..10}; do
+            if curl --fail --silent --show-error --max-time 10 \
+              https://agentdock-staging-fzeccvfrddemc5fj.eastus-01.azurewebsites.net/health; then
+              exit 0
+            fi
+            sleep 5
+          done
+          exit 1

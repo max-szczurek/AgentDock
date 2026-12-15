@@ -8,7 +8,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace AgentDock.Core.Mcp;
 
-public sealed record ToolCallContext(Guid AccountId, Guid AgentId, Guid ConversationId, Guid TurnId);
+public sealed record ToolCallContext(Guid AccountId, Guid AgentId, Guid ConversationId, Guid TurnId, HostedMcpTurn? HostedMcp = null);
 
 public sealed record ToolOutcome(
     string DisplayName, bool IsError, string Content, string Status, string? PublicError,
@@ -65,7 +65,7 @@ public sealed class ToolExecutor(AgentDockDbContext db, IConnectionService conne
             row.Kind = "Unknown";
             return await BlockAsync(row, name, "not_available", "Tool not available.", keepContent: false);
         }
-        row.Kind = tool.Kind; row.ConnectionId = tool.ConnectionId; row.UpstreamToolName = tool.UpstreamName; row.HttpToolId = tool.HttpToolId;
+        row.Kind = tool.Kind; row.ConnectionId = tool.IsHosted ? null : tool.ConnectionId; row.UpstreamToolName = tool.UpstreamName; row.HttpToolId = tool.HttpToolId;
 
         if (input != null && input is not JsonObject)
             return await BlockAsync(row, tool.DisplayName, "invalid_input", "Tool input must be a JSON object.", keepContent: false);
@@ -117,13 +117,17 @@ public sealed class ToolExecutor(AgentDockDbContext db, IConnectionService conne
 
     private async Task<ToolOutcome> RunAsync(ToolCallContext ctx, RegisteredTool tool, ToolExecution row, JsonObject args, bool isNew, bool keepContent, CancellationToken ct)
     {
-        var stillEnabled = tool.HttpToolId is { } httpId
+        if (tool.IsHosted && ctx.HostedMcp is null)
+            return await BlockAsync(row, tool.DisplayName, "connection_disabled", "Tool not available.", keepContent);
+
+        var stillEnabled = tool.IsHosted || (tool.HttpToolId is { } httpId
             ? await db.AgentHttpTools.AsNoTracking().AnyAsync(a => a.HttpToolId == httpId && a.AccountId == ctx.AccountId && a.AgentId == ctx.AgentId && a.Enabled, ct)
               && await db.HttpTools.AsNoTracking().AnyAsync(t => t.Id == httpId && t.AccountId == ctx.AccountId && t.DeletedUtc == null && t.ConnectionId == tool.ConnectionId, ct)
               && await db.Connections.AsNoTracking().AnyAsync(c => c.Id == tool.ConnectionId && c.AccountId == ctx.AccountId && c.DeletedUtc == null, ct)
             : await db.AgentConnections.AsNoTracking().AnyAsync(ac => ac.Id == tool.AgentConnectionId && ac.AccountId == ctx.AccountId && ac.AgentId == ctx.AgentId && ac.Enabled, ct)
-              && await db.Connections.AsNoTracking().AnyAsync(c => c.Id == tool.ConnectionId && c.AccountId == ctx.AccountId && c.DeletedUtc == null, ct);
-        var access = stillEnabled ? await connections.ResolveAccessAsync(ctx.AccountId, tool.ConnectionId, ct) : null;
+              && await db.Connections.AsNoTracking().AnyAsync(c => c.Id == tool.ConnectionId && c.AccountId == ctx.AccountId && c.DeletedUtc == null, ct));
+        var access = tool.IsHosted ? ctx.HostedMcp!.Access :
+            stillEnabled ? await connections.ResolveAccessAsync(ctx.AccountId, tool.ConnectionId, ct) : null;
         if (access == null)
             return await BlockAsync(row, tool.DisplayName, "connection_disabled", "Tool not available.", keepContent);
 
@@ -138,7 +142,8 @@ public sealed class ToolExecutor(AgentDockDbContext db, IConnectionService conne
         timeout.CancelAfter(TimeSpan.FromSeconds(access.TimeoutSeconds));
         try
         {
-            var res = await gateway.CallToolAsync(access, tool.UpstreamName, args, timeout.Token);
+            var scopedArgs = tool.IsHosted ? ctx.HostedMcp!.Bind(args) : args;
+            var res = await gateway.CallToolAsync(access, tool.UpstreamName, scopedArgs, timeout.Token);
             var text = res.Text.Length > MaxResultChars ? res.Text[..MaxResultChars] + $"\n[truncated {res.Text.Length - MaxResultChars} characters]" : res.Text;
             row.ResultBytes = res.Bytes;
             row.ResultPreview = text.Length > MaxPreviewChars ? text[..MaxPreviewChars] : text;

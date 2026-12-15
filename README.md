@@ -108,3 +108,25 @@ Publish with `dotnet publish AgentDock.Web -c Release` and deploy the output to 
 ## Embedding an agent
 
 On an agent's Embed page, AgentDock shows a script tag to paste before the closing `</body>` of any page on an allowed origin. The snippet contains no secrets. Chat is served from a frame with a per-agent content security policy, so a site that is not on the agent's allowed-origin list cannot embed it.
+
+### Signed-in host integration
+
+AgentDock can serve as the conversation and model backend for a signed-in application such as
+Inventory. The host renders the chat UI. Its server verifies the visitor's login and workspace
+membership before making requests to `/api/hosted-chat/v1/conversations`.
+
+Set the following on the AgentDock server:
+
+| Setting | Value |
+| --- | --- |
+| `AgentDock__HostedChat__AgentId` | UUID of an enabled agent owned by an account with a working Anthropic key. Dedicate this agent to the host integration. |
+| `AgentDock__HostedChat__HostKey` | Shared random credential of at least 32 bytes, also configured on the host server. |
+| `AgentDock__HostedChat__McpUrl` | Full HTTPS URL of the host's MCP endpoint. |
+
+Each request carries the host bearer credential and two UUID headers, `X-AgentDock-User` and
+`X-AgentDock-Workspace`. Chat history is keyed by the authenticated host's user and workspace.
+Use GET to list chats, POST to create a conversation, GET `/{id}` to read it, and POST
+`/{id}/turns` with `{"text":"..."}` to answer using its existing history. A turn also sends
+`X-AgentDock-Mcp-Token`, a short-lived bearer credential issued by the host for that user's
+workspace. AgentDock supplies the workspace as the tool's `organization` argument and exposes only
+read-only tools from the configured endpoint. The host's MCP server enforces the credential scope.

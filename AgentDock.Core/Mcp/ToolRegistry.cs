@@ -10,7 +10,7 @@ namespace AgentDock.Core.Mcp;
 public sealed record RegisteredTool(
     string ExposedName, string DisplayName, string Description, JsonObject InputSchema, string InputSchemaJson,
     Guid ConnectionId, string ConnectionName, Guid AgentConnectionId, string UpstreamName, bool RequiresConfirmation, string Kind = "Mcp",
-    Guid? HttpToolId = null, HttpToolExecution? Http = null);
+    Guid? HttpToolId = null, HttpToolExecution? Http = null, bool IsHosted = false);
 
 /// <summary>Per-turn tool set built only from DB allowlists. Anything not in here is unknown to the model and blocked at call time.</summary>
 public sealed class TurnToolRegistry

@@ -1,0 +1,103 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json.Nodes;
+using AgentDock.Core.Mcp;
+using AgentDock.Core.Outbound;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+namespace AgentDock.Tests.Integration;
+
+public partial class McpToolTests
+{
+    [TestMethod]
+    public async Task HostedChatResumesOnlyForTheSameUserAndWorkspaceAndBindsToolArguments()
+    {
+        HostMcp? mcp = null;
+        await using var env = await Env.StartAsync(services =>
+        {
+            services.RemoveAll<IMcpGateway>();
+            services.AddScoped<IMcpGateway>(sp => mcp ??= new HostMcp(sp.GetRequiredService<IOutboundHttpClientFactory>()));
+        });
+        const string hostKey = "synthetic-test-host-key-pdjf3529zfm";
+        var config = env.Factory.Services.GetRequiredService<IConfiguration>();
+        config["AgentDock:HostedChat:HostKey"] = hostKey;
+        config["AgentDock:HostedChat:AgentId"] = env.Agent.Id.ToString();
+        config["AgentDock:HostedChat:McpUrl"] = "https://inventory.example.test/mcp";
+
+        var actor = Guid.NewGuid();
+        var workspace = Guid.NewGuid();
+        const string endpoint = "/api/hosted-chat/v1/conversations";
+        HttpClient Client(Guid user, Guid org, string? key = hostKey)
+        {
+            var client = env.Factory.CreateClient(new() { AllowAutoRedirect = false, HandleCookies = false });
+            if (key is not null) client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", key);
+            client.DefaultRequestHeaders.Add("X-AgentDock-User", user.ToString());
+            client.DefaultRequestHeaders.Add("X-AgentDock-Workspace", org.ToString());
+            client.DefaultRequestHeaders.Add("X-AgentDock-Mcp-Token", "synthetic-per-turn-inventory-token");
+            return client;
+        }
+
+        using var unauthorized = Client(actor, workspace, null);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, (await unauthorized.GetAsync(endpoint)).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await RawSessionAsync(env, env.Agent.Id, workspace.ToString())).StatusCode);
+        using var first = Client(actor, workspace);
+        using var same = Client(actor, workspace);
+        using var otherWorkspace = Client(actor, Guid.NewGuid());
+        using var otherUser = Client(Guid.NewGuid(), workspace);
+
+        var create = await first.PostAsync(endpoint, null);
+        Assert.AreEqual(HttpStatusCode.Created, create.StatusCode);
+        var created = (await create.Content.ReadFromJsonAsync<JsonObject>())!;
+        var path = $"{endpoint}/{created["id"]!.GetValue<Guid>()}";
+        env.Claude.Script = CallThenAnswer("inventory__get_stock", """{"sku":"QA"}""");
+        using var turn = await first.PostAsJsonAsync(path + "/turns", new { text = "Find the QA part" });
+        Assert.AreEqual(HttpStatusCode.OK, turn.StatusCode);
+        Assert.AreEqual(workspace.ToString(), mcp!.LastArguments!["organization"]!.GetValue<string>());
+        Assert.AreEqual("QA", mcp.LastArguments["sku"]!.GetValue<string>());
+        var tool = env.Claude.Requests[0].Tools!.Single();
+        Assert.AreEqual("inventory__get_stock", tool["name"]!.GetValue<string>());
+        Assert.IsNull(tool["input_schema"]!["properties"]!["organization"]);
+        Assert.AreEqual("scoped stock result", LastToolResultText(env.Claude.Requests[1]));
+
+        var before = env.Claude.Requests.Count;
+        env.Claude.Script = (_, _) => Infrastructure.FakeClaudeGateway.Text("I remember the QA part.");
+        using var followup = await same.PostAsJsonAsync(path + "/turns", new { text = "What did I ask?" });
+        Assert.AreEqual(HttpStatusCode.OK, followup.StatusCode);
+        StringAssert.Contains(env.Claude.Requests[before].Messages[0].ToJsonString(), "Find the QA part");
+        Assert.AreEqual(1, (await same.GetFromJsonAsync<JsonArray>(endpoint))!.Count);
+        Assert.AreEqual(HttpStatusCode.OK, (await same.GetAsync(path)).StatusCode);
+        foreach (var client in new[] { otherWorkspace, otherUser })
+        {
+            Assert.AreEqual(0, (await client.GetFromJsonAsync<JsonArray>(endpoint))!.Count);
+            Assert.AreEqual(HttpStatusCode.NotFound, (await client.GetAsync(path)).StatusCode);
+            Assert.AreEqual(HttpStatusCode.NotFound, (await client.PostAsJsonAsync(path + "/turns", new { text = "Read it" })).StatusCode);
+        }
+    }
+
+    private sealed class HostMcp(IOutboundHttpClientFactory outbound) : IMcpGateway
+    {
+        private const string Schema = """
+            {"type":"object","properties":{"organization":{"type":"string"},"sku":{"type":"string"}},
+                "required":["organization","sku"]}
+            """;
+        private readonly McpGateway ordinary = new(outbound);
+        public JsonObject? LastArguments { get; private set; }
+
+        public Task<IReadOnlyList<McpToolInfo>> ListToolsAsync(ConnectionAccess access, CancellationToken ct) =>
+            access.BaseUrl.Host == "inventory.example.test" ? Task.FromResult<IReadOnlyList<McpToolInfo>>([
+                new("get_stock", "Stock", "Find stock", Schema, """{"readOnlyHint":true}"""),
+                new("delete_part", "Delete", "Delete a part", Schema, """{"readOnlyHint":false}""")
+            ]) : ordinary.ListToolsAsync(access, ct);
+
+        public Task<McpCallResult> CallToolAsync(ConnectionAccess access, string toolName, JsonObject arguments, CancellationToken ct)
+        {
+            Assert.AreEqual("Bearer synthetic-per-turn-inventory-token", access.Credential?.Value);
+            Assert.AreEqual("get_stock", toolName);
+            LastArguments = arguments;
+            return Task.FromResult(new McpCallResult(false, "scoped stock result", 19));
+        }
+    }
+}

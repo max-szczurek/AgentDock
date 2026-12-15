@@ -10,7 +10,7 @@ using Microsoft.Extensions.Logging;
 namespace AgentDock.Core.Runtime;
 
 public sealed record WidgetEvent(string Name, JsonObject Data);
-public sealed record TurnRequest(Agent Agent, VisitorSession Session, Conversation Conversation, string Text, string? ModelFamily, string? ClientIp);
+public sealed record TurnRequest(Agent Agent, VisitorSession Session, Conversation Conversation, string Text, string? ModelFamily, string? ClientIp, HostedMcpTurn? HostedMcp = null);
 public sealed record TurnRejection(int Status, string Code, string Message);
 
 public sealed class TurnHandle(Guid turnId, ChannelReader<WidgetEvent> events, CancellationTokenSource cts)
@@ -54,6 +54,7 @@ public sealed class ChatTurnService(
     AgentDock.Core.Services.ISkillService skills,
     SlidingWindowLimiter limiter,
     IToolRegistryFactory toolRegistries,
+    IMcpGateway mcp,
     IToolExecutor toolExecutor,
     IApprovalService approvals,
     IServiceScopeFactory scopes,
@@ -189,8 +190,10 @@ public sealed class ChatTurnService(
             var skillFiles = await skills.ForAgentAsync(r.Agent.AccountId, r.Agent.Id, CancellationToken.None);
             var system = InstructionAssembler.Assemble(r.Agent.SystemPrompt,
                 skillFiles.Select(f => new SkillText(f.DisplayName, f.FileName, f.Version, f.Content)).ToList(), time.GetUtcNow());
-            var toolRegistry = await toolRegistries.BuildAsync(r.Agent.AccountId, r.Agent.Id, CancellationToken.None);
-            var toolCtx = new ToolCallContext(r.Agent.AccountId, r.Agent.Id, r.Conversation.Id, turnId);
+            var toolRegistry = r.HostedMcp is { } hosted
+                ? await hosted.BuildAsync(mcp, ct)
+                : await toolRegistries.BuildAsync(r.Agent.AccountId, r.Agent.Id, ct);
+            var toolCtx = new ToolCallContext(r.Agent.AccountId, r.Agent.Id, r.Conversation.Id, turnId, r.HostedMcp);
             if (resume != null)
             {
                 var row = resume.Claim.Row!;
@@ -221,7 +224,7 @@ public sealed class ChatTurnService(
             for (var iteration = 1; iteration <= MaxIterations; iteration++)
             {
                 var history = await conversations.HistoryAsync(r.Conversation, ConversationService.DefaultHistoryChars, CancellationToken.None);
-                var searchTool = WebSearchTool.Build(r.Agent, model);
+                var searchTool = r.HostedMcp is null ? WebSearchTool.Build(r.Agent, model) : null;
                 var allTools = new List<JsonObject>();
                 if (searchTool != null) allTools.Add(searchTool);
                 allTools.AddRange(toolRegistry.ClaudeToolDefinitions());

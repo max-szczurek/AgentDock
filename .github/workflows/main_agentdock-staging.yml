@@ -4,9 +4,10 @@ on:
   push:
     branches: [main]
     paths:
-      - 'apps/AgentDock/AgentDock.Web/**'
-      - 'apps/AgentDock/AgentDock.Core/**'
-      - '.github/workflows/deploy-agentdock-web.yml'
+      - 'AgentDock.Web/**'
+      - 'AgentDock.Core/**'
+      - 'AgentDock.Tests/**'
+      - '.github/workflows/main_agentdock-staging.yml'
   workflow_dispatch:
 
 concurrency:
@@ -15,7 +16,7 @@ concurrency:
 
 env:
   DOTNET_VERSION: '10.0.x'
-  PROJECT: apps/AgentDock/AgentDock.Web/AgentDock.Web.csproj
+  PROJECT: AgentDock.Web/AgentDock.Web.csproj
   PUBLISH_DIR: ${{ github.workspace }}/output
 
 jobs:
@@ -31,7 +32,7 @@ jobs:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
       - name: Test
-        run: dotnet test apps/AgentDock/AgentDock.Tests
+        run: dotnet test AgentDock.Tests
 
       - name: Publish
         run: dotnet publish ${{ env.PROJECT }} -c Release -o "${{ env.PUBLISH_DIR }}"

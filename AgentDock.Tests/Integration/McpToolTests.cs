@@ -87,7 +87,7 @@ public partial class McpToolTests
         public Agent Agent = null!;
         public Connection Connection = null!;
 
-        public static async Task<Env> StartAsync()
+        public static async Task<Env> StartAsync(Action<IServiceCollection>? configureServices = null)
         {
             TestDb.RequireSql();
             var e = new Env();
@@ -150,6 +150,7 @@ public partial class McpToolTests
                 services.AddSingleton<IDnsResolver>(new LoopbackResolver());
                 services.RemoveAll<IIpPolicy>();
                 services.AddSingleton<IIpPolicy>(new LoopbackPolicy());
+                configureServices?.Invoke(services);
             });
 
             var owner = e.Owner = e.Factory.NewClient();

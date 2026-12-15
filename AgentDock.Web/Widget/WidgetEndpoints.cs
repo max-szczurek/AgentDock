@@ -113,7 +113,7 @@ public static class WidgetEndpoints
 
         var agent = await LoadAgentAsync(db, agentId, ct);
         if (agent == null || agent.Status != "Enabled") return ErrorJson(404, "agent_unavailable", "This assistant is not available.");
-        if (agent.IdentityMode != "Public") return ErrorJson(403, "identity_required", "This assistant requires a signed-in visitor.");
+        if (agent.IdentityMode != "Public" || HostedChatEndpoints.IsHostedAgent(ctx.RequestServices.GetRequiredService<IConfiguration>(), agentId)) return ErrorJson(403, "identity_required", "This assistant requires a signed-in visitor.");
 
         if (!OriginNormalizer.TryNormalize(body?.HostOrigin, out var host, out _)
             || !agent.Origins.Any(o => o.Origin == host))

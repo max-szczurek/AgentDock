@@ -75,8 +75,8 @@ public sealed class ChatTurnService(
         if (text.Length > limits.MaxMessageChars) return Reject(400, "message_too_long", $"Messages are limited to {limits.MaxMessageChars} characters.");
         if (r.Agent.Status != "Enabled" && r.Session.Mode != "Preview") return Reject(404, "agent_unavailable", "This assistant is not available.");
 
-        var key = await credentials.RevealActiveKeyAsync(r.Agent.AccountId, ct);
-        if (key == null) return Reject(503, "agent_unavailable", "This assistant is temporarily unavailable.");
+        if (!await credentials.HasActiveKeyAsync(r.Agent.AccountId, ct))
+            return Reject(503, "agent_unavailable", "This assistant is temporarily unavailable.");
 
         var turnId = Guid.CreateVersion7();
         if (!await conversations.TryBeginTurnAsync(r.Conversation, turnId, TurnDeadline + TimeSpan.FromSeconds(30), ct))
@@ -101,8 +101,9 @@ public sealed class ChatTurnService(
                 return Reject(429, "daily_limit", "This assistant has reached its daily limit. Please try again tomorrow.");
             }
 
-            var model = await ResolveModelAsync(r.Agent, r.ModelFamily, forceRefresh: false, ct);
-            if (model == null) return Reject(503, "agent_unavailable", "This assistant is temporarily unavailable.");
+            var access = await credentials.GetChatModelAccessAsync(r.Agent.AccountId, ct);
+            var model = ResolveModel(r.Agent, r.ModelFamily, access?.Catalog);
+            if (model == null || access == null) return Reject(503, "agent_unavailable", "This assistant is temporarily unavailable.");
 
             await conversations.AppendAsync(r.Conversation, new ConversationMessage
             {
@@ -115,7 +116,7 @@ public sealed class ChatTurnService(
             var handle = new TurnHandle(turnId, channel.Reader, cts);
             registry.Add(r.Conversation.Id, handle);
             ok = true;
-            handle.Completion = Task.Run(() => ExecuteAsync(r, key, model, turnId, channel.Writer, cts, handle), CancellationToken.None);
+            handle.Completion = Task.Run(() => ExecuteAsync(r, access.Key, model, turnId, channel.Writer, cts, handle), CancellationToken.None);
             return new PrepareResult(null, handle);
         }
         finally
@@ -131,8 +132,8 @@ public sealed class ChatTurnService(
         if (row == null) return Reject(404, "not_found", "Not found.");
         if (row.Status != "PendingApproval") return Reject(200, "already_decided", row.Status);
 
-        var key = await credentials.RevealActiveKeyAsync(r.Agent.AccountId, ct);
-        if (key == null) return Reject(503, "agent_unavailable", "This assistant is temporarily unavailable.");
+        if (!await credentials.HasActiveKeyAsync(r.Agent.AccountId, ct))
+            return Reject(503, "agent_unavailable", "This assistant is temporarily unavailable.");
 
         var turnId = row.TurnId;
         if (!await conversations.TryBeginTurnAsync(r.Conversation, turnId, TurnDeadline + TimeSpan.FromSeconds(30), ct))
@@ -141,8 +142,9 @@ public sealed class ChatTurnService(
         var ok = false;
         try
         {
-            var model = await ResolveModelAsync(r.Agent, null, forceRefresh: false, ct);
-            if (model == null) return Reject(503, "agent_unavailable", "This assistant is temporarily unavailable.");
+            var access = await credentials.GetChatModelAccessAsync(r.Agent.AccountId, ct);
+            var model = ResolveModel(r.Agent, null, access?.Catalog);
+            if (model == null || access == null) return Reject(503, "agent_unavailable", "This assistant is temporarily unavailable.");
             var claim = await approvals.ClaimAsync(r.Conversation, toolExecutionId, approve, ct);
             if (claim.Kind == ClaimKind.NotFound) return Reject(404, "not_found", "Not found.");
             if (claim.Kind == ClaimKind.AlreadyDecided) return Reject(200, "already_decided", claim.CurrentStatus ?? "");
@@ -152,7 +154,7 @@ public sealed class ChatTurnService(
             var handle = new TurnHandle(turnId, channel.Reader, cts);
             registry.Add(r.Conversation.Id, handle);
             ok = true;
-            handle.Completion = Task.Run(() => ExecuteAsync(r, key, model, turnId, channel.Writer, cts, handle, new ResumeInfo(claim)), CancellationToken.None);
+            handle.Completion = Task.Run(() => ExecuteAsync(r, access.Key, model, turnId, channel.Writer, cts, handle, new ResumeInfo(claim)), CancellationToken.None);
             return new PrepareResult(null, handle);
         }
         finally
@@ -249,7 +251,8 @@ public sealed class ChatTurnService(
                 catch (ClaudeApiException e) when (e.IsModelNotFound && !retriedModel && acc.Blocks.Count == 0)
                 {
                     retriedModel = true;
-                    var again = await ResolveModelAsync(r.Agent, r.ModelFamily, forceRefresh: true, CancellationToken.None);
+                    var refreshed = await credentials.GetCatalogAsync(r.Agent.AccountId, forceRefresh: true, ct);
+                    var again = ResolveModel(r.Agent, r.ModelFamily, refreshed);
                     if (again == null) throw;
                     model = again;
                     request = request with { ModelId = model.ModelId };
@@ -420,10 +423,9 @@ public sealed class ChatTurnService(
             CitationsJson = acc.UsedSources.Count == 0 ? null : System.Text.Json.JsonSerializer.Serialize(acc.UsedSources),
         }, CancellationToken.None);
 
-    private async Task<ResolvedModel?> ResolveModelAsync(Agent agent, string? requestedFamily, bool forceRefresh, CancellationToken ct)
+    private static ResolvedModel? ResolveModel(Agent agent, string? requestedFamily, CatalogView? catalog)
     {
-        var catalog = await credentials.GetCatalogAsync(agent.AccountId, forceRefresh, ct);
-        if (!catalog.Available) return null;
+        if (catalog is not { Available: true }) return null;
 
         var allowed = agent.AllowedModelFamilies.Split(',', StringSplitOptions.RemoveEmptyEntries)
             .Select(f => Enum.TryParse<ModelFamily>(f, true, out var v) ? v : (ModelFamily?)null).Where(v => v != null).Select(v => v!.Value).ToHashSet();

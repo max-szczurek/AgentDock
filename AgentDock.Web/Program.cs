@@ -55,10 +55,18 @@ builder.Services.ConfigureApplicationCookie(o =>
     o.Cookie.Name = "AgentDock.Auth";
 });
 
+var vaultCredential = new Lazy<Azure.Core.TokenCredential>(() => CredentialFactory.Create(builder.Environment, config));
+builder.Services.AddSingleton(_ => vaultCredential.Value);
+if (!builder.Environment.IsDevelopment() &&
+    !string.IsNullOrWhiteSpace(config["WEBSITE_HOSTNAME"]) &&
+    !string.IsNullOrWhiteSpace(config["AGENTDOCK_KEYVAULT_KEY_ID"]) &&
+    !string.IsNullOrWhiteSpace(config["AgentDock:HostedChat:AgentId"]))
+    builder.Services.AddHostedService<KeyVaultTokenWarmup>();
+
 var dp = builder.Services.AddDataProtection().SetApplicationName("AgentDock").PersistKeysToDbContext<AgentDockDbContext>();
 var dpKey = config["AGENTDOCK_DATAPROTECTION_KEY_ID"];
 if (!string.IsNullOrWhiteSpace(dpKey))
-    dp.ProtectKeysWithAzureKeyVault(new Uri(dpKey), CredentialFactory.Create(builder.Environment, config));
+    dp.ProtectKeysWithAzureKeyVault(new Uri(dpKey), vaultCredential.Value);
 
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton(sp =>
@@ -77,7 +85,7 @@ builder.Services.AddSingleton<IKeyWrapper>(sp =>
     var kek = config["AGENTDOCK_KEYVAULT_KEY_ID"];
     if (string.IsNullOrWhiteSpace(kek))
         throw new InvalidOperationException("AGENTDOCK_KEYVAULT_KEY_ID is not configured; secrets cannot be protected.");
-    return new KeyVaultKeyWrapper(new Uri(kek), CredentialFactory.Create(builder.Environment, config));
+    return new KeyVaultKeyWrapper(new Uri(kek), sp.GetRequiredService<Azure.Core.TokenCredential>());
 });
 builder.Services.AddScoped<ICurrentAccountAccessor, CurrentAccountAccessor>();
 builder.Services.AddSingleton<AttemptLimiter>();

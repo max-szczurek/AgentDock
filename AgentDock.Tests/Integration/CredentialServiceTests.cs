@@ -89,6 +89,45 @@ public class CredentialServiceTests
     }
 
     [TestMethod]
+    public async Task ColdChatUsesFreshSavedCatalogAndAnExpiredCatalogRefreshesWithOneUnwrap()
+    {
+        TestDb.RequireSql();
+        await using var h = await Harness.StartAsync();
+        var wrapper = new CountingWrapper(h.Wrapper);
+        h.Wrapper = wrapper;
+        Assert.IsTrue((await h.Service().SaveKeyAsync(h.AccountId, Key1)).Success);
+
+        wrapper.UnwrapCount = 0;
+        var cold = await h.Service().GetChatModelAccessAsync(h.AccountId);
+        Assert.IsNotNull(cold);
+        Assert.AreEqual("claude-sonnet-5-5", cold.Catalog.Families[ModelFamily.Sonnet].ModelId);
+        Assert.IsFalse(cold.Catalog.FromSnapshot);
+        Assert.AreEqual(1, h.Models.KeysSeen.Count);
+        Assert.AreEqual(1, wrapper.UnwrapCount);
+
+        wrapper.UnwrapCount = 0;
+        h.Clock.Offset = TimeSpan.FromHours(7);
+        var refreshed = await h.Service().GetChatModelAccessAsync(h.AccountId);
+        Assert.IsNotNull(refreshed);
+        Assert.AreEqual(2, h.Models.KeysSeen.Count);
+        Assert.AreEqual(1, wrapper.UnwrapCount);
+    }
+
+    private sealed class CountingWrapper(IKeyWrapper inner) : IKeyWrapper
+    {
+        public int UnwrapCount { get; set; }
+
+        public Task<(byte[] WrappedDek, string KekId)> WrapAsync(byte[] dek, CancellationToken ct) =>
+            inner.WrapAsync(dek, ct);
+
+        public Task<byte[]> UnwrapAsync(byte[] wrappedDek, string kekId, CancellationToken ct)
+        {
+            UnwrapCount++;
+            return inner.UnwrapAsync(wrappedDek, kekId, ct);
+        }
+    }
+
+    [TestMethod]
     public async Task InvalidKey_IsRejectedAndNothingStored()
     {
         TestDb.RequireSql();
@@ -187,5 +226,6 @@ public class CredentialServiceTests
         h.Models.Result = new(ModelsFetchStatus.Unauthorized, [], "http_401");
         Assert.IsFalse((await svc.GetCatalogAsync(h.AccountId, true)).Available);
         Assert.AreEqual("Invalid", (await svc.GetActiveAsync(h.AccountId))!.Status);
+        Assert.IsNull(await h.Service().GetChatModelAccessAsync(h.AccountId));
     }
 }

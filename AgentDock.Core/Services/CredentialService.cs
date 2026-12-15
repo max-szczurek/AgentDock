@@ -18,12 +18,19 @@ public sealed record CatalogView(
     IReadOnlyDictionary<ModelFamily, ResolvedModel> Families,
     IReadOnlyList<ModelInfoDto>? Models = null);
 
+public sealed class ChatModelAccess(string key, CatalogView catalog)
+{
+    public string Key { get; } = key;
+    public CatalogView Catalog { get; } = catalog;
+}
+
 public interface IAnthropicCredentialService
 {
     Task<CredentialView?> GetActiveAsync(Guid accountId, CancellationToken ct = default);
     Task<SaveKeyResult> SaveKeyAsync(Guid accountId, string apiKey, CancellationToken ct = default);
     Task RemoveAsync(Guid accountId, CancellationToken ct = default);
     Task<CatalogView> GetCatalogAsync(Guid accountId, bool forceRefresh, CancellationToken ct = default);
+    Task<ChatModelAccess?> GetChatModelAccessAsync(Guid accountId, CancellationToken ct = default);
     Task<string?> RevealActiveKeyAsync(Guid accountId, CancellationToken ct = default);
     Task<bool> HasActiveKeyAsync(Guid accountId, CancellationToken ct = default);
     Task MarkInvalidAsync(Guid accountId, string errorCode, CancellationToken ct = default);
@@ -119,22 +126,52 @@ public sealed class AnthropicCredentialService(
 
     public async Task<string?> RevealActiveKeyAsync(Guid accountId, CancellationToken ct = default)
     {
-        var c = await ActiveAsync(accountId, ct);
-        if (c == null) return null;
-        try { return await secrets.RevealCoreAsync(accountId, c.SecretId, SecretPurpose.AnthropicApiKey, ct); }
+        var credential = await ActiveAsync(accountId, ct);
+        return credential is null ? null : await RevealKeyAsync(credential, ct);
+    }
+
+    public async Task<ChatModelAccess?> GetChatModelAccessAsync(Guid accountId, CancellationToken ct = default)
+    {
+        var credential = await ActiveAsync(accountId, ct);
+        if (credential is null || await RevealKeyAsync(credential, ct) is not { } key) return null;
+
+        var catalog = await LoadCatalogAsync(credential, forceRefresh: false, key, ct);
+        return catalog.Available ? new ChatModelAccess(key, catalog) : null;
+    }
+
+    private async Task<string?> RevealKeyAsync(ProviderCredential credential, CancellationToken ct)
+    {
+        try { return await secrets.RevealCoreAsync(credential.AccountId, credential.SecretId, SecretPurpose.AnthropicApiKey, ct); }
         catch (SecretUnprotectException) { return null; }
     }
 
     public async Task<CatalogView> GetCatalogAsync(Guid accountId, bool forceRefresh, CancellationToken ct = default)
     {
-        var c = await ActiveAsync(accountId, ct);
-        if (c == null) return new CatalogView(false, "No Anthropic API key saved.", false, null, new Dictionary<ModelFamily, ResolvedModel>());
+        var credential = await ActiveAsync(accountId, ct);
+        return credential is null
+            ? new CatalogView(false, "No Anthropic API key saved.", false, null, new Dictionary<ModelFamily, ResolvedModel>())
+            : await LoadCatalogAsync(credential, forceRefresh, null, ct);
+    }
 
+    private async Task<CatalogView> LoadCatalogAsync(ProviderCredential c, bool forceRefresh, string? key, CancellationToken ct)
+    {
         if (!forceRefresh && cache.TryGetValue(CacheKey(c.Id), out CatalogView? cached) && cached != null) return cached;
 
-        string? key;
-        try { key = await secrets.RevealCoreAsync(accountId, c.SecretId, SecretPurpose.AnthropicApiKey, ct); }
-        catch (SecretUnprotectException) { return new CatalogView(false, "The saved key needs to be re-entered.", false, null, new Dictionary<ModelFamily, ResolvedModel>()); }
+        key ??= await RevealKeyAsync(c, ct);
+        if (key is null)
+            return new CatalogView(false, "The saved key needs to be re-entered.", false, null, new Dictionary<ModelFamily, ResolvedModel>());
+
+        var snapshot = forceRefresh ? null : await ReadSnapshotAsync(c.Id, ct);
+        if (c.Status == "Valid" && snapshot is not null)
+        {
+            var remaining = snapshot.FetchedUtc + CacheTtl - time.GetUtcNow().UtcDateTime;
+            if (remaining > TimeSpan.Zero)
+            {
+                var saved = FromSnapshot(snapshot, isFallback: false);
+                cache.Set(CacheKey(c.Id), saved, remaining);
+                return saved;
+            }
+        }
 
         var fetch = await models.ListModelsAsync(key, ct);
         var now = time.GetUtcNow().UtcDateTime;
@@ -157,14 +194,22 @@ public sealed class AnthropicCredentialService(
             return new CatalogView(false, "Anthropic rejected the saved key.", false, null, new Dictionary<ModelFamily, ResolvedModel>());
         }
 
-        var snap = await db.ModelCatalogSnapshots.AsNoTracking().FirstOrDefaultAsync(s => s.ProviderCredentialId == c.Id, ct);
-        if (snap != null && time.GetUtcNow().UtcDateTime - snap.FetchedUtc < SnapshotMaxAge)
+        if (forceRefresh) snapshot = await ReadSnapshotAsync(c.Id, ct);
+        if (snapshot != null && now - snapshot.FetchedUtc < SnapshotMaxAge)
         {
-            var list = JsonSerializer.Deserialize<List<ModelInfoDto>>(snap.ModelsJson, Json) ?? [];
-            logger.LogWarning("Model discovery failed ({Code}); using snapshot from {Fetched}", fetch.ErrorCode, snap.FetchedUtc);
-            return new CatalogView(true, null, true, snap.FetchedUtc, ModelResolver.ResolveFamilies(list, time.GetUtcNow()), list);
+            logger.LogWarning("Model discovery failed ({Code}); using snapshot from {Fetched}", fetch.ErrorCode, snapshot.FetchedUtc);
+            return FromSnapshot(snapshot, isFallback: true);
         }
         return new CatalogView(false, "Could not reach Anthropic to list models.", false, null, new Dictionary<ModelFamily, ResolvedModel>());
+    }
+
+    private Task<ModelCatalogSnapshot?> ReadSnapshotAsync(Guid credentialId, CancellationToken ct) =>
+        db.ModelCatalogSnapshots.AsNoTracking().FirstOrDefaultAsync(s => s.ProviderCredentialId == credentialId, ct);
+
+    private CatalogView FromSnapshot(ModelCatalogSnapshot snapshot, bool isFallback)
+    {
+        var models = JsonSerializer.Deserialize<List<ModelInfoDto>>(snapshot.ModelsJson, Json) ?? [];
+        return new CatalogView(true, null, isFallback, snapshot.FetchedUtc, ModelResolver.ResolveFamilies(models, time.GetUtcNow()), models);
     }
 
     private async Task StoreCatalogAsync(Guid credentialId, IReadOnlyList<ModelInfoDto> list, CancellationToken ct)

@@ -9,6 +9,7 @@ AgentDock is a small multi-tenant web app for creating Claude chat agents and em
 - Turn on web search with cited sources.
 - Connect MCP servers and custom HTTP tools so an agent can take actions, with confirmation before sensitive ones.
 - Preview the chat, then copy an embed snippet onto any site you have allowed.
+- Run a signed-in chat from your own backend, with conversation history in your app or in AgentDock.
 
 ## Try it
 
@@ -111,46 +112,47 @@ On an agent's Embed page, AgentDock shows a script tag to paste before the closi
 
 ### Signed-in host integration
 
-AgentDock can serve as the conversation and model backend for a signed-in application such as
-Inventory. The host renders the chat UI. Its server verifies the visitor's login and workspace
-membership before making requests to `/api/hosted-chat/v1/conversations`.
-
-Set the following on the AgentDock server:
+AgentDock supports two ways to embed a chat experience in a signed-in application. Use the execution API when the host owns and stores its conversations. Use the hosted chat API when AgentDock should store and serve the conversation history. Both use a dedicated agent and share the server settings below.
 
 | Setting | Value |
 | --- | --- |
 | `AgentDock__HostedChat__AgentId` | UUID of an enabled agent owned by an account with a working Anthropic key. Dedicate this agent to the host integration. |
-| `AgentDock__HostedChat__HostKey` | Shared random credential of at least 32 bytes, also configured on the host server. |
+| `AgentDock__HostedChat__HostKey` | Shared random bearer secret, at least 32 characters. Configure the same secret on the host server. |
 | `AgentDock__HostedChat__McpUrl` | Full HTTPS URL of the host's MCP endpoint. |
 
-Each request carries the host bearer credential and two UUID headers, `X-AgentDock-User` and
-`X-AgentDock-Workspace`. Chat history is keyed by the authenticated host's user and workspace.
-Use GET to list chats, POST to create a conversation, GET `/{id}` to read it, and POST
-`/{id}/turns` with `{"text":"..."}` to answer using its existing history. A turn also sends
-`X-AgentDock-Mcp-Token`, a short-lived bearer credential issued by the host for that user's
-workspace. AgentDock supplies the workspace as the tool's `organization` argument and exposes only
-read-only tools from the configured endpoint. The host's MCP server enforces the credential scope.
+The host server authenticates the user and checks workspace membership before calling AgentDock. It supplies the shared bearer secret and the authenticated user and workspace UUIDs in `X-AgentDock-User` and `X-AgentDock-Workspace`. Keep the shared secret on the servers. The browser calls the host's own API.
 
-### Host-owned history and streamed execution
+For each turn, the host sends a short-lived `X-AgentDock-Mcp-Token` scoped to that user and workspace. AgentDock makes the MCP calls with that token. It exposes tools that declare `annotations.readOnlyHint: true` and have an `organization` input property. AgentDock fills that argument from the workspace header. The MCP server must still validate the credential and enforce the user, workspace, and tool permissions.
 
-Use `POST /api/hosted-execution/v1/turns` when the host keeps its own history. The existing
-hosted-chat routes continue to serve integrations that use AgentDock storage. The execution
-route authenticates the existing hosted server credential and accepts the existing
-`X-AgentDock-User`, `X-AgentDock-Workspace`, and `X-AgentDock-Mcp-Token` headers. The agent and
-MCP URL come from AgentDock’s server settings. The host sends JSON with a bounded
-`messages` array of `{"role":"user","text":"..." }` or assistant text entries, oldest first.
-The final entry is the current user message. The limit is 40 entries and 32,000 text characters
-across the array. The configured agent’s message limit still applies to the current question.
+#### Store history in the host application
 
-The response is `text/event-stream`. Each `data:` line carries JSON with a `type` and optional
-`text`. Read `status` for progress, append `delta` text, and stop at `done` or `error`.
-Closing the request cancels the turn. AgentDock keeps prompt history and tool results in memory
-while it runs the turn. It stores aggregate usage counters for limits. The host owns all
-durable messages and decides who may access them.
+Call `POST /api/hosted-execution/v1/turns` with the messages to include in the model's context, oldest first, ending with the current user message. Each entry has a `role` of `user` or `assistant` and a `text` value. The request accepts up to 40 entries and 32,000 text characters in total. The agent's configured message limit also applies to the current user message.
 
-For a cutover, optionally set `AgentDock__HostedChat__HistoryMode` to `ReadOnly` after the
-new host client is live. The old hosted-chat endpoints still serve scoped reads, including
-`GET /api/hosted-chat/v1/conversations/export?offset=0` for paged conversation metadata.
-Follow each page’s `nextOffset` and fetch the individual conversations for their display
-messages. Set the mode to `Disabled` once the migration is complete. Existing AgentDock
-transcripts remain subject to the owner’s retention or deletion policy.
+Here is a server-side example. Set the environment variables to your AgentDock URL, shared secret, authenticated user and workspace UUIDs, and short-lived MCP token.
+
+```bash
+curl --no-buffer "$AGENTDOCK_URL/api/hosted-execution/v1/turns" \
+  -H "Authorization: Bearer $AGENTDOCK_HOST_KEY" \
+  -H "X-AgentDock-User: $HOST_USER_UUID" \
+  -H "X-AgentDock-Workspace: $HOST_WORKSPACE_UUID" \
+  -H "X-AgentDock-Mcp-Token: $HOST_MCP_TOKEN" \
+  -H 'Content-Type: application/json' \
+  --data '{"messages":[{"role":"user","text":"Which parts are in the back room?"}]}'
+```
+
+A successful request opens a `text/event-stream` response. Each event carries a JSON object on a `data:` line.
+
+| `type` | What the host should do |
+| --- | --- |
+| `status` | Display the progress message from `text` if desired. |
+| `delta` | Append `text` to the reply and forward it to the user. |
+| `done` | Finalize the reply in the host's storage. |
+| `error` | Treat the reply as incomplete and show the error from `text`. |
+
+Check the HTTP status before reading the stream. If the stream ends without `done` or `error`, treat the reply as interrupted. Closing the request cancels the turn. AgentDock keeps the supplied history and tool results in memory during the turn and stores aggregate usage counters. The host chooses its database, controls access to the transcript, and includes the relevant messages when it starts the next turn.
+
+#### Store history in AgentDock
+
+Use `GET /api/hosted-chat/v1/conversations` to list conversations and `POST` to create one. Use `GET /api/hosted-chat/v1/conversations/{id}` to read a conversation. Send `{"text":"..."}` to `POST /api/hosted-chat/v1/conversations/{id}/turns` to add a turn and receive the updated messages after completion. AgentDock scopes these conversations to the authenticated host's user and workspace.
+
+Hosted chat is read/write by default. When moving an existing integration to host-owned storage, set `AgentDock__HostedChat__HistoryMode` to `ReadOnly` after moving traffic to the execution API. Use `GET /api/hosted-chat/v1/conversations/export?offset=0` to page through conversation metadata for the supplied user and workspace. Follow `nextOffset` until it is `null`, fetching each conversation's messages by ID. After migration, `Disabled` turns off the hosted chat routes. Stored transcripts remain subject to the owner's retention or deletion policy.

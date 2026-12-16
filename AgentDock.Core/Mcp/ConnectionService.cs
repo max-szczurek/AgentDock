@@ -28,7 +28,8 @@ public sealed class ConnectionInput
 public sealed record ConnectionSaveResult(bool Success, IReadOnlyList<string> Errors, Connection? Connection = null);
 public sealed record TestResult(bool Ok, string Message, int ToolCount);
 public sealed record ConnectionSummary(Connection Connection, string? SecretHint, int ToolCount, int UsedByAgents);
-public sealed record ConnectionDeleteResult(bool Found, bool Deleted, IReadOnlyList<string> BlockedBy, IReadOnlyList<string>? HttpTools = null);
+public sealed record ConnectionDeleteResult(bool Found, bool Deleted, IReadOnlyList<string> BlockedBy, IReadOnlyList<string>? HttpTools = null,
+    IReadOnlyList<string>? HostedIntegrations = null);
 
 public interface IConnectionService
 {
@@ -169,6 +170,10 @@ public sealed class ConnectionService(AgentDockDbContext db, ISecretStore secret
     {
         var c = await GetAsync(accountId, id, ct);
         if (c == null) return new(false, false, []);
+        var integrations = await db.HostedIntegrations
+            .Where(i => i.AccountId == accountId && i.ConnectionId == id && i.Enabled)
+            .OrderBy(i => i.Name).Select(i => i.Name).ToListAsync(ct);
+        if (integrations.Count > 0) return new(true, false, [], HostedIntegrations: integrations);
         var httpTools = await db.HttpTools.Where(t => t.AccountId == accountId && t.ConnectionId == id && t.DeletedUtc == null).OrderBy(t => t.Name).Select(t => t.Name).ToListAsync(ct);
         if (httpTools.Count > 0) return new(true, false, [], httpTools);
         var links = await db.AgentConnections.Where(a => a.AccountId == accountId && a.ConnectionId == id).ToListAsync(ct);

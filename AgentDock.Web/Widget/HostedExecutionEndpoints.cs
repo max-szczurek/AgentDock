@@ -19,13 +19,11 @@ public static class HostedExecutionEndpoints
 
     public sealed record ExecuteBody(ExecutionMessage[] Messages);
 
-    private static async Task<IResult> ExecuteAsync(ExecuteBody body, HttpContext ctx, HostedExecutionService execution, CancellationToken ct)
+    internal static async Task<IResult> ExecuteAsync(ExecuteBody body, HttpContext ctx, HostedExecutionService execution, CancellationToken ct)
     {
-        var hosted = (HostedCaller)ctx.Items[typeof(HostedCaller)]!;
-        var token = ctx.Request.Headers["X-AgentDock-Mcp-Token"].ToString();
+        var hosted = ctx.Hosted();
         var messages = body.Messages;
-        if (token.Length is < 32 or > 4096 ||
-            messages is not { Length: > 0 and <= HostedExecutionService.MaxMessages } ||
+        if (messages is not { Length: > 0 and <= HostedExecutionService.MaxMessages } ||
             messages.Any(m => m is null || m.Role is not ("user" or "assistant") || string.IsNullOrWhiteSpace(m.Text)
                 || m.Text.Length > HostedExecutionService.MaxContextLength) ||
             messages.Sum(m => m.Text.Length) > HostedExecutionService.MaxContextLength ||
@@ -33,6 +31,15 @@ public static class HostedExecutionEndpoints
             messages[^1].Text.Length > AgentLimits.FromJson(hosted.Agent.LimitsJson).MaxMessageChars)
             return Results.BadRequest();
 
+        var (tools, error) = await HostedIntegrationEndpoints.ResolveToolsAsync(ctx, ct);
+        if (error is not null) return error;
+        return await StreamAsync(ctx, (emit, cancellation) =>
+            execution.RunAsync(hosted.Agent, hosted.User, hosted.Workspace, tools!, messages, emit, cancellation), ct);
+    }
+
+    internal static async Task<IResult> StreamAsync(HttpContext ctx,
+        Func<Func<ExecutionEvent, CancellationToken, Task>, CancellationToken, Task> execute, CancellationToken ct)
+    {
         ctx.Features.Get<IHttpResponseBodyFeature>()?.DisableBuffering();
         ctx.Response.ContentType = "text/event-stream";
         ctx.Response.Headers.CacheControl = "no-store";
@@ -72,8 +79,7 @@ public static class HostedExecutionEndpoints
         var keepAlive = KeepAlive();
         try
         {
-            var tools = new HostedMcpTurn(hosted.McpUrl, token, hosted.Workspace);
-            await execution.RunAsync(hosted.Agent, hosted.User, hosted.Workspace, tools, messages,
+            await execute(
                 (message, cancellation) => WriteFrame($"data: {JsonSerializer.Serialize(message, Json)}\n\n", cancellation),
                 stream.Token);
         }

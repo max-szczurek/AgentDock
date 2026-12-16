@@ -1,0 +1,76 @@
+using AgentDock.Core.Data;
+using AgentDock.Core.Mcp;
+using AgentDock.Core.Security;
+using AgentDock.Core.Services;
+using Microsoft.AspNetCore.Mvc;
+
+namespace AgentDock.Web.Widget;
+
+public static class HostedIntegrationEndpoints
+{
+    public static void MapHostedIntegrations(this WebApplication app)
+    {
+        var group = app.MapGroup("/api/hosted-integrations/v1/{integrationId:guid}").AllowAnonymous();
+        group.AddEndpointFilter(AuthorizeAsync);
+        group.MapPost("/turns", HostedExecutionEndpoints.ExecuteAsync)
+            .WithMetadata(new RequestSizeLimitAttribute(262_144))
+            .AddEndpointFilter((invocation, next) => RequireMode(invocation, next, "Host"));
+        HostedChatEndpoints.MapManagedHistory(group);
+    }
+
+    internal static ValueTask<object?> RequireMode(EndpointFilterInvocationContext invocation,
+        EndpointFilterDelegate next, string mode) =>
+        invocation.HttpContext.Hosted().Integration?.HistoryMode == mode
+            ? next(invocation)
+            : ValueTask.FromResult<object?>(Results.NotFound());
+
+    private static async ValueTask<object?> AuthorizeAsync(EndpointFilterInvocationContext invocation,
+        EndpointFilterDelegate next)
+    {
+        var context = invocation.HttpContext;
+        context.Response.Headers.CacheControl = "no-store";
+        var authorization = context.Request.Headers.Authorization.ToString();
+        if (!authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ||
+            !Guid.TryParse(context.Request.RouteValues["integrationId"]?.ToString(), out var id) || id == Guid.Empty)
+            return Results.Unauthorized();
+
+        var integrations = context.RequestServices.GetRequiredService<HostedIntegrationService>();
+        var access = await integrations.AuthenticateAsync(id, authorization[7..], context.RequestAborted);
+        if (access is null) return Results.Unauthorized();
+        if (!TryReadScope(context, out var user, out var workspace)) return Results.BadRequest();
+
+        context.Items[typeof(HostedCaller)] = new HostedCaller(access.Agent, user, workspace, Integration: access.Integration);
+        return await next(invocation);
+    }
+
+    internal static bool TryReadScope(HttpContext context, out Guid user, out Guid workspace)
+    {
+        var headers = context.Request.Headers;
+        var hasUser = Guid.TryParse(headers["X-AgentDock-User"], out user) && user != Guid.Empty;
+        var hasWorkspace = Guid.TryParse(headers["X-AgentDock-Workspace"], out workspace) && workspace != Guid.Empty;
+        return hasUser && hasWorkspace;
+    }
+
+    internal static HostedCaller Hosted(this HttpContext context) => (HostedCaller)context.Items[typeof(HostedCaller)]!;
+
+    internal static async Task<(HostedMcpTurn? Tools, IResult? Error)> ResolveToolsAsync(HttpContext context, CancellationToken ct)
+    {
+        var caller = context.Hosted();
+        var token = context.Request.Headers["X-AgentDock-Mcp-Token"].ToString();
+        if ((caller.Integration is null || caller.Integration.CredentialMode == "PerTurn") &&
+            (token.Length is < 1 or > 4096 || token.Any(char.IsWhiteSpace) ||
+                caller.Integration is null && token.Length < 32))
+            return (null, Results.BadRequest(new { error = "Supply a valid per-turn MCP bearer token." }));
+
+        if (caller.LegacyMcpUrl is { } legacyUrl)
+            return (new HostedMcpTurn(legacyUrl, token, caller.Workspace), null);
+
+        var integrations = context.RequestServices.GetRequiredService<HostedIntegrationService>();
+        try
+        {
+            var tools = await integrations.ResolveToolsAsync(caller.Integration!, caller.Workspace, token, ct);
+            return tools is null ? (null, Results.StatusCode(503)) : (tools, null);
+        }
+        catch (SecretUnprotectException) { return (null, Results.StatusCode(503)); }
+    }
+}

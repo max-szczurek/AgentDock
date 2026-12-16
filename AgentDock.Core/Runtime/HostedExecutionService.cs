@@ -133,7 +133,7 @@ public sealed class HostedExecutionService(
 
                 phase = "MCP tools";
                 toolCalls += calls.Count;
-                await emit(new("status", "Looking up inventory…"), ct);
+                await emit(new("status", "Looking up information…"), ct);
                 using var parallel = new SemaphoreSlim(ChatTurnService.MaxParallelTools);
                 var results = await Task.WhenAll(calls.Select(async call =>
                 {
@@ -183,17 +183,17 @@ public sealed class HostedExecutionService(
         {
             ["type"] = "tool_result", ["tool_use_id"] = id, ["content"] = text, ["is_error"] = error
         };
-        if (!registry.TryGet(name, out var tool) || !tool.IsHosted || tool.RequiresConfirmation)
+        if (hosted.Access is not { } access || !registry.TryGet(name, out var tool) || !tool.IsHosted || tool.RequiresConfirmation)
             return Result("Tool unavailable.", true);
         if (call["input"] is not JsonObject args || args.ToJsonString().Length > ToolExecutor.MaxInputJsonChars ||
             ToolExecutor.Validate(tool, args) is not null)
             return Result("Invalid tool input.", true);
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromSeconds(hosted.Access.TimeoutSeconds));
+        timeout.CancelAfter(TimeSpan.FromSeconds(access.TimeoutSeconds));
         try
         {
-            var result = await mcp.CallToolAsync(hosted.Access, tool.UpstreamName, hosted.Bind(args), timeout.Token);
+            var result = await mcp.CallToolAsync(access, tool.UpstreamName, hosted.Bind(args), timeout.Token);
             var text = result.Text.Length > ToolExecutor.MaxResultChars
                 ? result.Text[..ToolExecutor.MaxResultChars] + "\n[tool result truncated]"
                 : result.Text;
@@ -202,7 +202,7 @@ public sealed class HostedExecutionService(
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             logger.LogWarning("Hosted MCP call failed ({ErrorType}).", ex.GetType().Name);
-            return Result("Inventory did not return a result for this tool.", true);
+            return Result("The MCP server did not return a result for this tool.", true);
         }
     }
 }

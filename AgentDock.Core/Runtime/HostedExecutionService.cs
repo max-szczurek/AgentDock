@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json.Nodes;
 using AgentDock.Core.Data;
 using AgentDock.Core.Mcp;
@@ -34,6 +35,10 @@ public sealed class HostedExecutionService(
         var toolCalls = 0;
         long inputTokens = 0, outputTokens = 0;
         var reserved = false;
+        var hasText = false;
+        var elapsed = Stopwatch.StartNew();
+        var stage = Stopwatch.StartNew();
+        var phase = "usage reservation";
         try
         {
             if (!limits.TryAcquire($"host-session:{agent.Id}:{workspace}:{user}", settings.TurnsPerSessionPerHour, TimeSpan.FromHours(1))
@@ -45,9 +50,13 @@ public sealed class HostedExecutionService(
                 return;
             }
             reserved = true;
+            logger.LogInformation("Hosted execution reserved usage in {ElapsedMs} ms.", stage.ElapsedMilliseconds);
 
             await emit(new("status", "Preparing the assistant…"), ct);
+            phase = "model access";
+            stage.Restart();
             var access = await credentials.GetChatModelAccessAsync(agent.AccountId, ct);
+            logger.LogInformation("Hosted execution resolved model access in {ElapsedMs} ms.", stage.ElapsedMilliseconds);
             var model = ChatTurnService.ResolveModel(agent, null, access?.Catalog);
             if (access is null || model is null)
             {
@@ -55,16 +64,21 @@ public sealed class HostedExecutionService(
                 return;
             }
 
+            phase = "skills";
             var assigned = await skills.ForAgentAsync(agent.AccountId, agent.Id, ct);
             var system = InstructionAssembler.Assemble(agent.SystemPrompt,
                 assigned.Select(f => new SkillText(f.DisplayName, f.FileName, f.Version, f.Content)).ToList(), time.GetUtcNow());
+            phase = "MCP discovery";
+            stage.Restart();
             var registry = await hosted.BuildAsync(mcp, ct);
+            logger.LogInformation("Hosted execution discovered MCP tools in {ElapsedMs} ms.", stage.ElapsedMilliseconds);
             var tools = registry.ClaudeToolDefinitions();
             var history = input.Select(x => (JsonNode)new JsonObject { ["role"] = x.Role, ["content"] = x.Text }).ToList();
             var refreshedModel = false;
             var replyLength = 0;
             for (var iteration = 0; iteration < ChatTurnService.MaxIterations; iteration++)
             {
+                phase = "model response";
                 var content = new StreamingContentAccumulator();
                 var maxTokens = Math.Max(256, Math.Min(agent.MaxOutputTokens, model.MaxOutputTokens));
                 try
@@ -79,6 +93,11 @@ public sealed class HostedExecutionService(
                             {
                                 await emit(new("error", "The assistant’s reply exceeded the size limit."), ct);
                                 return;
+                            }
+                            if (!hasText)
+                            {
+                                hasText = true;
+                                logger.LogInformation("Hosted execution received first text in {ElapsedMs} ms.", elapsed.ElapsedMilliseconds);
                             }
                             await emit(new("delta", text), ct);
                         }
@@ -112,6 +131,7 @@ public sealed class HostedExecutionService(
                 }
                 if (toolCalls + calls.Count > ChatTurnService.MaxToolCallsPerTurn) break;
 
+                phase = "MCP tools";
                 toolCalls += calls.Count;
                 await emit(new("status", "Looking up inventory…"), ct);
                 using var parallel = new SemaphoreSlim(ChatTurnService.MaxParallelTools);
@@ -129,6 +149,7 @@ public sealed class HostedExecutionService(
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
         catch (OperationCanceledException) when (deadline.IsCancellationRequested)
         {
+            logger.LogWarning("Hosted execution timed out in {Phase} after {ElapsedMs} ms.", phase, elapsed.ElapsedMilliseconds);
             await emit(new("error", ChatTurnService.ErrorText("timeout")), cancellationToken);
         }
         catch (ClaudeApiException ex)
@@ -139,7 +160,8 @@ public sealed class HostedExecutionService(
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            logger.LogWarning("Hosted execution failed ({ErrorType}).", ex.GetType().Name);
+            logger.LogWarning("Hosted execution failed in {Phase} ({ErrorType}) after {ElapsedMs} ms.",
+                phase, ex.GetType().Name, elapsed.ElapsedMilliseconds);
             await emit(new("error", ChatTurnService.ErrorText("internal_error")), cancellationToken);
         }
         finally

@@ -1,12 +1,13 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
-using System.Net.ServerSentEvents;
 using AgentDock.Core.Data;
 using Microsoft.EntityFrameworkCore;
 using System.Text.Json.Nodes;
 using AgentDock.Core.Mcp;
 using AgentDock.Core.Outbound;
+using AgentDock.Core.Security;
+using AgentDock.Tests.Infrastructure;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -129,31 +130,40 @@ public partial class McpToolTests
         var model = CallThenAnswer("inventory__get_stock", """{"sku":"QA"}""");
         env.Claude.Script = (req, ct) =>
             req.Messages.Last()?["content"] is JsonArray ? Infrastructure.FakeClaudeGateway.Gated(gate.Task, ct) : model(req, ct);
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(40));
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
         Assert.AreEqual("text/event-stream", response.Content.Headers.ContentType?.MediaType);
         await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
+        using var lines = new StreamReader(stream);
         var events = new List<string>();
         var receivedBeforeCompletion = false;
+        var keptAlive = false;
         try
         {
-            await foreach (var item in SseParser.Create(stream).EnumerateAsync(timeout.Token))
+            while (await lines.ReadLineAsync(timeout.Token) is { } line)
             {
-                var value = JsonNode.Parse(item.Data)!;
+                if (line == ": keepalive" && receivedBeforeCompletion)
+                {
+                    keptAlive = true;
+                    gate.TrySetResult();
+                }
+                if (!line.StartsWith("data: ", StringComparison.Ordinal))
+                    continue;
+                var value = JsonNode.Parse(line[6..])!;
                 var type = value["type"]!.GetValue<string>();
                 events.Add(type);
                 if (type == "delta" && !gate.Task.IsCompleted)
                 {
                     Assert.AreEqual("Hel", value["text"]?.GetValue<string>());
                     receivedBeforeCompletion = true;
-                    gate.TrySetResult();
                 }
             }
         }
         finally { gate.TrySetResult(); }
 
         Assert.IsTrue(receivedBeforeCompletion);
+        Assert.IsTrue(keptAlive, "The SSE connection should stay active while the model is blocked.");
         Assert.AreEqual("done", events.Last());
         Assert.AreEqual(workspace.ToString(), mcp!.LastArguments!["organization"]!.GetValue<string>());
         Assert.AreEqual("Remember part QA.", env.Claude.Requests[0].Messages[0]["content"]!.GetValue<string>());
@@ -163,6 +173,61 @@ public partial class McpToolTests
         Assert.IsFalse(await db.VisitorSessions.AnyAsync(s => s.AgentId == env.Agent.Id));
         Assert.IsFalse(await db.Conversations.AnyAsync(c => c.AgentId == env.Agent.Id));
         Assert.IsFalse(await db.ToolExecutions.AnyAsync(t => t.AgentId == env.Agent.Id));
+    }
+
+    [TestMethod]
+    public async Task HealthWaitsForHostedAgentWarmup()
+    {
+        await using var env = await Env.StartAsync();
+        var wrapper = new DelayedUnwrap(env.Factory.Services.GetRequiredService<IKeyWrapper>());
+        await using var warming = new AppFactory("Staging", new()
+        {
+            ["WEBSITE_HOSTNAME"] = "agentdock.example.test",
+            ["AGENTDOCK_KEYVAULT_KEY_ID"] = "https://unused.invalid/keys/x",
+            ["AgentDock:HostedChat:AgentId"] = env.Agent.Id.ToString()
+        }, services =>
+        {
+            services.RemoveAll<IKeyWrapper>();
+            services.AddSingleton<IKeyWrapper>(wrapper);
+        });
+        using var client = warming.NewClient();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        try
+        {
+            await wrapper.Started.Task.WaitAsync(timeout.Token);
+            using var notReady = await client.GetAsync("/health", timeout.Token);
+            Assert.AreEqual(HttpStatusCode.ServiceUnavailable, notReady.StatusCode);
+        }
+        finally { wrapper.Continue.TrySetResult(); }
+
+        while (true)
+        {
+            using var response = await client.GetAsync("/health", timeout.Token);
+            if (response.StatusCode == HttpStatusCode.OK)
+            {
+                var health = await response.Content.ReadFromJsonAsync<JsonObject>(timeout.Token);
+                Assert.AreEqual("ok", health!["status"]!.GetValue<string>());
+                Assert.IsFalse(string.IsNullOrWhiteSpace(health["revision"]!.GetValue<string>()));
+                break;
+            }
+            Assert.AreEqual(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+            await Task.Delay(50, timeout.Token);
+        }
+    }
+
+    private sealed class DelayedUnwrap(IKeyWrapper inner) : IKeyWrapper
+    {
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Continue { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<(byte[] WrappedDek, string KekId)> WrapAsync(byte[] dek, CancellationToken ct) => inner.WrapAsync(dek, ct);
+
+        public async Task<byte[]> UnwrapAsync(byte[] wrappedDek, string kekId, CancellationToken ct)
+        {
+            Started.TrySetResult();
+            await Continue.Task.WaitAsync(ct);
+            return await inner.UnwrapAsync(wrappedDek, kekId, ct);
+        }
     }
 
     private sealed class HostMcp(IOutboundHttpClientFactory outbound) : IMcpGateway

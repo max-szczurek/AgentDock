@@ -37,7 +37,9 @@ jobs:
         run: dotnet test AgentDock.Tests
 
       - name: Publish
-        run: dotnet publish ${{ env.PROJECT }} -c Release -o "${{ env.PUBLISH_DIR }}"
+        run: |
+          dotnet publish ${{ env.PROJECT }} -c Release -o "${{ env.PUBLISH_DIR }}" \
+            -p:InformationalVersion="$GITHUB_SHA" -p:IncludeSourceRevisionInInformationalVersion=false
 
       - name: Package the published app
         working-directory: ${{ env.PUBLISH_DIR }}
@@ -81,13 +83,16 @@ jobs:
           resource-group-name: AgentDock
           package: agentdock.zip
 
-      - name: Verify staging health
+      - name: Verify the staged build is ready
         run: |
-          for attempt in {1..10}; do
-            if curl --fail --silent --show-error --max-time 10 \
-              https://agentdock-staging-fzeccvfrddemc5fj.eastus-01.azurewebsites.net/health; then
+          for attempt in {1..32}; do
+            if response=$(curl --fail --silent --show-error --max-time 8 \
+              https://agentdock-staging-fzeccvfrddemc5fj.eastus-01.azurewebsites.net/health) &&
+              jq -e --arg sha "$GITHUB_SHA" '.status == "ok" and .revision == $sha' <<< "$response" >/dev/null; then
+              echo "AgentDock staging is ready for $GITHUB_SHA."
               exit 0
             fi
-            sleep 5
+            sleep 12
           done
+          echo "::error::Staging did not become healthy on $GITHUB_SHA."
           exit 1

@@ -3,46 +3,61 @@ using AgentDock.Core.Outbound;
 
 namespace AgentDock.Core.Mcp;
 
-/// <summary>A per-turn credential and fixed arguments supplied by a signed-in host.</summary>
-public sealed class HostedMcpTurn(Uri endpoint, string bearerToken, Guid workspace)
+/// <summary>Tool access and fixed workspace arguments for one authenticated host turn.</summary>
+public sealed class HostedMcpTurn(ConnectionAccess? access, Guid workspace, string? workspaceArgument,
+    IReadOnlySet<string>? allowedTools)
 {
-    private const string WorkspaceArgument = "organization";
+    public HostedMcpTurn(Uri endpoint, string bearerToken, Guid workspace)
+        : this(new ConnectionAccess(Guid.Empty, endpoint, new OutboundCredential("Authorization", "Bearer " + bearerToken),
+            new Dictionary<string, string>(), 25), workspace, "organization", null) { }
 
-    public ConnectionAccess Access { get; } = new(Guid.Empty, endpoint,
-        new OutboundCredential("Authorization", "Bearer " + bearerToken), new Dictionary<string, string>(), 25);
+    public ConnectionAccess? Access { get; } = access;
 
     public async Task<TurnToolRegistry> BuildAsync(IMcpGateway gateway, CancellationToken ct)
     {
+        if (Access is not { } connection || allowedTools?.Count == 0) return TurnToolRegistry.Empty;
+
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromSeconds(Access.TimeoutSeconds));
-        var tools = await gateway.ListToolsAsync(Access, timeout.Token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(connection.TimeoutSeconds));
+        var tools = await gateway.ListToolsAsync(connection, timeout.Token);
         var definitions = new List<RegisteredTool>();
         foreach (var tool in tools)
         {
+            if (allowedTools is not null && !allowedTools.Contains(tool.Name)) continue;
             if (tool.AnnotationsJson is not { } annotations ||
-                JsonNode.Parse(annotations)?["readOnlyHint"]?.GetValue<bool>() != true ||
-                JsonNode.Parse(tool.InputSchemaJson) is not JsonObject schema ||
-                schema["properties"] is not JsonObject properties ||
-                !properties.Remove(WorkspaceArgument))
+                JsonNode.Parse(annotations) is not JsonObject metadata ||
+                metadata["readOnlyHint"] is not JsonValue readOnly ||
+                !readOnly.TryGetValue<bool>(out var declaredReadOnly) || !declaredReadOnly ||
+                JsonNode.Parse(tool.InputSchemaJson) is not JsonObject schema)
                 continue;
 
-            if (schema["required"] is JsonArray required)
+            if (workspaceArgument is { } field)
             {
-                var workspaceField = required.FirstOrDefault(item => item?.GetValue<string>() == WorkspaceArgument);
-                if (workspaceField is not null) required.Remove(workspaceField);
+                if (schema["properties"] is not JsonObject properties || !properties.Remove(field)) continue;
+                if (schema["required"] is JsonArray required)
+                {
+                    var boundField = required.FirstOrDefault(item => item is JsonValue value &&
+                        value.TryGetValue<string>(out var text) && text == field);
+                    if (boundField is not null) required.Remove(boundField);
+                }
             }
 
-            var name = ToolRegistryFactory.ExposedName("inventory", tool.Name);
+            var alias = allowedTools is null ? "inventory" : "hosted";
+            var name = ToolRegistryFactory.ExposedName(alias, tool.Name);
             definitions.Add(new RegisteredTool(name, tool.Title ?? tool.Name, tool.Description, schema, schema.ToJsonString(),
-                Guid.Empty, "Inventory", Guid.Empty, tool.Name, false, IsHosted: true));
+                connection.ConnectionId, alias, connection.ConnectionId, tool.Name, false, IsHosted: true));
         }
-        return new TurnToolRegistry(definitions, []);
+        // A provider can return names that normalize to the same model-facing identifier.
+        var unambiguous = definitions.GroupBy(tool => tool.ExposedName, StringComparer.Ordinal)
+            .Where(group => group.Count() == 1).Select(group => group.Single());
+        return new TurnToolRegistry(unambiguous, []);
     }
 
     public JsonObject Bind(JsonObject input)
     {
         var args = (JsonObject)input.DeepClone();
-        args[WorkspaceArgument] = workspace.ToString();
+        if (workspaceArgument is { } field)
+            args[field] = workspace.ToString();
         return args;
     }
 }

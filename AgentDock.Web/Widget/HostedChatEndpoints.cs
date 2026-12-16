@@ -1,14 +1,15 @@
 using System.Security.Cryptography;
 using System.Text;
 using AgentDock.Core.Data;
-using AgentDock.Core.Mcp;
+using AgentDock.Core.Services;
 using AgentDock.Core.Runtime;
 using Microsoft.EntityFrameworkCore;
 
 namespace AgentDock.Web.Widget;
 
 /// <summary>Accepts authenticated backend-to-backend calls from a configured host.</summary>
-internal sealed record HostedCaller(Agent Agent, Guid User, Guid Workspace, Uri McpUrl);
+internal sealed record HostedCaller(Agent Agent, Guid User, Guid Workspace, Uri? LegacyMcpUrl = null,
+    HostedIntegration? Integration = null);
 
 public static class HostedChatEndpoints
 {
@@ -17,7 +18,21 @@ public static class HostedChatEndpoints
         var group = app.MapGroup("/api/hosted-chat/v1/conversations").AllowAnonymous();
         group.AddEndpointFilter(LegacyModeAsync);
         group.AddEndpointFilter(AuthorizeHostAsync);
-        group.AddEndpointFilter(LoadLegacySessionAsync);
+        group.AddEndpointFilter(LoadSessionAsync);
+        MapConversationRoutes(group);
+        group.MapGet("/export", ExportAsync);
+    }
+
+    internal static void MapManagedHistory(RouteGroupBuilder integration)
+    {
+        var group = integration.MapGroup("/conversations");
+        group.AddEndpointFilter((invocation, next) => HostedIntegrationEndpoints.RequireMode(invocation, next, "AgentDock"));
+        group.AddEndpointFilter(LoadSessionAsync);
+        MapConversationRoutes(group);
+    }
+
+    private static void MapConversationRoutes(RouteGroupBuilder group)
+    {
         group.MapGet("", (HttpContext context, IConversationService conversations, CancellationToken ct) =>
             conversations.ListAsync(context.Session(), ct));
         group.MapPost("", async (HttpContext context, IConversationService conversations, CancellationToken ct) =>
@@ -32,7 +47,6 @@ public static class HostedChatEndpoints
                 Results.Ok(new { conversation.Id, messages = await conversations.MessagesAsync(conversation, ct) });
         });
         group.MapPost("/{id:guid}/turns", TurnAsync);
-        group.MapGet("/export", ExportAsync);
     }
 
     private static ValueTask<object?> LegacyModeAsync(EndpointFilterInvocationContext invocation, EndpointFilterDelegate next)
@@ -53,6 +67,7 @@ public static class HostedChatEndpoints
         var rows = await db.Conversations.AsNoTracking()
             .Where(c => c.AgentId == session.AgentId && c.AccountId == session.AccountId &&
                 c.ExternalUserId == session.ExternalUserId && c.ExternalSessionId == session.ExternalSessionId &&
+                c.HostedIntegrationId == null &&
                 c.DeletedUtc == null && c.MessageCount > 0)
             .OrderBy(c => c.Id).Skip(offset).Take(pageSize + 1)
             .Select(c => new ConversationView(c.Id, c.Title, c.UpdatedUtc)).ToListAsync(ct);
@@ -83,8 +98,7 @@ public static class HostedChatEndpoints
         if (!CryptographicOperations.FixedTimeEquals(expected, SHA256.HashData(Encoding.UTF8.GetBytes(authorization))))
             return Results.Unauthorized();
 
-        if (!Guid.TryParse(context.Request.Headers["X-AgentDock-User"], out var user) || user == Guid.Empty ||
-            !Guid.TryParse(context.Request.Headers["X-AgentDock-Workspace"], out var workspace) || workspace == Guid.Empty)
+        if (!HostedIntegrationEndpoints.TryReadScope(context, out var user, out var workspace))
             return Results.BadRequest();
 
         var db = services.GetRequiredService<AgentDockDbContext>();
@@ -96,18 +110,20 @@ public static class HostedChatEndpoints
         return await next(invocation);
     }
 
-    private static async ValueTask<object?> LoadLegacySessionAsync(EndpointFilterInvocationContext invocation, EndpointFilterDelegate next)
+    private static async ValueTask<object?> LoadSessionAsync(EndpointFilterInvocationContext invocation, EndpointFilterDelegate next)
     {
         var context = invocation.HttpContext;
         var services = context.RequestServices;
-        var hosted = (HostedCaller)context.Items[typeof(HostedCaller)]!;
-        var (agent, user, workspace, mcpUrl) = hosted;
+        var hosted = context.Hosted();
+        var (agent, user, workspace, legacyUrl, integration) = hosted;
         var agentId = agent.Id;
+        var integrationId = integration?.Id;
         var db = services.GetRequiredService<AgentDockDbContext>();
         var ct = context.RequestAborted;
-        var identity = $"inventory:{user:N}:{workspace:N}";
-        var session = await db.VisitorSessions.AsNoTracking().SingleOrDefaultAsync(s =>
-            s.AgentId == agentId && s.Mode == "Signed" && s.ExternalUserId == identity, ct);
+        var identity = integrationId is null ? $"inventory:{user:N}:{workspace:N}" : user.ToString("N");
+        var scoped = db.VisitorSessions.AsNoTracking().Where(s => s.AgentId == agentId && s.Mode == "Signed" &&
+            s.ExternalUserId == identity && s.ExternalSessionId == workspace && s.HostedIntegrationId == integrationId);
+        var session = await scoped.SingleOrDefaultAsync(ct);
         if (session is null)
         {
             var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
@@ -115,7 +131,7 @@ public static class HostedChatEndpoints
             {
                 AccountId = agent.AccountId, AgentId = agent.Id, Mode = "Signed",
                 ExternalUserId = identity, ExternalSessionId = workspace,
-                HostOrigin = mcpUrl.GetLeftPart(UriPartial.Authority),
+                HostedIntegrationId = integrationId, HostOrigin = legacyUrl?.GetLeftPart(UriPartial.Authority) ?? "",
                 TokenHash = RandomNumberGenerator.GetBytes(32), IpHash = VisitorSessionService.Hash(user.ToString()),
                 CreatedUtc = now, LastSeenUtc = now, ExpiresUtc = now
             };
@@ -129,8 +145,7 @@ public static class HostedChatEndpoints
             {
                 // A simultaneous request may have created the stable history identity first.
                 db.Entry(candidate).State = EntityState.Detached;
-                session = await db.VisitorSessions.AsNoTracking().SingleOrDefaultAsync(s =>
-                    s.AgentId == agentId && s.Mode == "Signed" && s.ExternalUserId == identity, ct);
+                session = await scoped.SingleOrDefaultAsync(ct);
                 if (session is null) throw;
             }
         }
@@ -146,11 +161,9 @@ public static class HostedChatEndpoints
         var conversation = await conversations.GetOwnedAsync(session, id, ct);
         if (conversation is null) return Results.NotFound();
 
-        var token = context.Request.Headers["X-AgentDock-Mcp-Token"].ToString();
-        if (token.Length is < 32 or > 4096) return Results.BadRequest();
-
-        var hosted = (HostedCaller)context.Items[typeof(HostedCaller)]!;
-        var toolContext = new HostedMcpTurn(hosted.McpUrl, token, hosted.Workspace);
+        var hosted = context.Hosted();
+        var (toolContext, error) = await HostedIntegrationEndpoints.ResolveToolsAsync(context, ct);
+        if (error is not null) return error;
         var prepared = await turns.PrepareAsync(new TurnRequest(hosted.Agent, session, conversation, body.Text ?? "",
             null, session.ExternalUserId, toolContext), ct);
         if (prepared.Rejection is { } rejected)
@@ -158,6 +171,39 @@ public static class HostedChatEndpoints
 
         var handle = prepared.Handle!;
         using var cancellation = ct.Register(handle.Cancel);
+        if (hosted.Integration is not null)
+        {
+            try
+            {
+                return await HostedExecutionEndpoints.StreamAsync(context, async (emit, token) =>
+                {
+                    using var stop = token.Register(handle.Cancel);
+                    var ended = false;
+                    await foreach (var message in handle.Events.ReadAllAsync(token))
+                    {
+                        var item = message.Name switch
+                        {
+                            "turn.started" => new ExecutionEvent("status", "Preparing the assistant…"),
+                            "tool.started" => new ExecutionEvent("status", "Looking up information…"),
+                            "text.delta" => new ExecutionEvent("delta", message.Data["text"]?.GetValue<string>()),
+                            "error" => new ExecutionEvent("error", message.Data["message"]?.GetValue<string>()),
+                            "message.completed" when message.Data["incomplete"]?.GetValue<bool>() != true => new ExecutionEvent("done"),
+                            _ => null
+                        };
+                        if (item is null || ended) continue;
+                        await emit(item, token);
+                        ended = item.Type is "done" or "error";
+                    }
+                    if (!ended) await emit(new("error", "The assistant’s reply was interrupted."), token);
+                }, ct);
+            }
+            finally
+            {
+                handle.Cancel();
+                await handle.Completion;
+            }
+        }
+
         var failed = false;
         await foreach (var message in handle.Events.ReadAllAsync(ct))
             failed |= message.Name == "error";

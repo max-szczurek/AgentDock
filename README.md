@@ -106,35 +106,29 @@ Unit tests need nothing. Integration tests that use SQL run only when `AGENTDOCK
 
 Publish with `dotnet publish AgentDock.Web -c Release` and deploy the output to the App Service, for example with the `azure/webapps-deploy` GitHub Action. Set the configuration above as application settings first.
 
-When a hosted agent and Key Vault are configured on App Service, AgentDock loads that agent's model access during startup. The health endpoint returns 503 while that warm-up is in progress. It also reports the running build revision so deployment checks can distinguish the new worker from an earlier one.
+When a legacy hosted agent and Key Vault are configured on App Service, AgentDock loads that agent's model access during startup. The health endpoint returns 503 while that warm-up is in progress. It also reports the running build revision so deployment checks can distinguish the new worker from an earlier one.
 
 ## Embedding an agent
 
 On an agent's Embed page, AgentDock shows a script tag to paste before the closing `</body>` of any page on an allowed origin. The snippet contains no secrets. Chat is served from a frame with a per-agent content security policy, so a site that is not on the agent's allowed-origin list cannot embed it.
 
-### Signed-in host integration
+### Hosted integrations
 
-AgentDock supports two ways to embed a chat experience in a signed-in application. Use the execution API when the host owns and stores its conversations. Use the hosted chat API when AgentDock should store and serve the conversation history. Both use a dedicated agent and share the server settings below.
+Use **Hosted integrations → New hosted integration** when your application's backend signs users in and renders chat. Create an MCP connection under **Connections** if the agent needs tools. Select one of your agents, choose a history owner, and optionally select the MCP connection and enter the exact tool names to allow. Hosted integrations expose only listed MCP tools that declare `annotations.readOnlyHint: true`.
 
-| Setting | Value |
-| --- | --- |
-| `AgentDock__HostedChat__AgentId` | UUID of an enabled agent owned by an account with a working Anthropic key. Dedicate this agent to the host integration. |
-| `AgentDock__HostedChat__HostKey` | Shared random bearer secret, at least 32 characters. Configure the same secret on the host server. |
-| `AgentDock__HostedChat__McpUrl` | Full HTTPS URL of the host's MCP endpoint. |
+**Use the connection’s authentication** uses the saved connection settings. **Host supplies a bearer token each turn** sends the host's `X-AgentDock-Mcp-Token` to the configured MCP endpoint as its bearer credential. This mode uses the connection's endpoint and timeout. If you set an MCP workspace argument, AgentDock removes it from the model-facing schema and fills it from `X-AgentDock-Workspace`. Your MCP server should validate the delegated credential and enforce its user, workspace, and tool permissions.
 
-The host server authenticates the user and checks workspace membership before calling AgentDock. It supplies the shared bearer secret and the authenticated user and workspace UUIDs in `X-AgentDock-User` and `X-AgentDock-Workspace`. Keep the shared secret on the servers. The browser calls the host's own API.
+Create a server key on the integration page and copy it to your backend’s secret store. AgentDock shows each new key once. A key authenticates only its integration. To rotate a key, create a second one, update your backend, then revoke the first. Revocation and disabling an integration take effect on subsequent requests.
 
-For each turn, the host sends a short-lived `X-AgentDock-Mcp-Token` scoped to that user and workspace. AgentDock makes the MCP calls with that token. It exposes tools that declare `annotations.readOnlyHint: true` and have an `organization` input property. AgentDock fills that argument from the workspace header. The MCP server must still validate the credential and enforce the user, workspace, and tool permissions.
+The host authenticates the user and verifies workspace access before calling AgentDock. It sends `Authorization: Bearer <integration key>`, `X-AgentDock-User`, and `X-AgentDock-Workspace`. The two scope headers use nonempty UUIDs. Keep the key and any delegated MCP token on the backend. The browser calls your application.
 
-#### Store history in the host application
+#### Host application stores history
 
-Call `POST /api/hosted-execution/v1/turns` with the messages to include in the model's context, oldest first, ending with the current user message. Each entry has a `role` of `user` or `assistant` and a `text` value. The request accepts up to 40 entries and 32,000 text characters in total. The agent's configured message limit also applies to the current user message.
-
-Here is a server-side example. Set the environment variables to your AgentDock URL, shared secret, authenticated user and workspace UUIDs, and short-lived MCP token.
+Call `POST /api/hosted-integrations/v1/{integrationId}/turns`. Send the messages to include in the model’s context, oldest first, ending with the current user message. Each entry has a `role` of `user` or `assistant` and a `text` value. The request accepts up to 40 entries and 32,000 text characters in total. The agent's configured message limit also applies to the current user message.
 
 ```bash
-curl --no-buffer "$AGENTDOCK_URL/api/hosted-execution/v1/turns" \
-  -H "Authorization: Bearer $AGENTDOCK_HOST_KEY" \
+curl --no-buffer "$AGENTDOCK_URL/api/hosted-integrations/v1/$INTEGRATION_UUID/turns" \
+  -H "Authorization: Bearer $AGENTDOCK_INTEGRATION_KEY" \
   -H "X-AgentDock-User: $HOST_USER_UUID" \
   -H "X-AgentDock-Workspace: $HOST_WORKSPACE_UUID" \
   -H "X-AgentDock-Mcp-Token: $HOST_MCP_TOKEN" \
@@ -142,19 +136,27 @@ curl --no-buffer "$AGENTDOCK_URL/api/hosted-execution/v1/turns" \
   --data '{"messages":[{"role":"user","text":"Which parts are in the back room?"}]}'
 ```
 
-A successful request opens a `text/event-stream` response. Each event carries a JSON object on a `data:` line. Ignore lines starting with `:`, which keep the connection active during waits.
+Use the MCP token header for the per-turn credential option. AgentDock retains aggregate usage in this history mode. Your host stores the conversation and provides the relevant messages on the next turn.
 
-| `type` | What the host should do |
+#### AgentDock stores history
+
+Under `/api/hosted-integrations/v1/{integrationId}/conversations`, use `POST` to start a conversation and `GET` to list conversations with messages. Use `GET /{conversationId}` to reopen it. Send `{"text":"..."}` to `POST /{conversationId}/turns` for a streamed reply. AgentDock scopes the conversation to the integration, user, and workspace. Create a new integration to choose a different agent or history owner.
+
+#### Read the reply stream
+
+Check the HTTP status, then read `text/event-stream`. Ignore lines starting with `:`, which keep the connection active during waits. Each `data:` line contains a JSON event.
+
+| `type` | Client behavior |
 | --- | --- |
-| `status` | Display the progress message from `text` if desired. |
-| `delta` | Append `text` to the reply and forward it to the user. |
-| `done` | Finalize the reply in the host's storage. |
+| `status` | Display the progress message from `text`. |
+| `delta` | Append `text` to the reply. |
+| `done` | Finalize the reply. |
 | `error` | Treat the reply as incomplete and show the error from `text`. |
 
-Check the HTTP status before reading the stream. If the stream ends without `done` or `error`, treat the reply as interrupted. Closing the request cancels the turn. AgentDock keeps the supplied history and tool results in memory during the turn and stores aggregate usage counters. The host chooses its database, controls access to the transcript, and includes the relevant messages when it starts the next turn.
+Closing the request cancels the turn. A connection that ends before `done` or `error` is an interrupted turn.
 
-#### Store history in AgentDock
+### Legacy hosted endpoints
 
-Use `GET /api/hosted-chat/v1/conversations` to list conversations and `POST` to create one. Use `GET /api/hosted-chat/v1/conversations/{id}` to read a conversation. Send `{"text":"..."}` to `POST /api/hosted-chat/v1/conversations/{id}/turns` to add a turn and receive the updated messages after completion. AgentDock scopes these conversations to the authenticated host's user and workspace.
+Existing integrations using `AgentDock__HostedChat__AgentId`, `AgentDock__HostedChat__HostKey`, and `AgentDock__HostedChat__McpUrl` can continue to call `/api/hosted-execution/v1/turns` and `/api/hosted-chat/v1/conversations` during cutover. Their server sends the legacy bearer secret, the same user and workspace headers, and a short-lived MCP token for each turn.
 
-Hosted chat is read/write by default. When moving an existing integration to host-owned storage, set `AgentDock__HostedChat__HistoryMode` to `ReadOnly` after moving traffic to the execution API. Use `GET /api/hosted-chat/v1/conversations/export?offset=0` to page through conversation metadata for the supplied user and workspace. Follow `nextOffset` until it is `null`, fetching each conversation's messages by ID. After migration, `Disabled` turns off the hosted chat routes. Stored transcripts remain subject to the owner's retention or deletion policy.
+For legacy stored chats, set `AgentDock__HostedChat__HistoryMode=ReadOnly` after moving new turns to a configurable integration. Use `GET /api/hosted-chat/v1/conversations/export?offset=0` to page through metadata for the authenticated legacy user and workspace. Follow `nextOffset` until it is `null`, fetching each conversation's messages by ID. Use `Disabled` to retire the legacy conversation routes after migration. Existing transcripts remain subject to the owner’s retention policy.

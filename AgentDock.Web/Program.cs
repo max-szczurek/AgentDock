@@ -138,6 +138,7 @@ app.MapRazorPages();
 app.MapWidget();
 app.MapHostedChat();
 app.MapHostedExecution();
+app.MapHostedIntegrations();
 var buildRevision = typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
 app.MapGet("/health", async (HttpContext context, AgentDockDbContext db, CancellationToken ct) =>
 {

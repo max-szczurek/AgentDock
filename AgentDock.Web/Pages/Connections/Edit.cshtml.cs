@@ -89,6 +89,11 @@ public class EditModel(IConnectionService connections, ICurrentAccountAccessor a
         if (account == null) return Forbid();
         var r = await connections.DeleteAsync(account.Id, id, removeFromAll, ct);
         if (!r.Found) return NotFound();
+        if (r.HostedIntegrations is { Count: > 0 })
+        {
+            Message = "Used by hosted integrations " + string.Join(", ", r.HostedIntegrations) + ". Change their connection or disable them first.";
+            return RedirectToPage(new { id });
+        }
         if (!r.Deleted && r.HttpTools is { Count: > 0 })
         {
             Message = "Used by HTTP tools: " + string.Join(", ", r.HttpTools) + ". Delete or change those tools first.";

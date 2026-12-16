@@ -1,0 +1,168 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.RegularExpressions;
+using AgentDock.Core.Data;
+using AgentDock.Core.Mcp;
+using AgentDock.Core.Outbound;
+using AgentDock.Core.Runtime;
+using AgentDock.Core.Services;
+using AgentDock.Tests.Infrastructure;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+namespace AgentDock.Tests.Integration;
+
+public partial class McpToolTests
+{
+    [TestMethod]
+    public async Task HostedIntegrationUiProvisionsAKeyAndStreamsScopedReadOnlyTools()
+    {
+        HostMcp? mcp = null;
+        await using var env = await Env.StartAsync(services =>
+        {
+            services.RemoveAll<IMcpGateway>();
+            services.AddScoped<IMcpGateway>(sp => mcp ??= new HostMcp(sp.GetRequiredService<IOutboundHttpClientFactory>()));
+        });
+        using var scope = env.Factory.Services.CreateScope();
+        var connections = scope.ServiceProvider.GetRequiredService<IConnectionService>();
+        var db = scope.ServiceProvider.GetRequiredService<AgentDockDbContext>();
+        var saved = await connections.CreateAsync(env.AccountId, new ConnectionInput
+        {
+            Name = "Inventory MCP", BaseUrl = $"http://inventory.example.test:{env.McpPort}/mcp"
+        });
+        Assert.IsTrue(saved.Success, string.Join("; ", saved.Errors));
+        var connection = saved.Connection!;
+
+        const string createPath = "/HostedIntegrations/Edit";
+        var form = await env.Owner.GetStringAsync(createPath);
+        using var create = await WebHelpers.PostAsync(env.Owner, createPath, WebHelpers.Token(form), new()
+        {
+            ["Input.Name"] = "Integration QA", ["Input.AgentId"] = env.Agent.Id.ToString(),
+            ["Input.HistoryMode"] = "Host", ["Input.ConnectionId"] = connection.Id.ToString(),
+            ["Input.CredentialMode"] = "PerTurn", ["Input.WorkspaceArgument"] = "organization",
+            ["Input.AllowedTools"] = "get_stock\ndelete_part", ["Input.Enabled"] = "true"
+        });
+        Assert.AreEqual(HttpStatusCode.Redirect, create.StatusCode);
+        var editPath = create.Headers.Location!.OriginalString;
+        var integrationId = Guid.Parse(editPath.Split('/').Last());
+        var edit = await env.Owner.GetStringAsync(editPath);
+        StringAssert.Contains(edit, "Integration QA");
+        using var createKey = await WebHelpers.PostAsync(env.Owner, editPath + "?handler=CreateKey",
+            WebHelpers.Token(edit), new() { ["KeyName"] = "Staging backend" });
+        Assert.AreEqual(HttpStatusCode.OK, createKey.StatusCode);
+        var disclosure = await createKey.Content.ReadAsStringAsync();
+        var key = Regex.Match(disclosure, @"ad_host_[a-f0-9]{32}\.[A-F0-9]{64}").Value;
+        Assert.IsFalse(string.IsNullOrEmpty(key));
+        Assert.IsTrue(createKey.Headers.CacheControl!.NoStore);
+        Assert.IsFalse((await env.Owner.GetStringAsync(editPath)).Contains(key, StringComparison.Ordinal));
+
+        var otherEmail = TestDb.NewTestEmail();
+        var otherSecret = WebHelpers.NewSecret();
+        try
+        {
+            await using var otherAccount = WebHelpers.Factory(otherSecret, otherEmail);
+            using var other = otherAccount.NewClient();
+            await WebHelpers.LoginAsync(other, otherEmail, otherSecret);
+            Assert.AreEqual(HttpStatusCode.NotFound, (await other.GetAsync(editPath)).StatusCode);
+        }
+        finally { await TestDb.DeleteUserAsync(otherEmail); }
+
+        var user = Guid.NewGuid();
+        var workspace = Guid.NewGuid();
+        using var host = ScopedHost(env, key, user, workspace);
+        var root = IntegrationPath(integrationId);
+        using var noDelegate = await host.PostAsJsonAsync(root + "/turns",
+            new { messages = new[] { new { role = "user", text = "Find stock." } } });
+        Assert.AreEqual(HttpStatusCode.BadRequest, noDelegate.StatusCode);
+        host.DefaultRequestHeaders.Add("X-AgentDock-Mcp-Token", "synthetic-per-turn-inventory-token");
+        using var wrongIntegration = await host.PostAsJsonAsync(IntegrationPath(Guid.NewGuid()) + "/turns",
+            new { messages = new[] { new { role = "user", text = "Find stock." } } });
+        Assert.AreEqual(HttpStatusCode.Unauthorized, wrongIntegration.StatusCode);
+        Assert.AreEqual(HttpStatusCode.NotFound, (await host.GetAsync(root + "/conversations")).StatusCode);
+
+        env.Claude.Script = CallThenAnswer("hosted__get_stock", """{"sku":"QA","organization":"override-attempt"}""");
+        using var turn = await host.PostAsJsonAsync(root + "/turns",
+            new { messages = new[] { new { role = "user", text = "Find stock." } } });
+        Assert.AreEqual(HttpStatusCode.OK, turn.StatusCode);
+        StringAssert.Contains(await turn.Content.ReadAsStringAsync(), "\"type\":\"done\"");
+        Assert.AreEqual(workspace.ToString(), mcp!.LastArguments!["organization"]!.GetValue<string>());
+        var tool = env.Claude.Requests.First().Tools!.Single();
+        Assert.AreEqual("hosted__get_stock", tool["name"]!.GetValue<string>());
+        Assert.IsNull(tool["input_schema"]!["properties"]!["organization"]);
+        Assert.IsFalse(await db.VisitorSessions.AnyAsync(row => row.AgentId == env.Agent.Id));
+        Assert.IsFalse(await db.Conversations.AnyAsync(row => row.AgentId == env.Agent.Id));
+        Assert.IsFalse(await db.ToolExecutions.AnyAsync(row => row.AgentId == env.Agent.Id));
+
+        var issued = await db.HostedIntegrationKeys.AsNoTracking().SingleAsync(row => row.IntegrationId == integrationId);
+        Assert.AreEqual(32, issued.KeyHash.Length);
+        var integrations = scope.ServiceProvider.GetRequiredService<HostedIntegrationService>();
+        var replacement = await integrations.CreateKeyAsync(env.AccountId, integrationId, "Replacement", CancellationToken.None);
+        Assert.IsNotNull(await integrations.AuthenticateAsync(integrationId, key, CancellationToken.None));
+        Assert.IsNotNull(await integrations.AuthenticateAsync(integrationId, replacement!, CancellationToken.None));
+        using var revoked = await WebHelpers.PostAsync(env.Owner, $"{editPath}?handler=RevokeKey&keyId={issued.Id:D}",
+            WebHelpers.Token(await env.Owner.GetStringAsync(editPath)));
+        Assert.AreEqual(HttpStatusCode.Redirect, revoked.StatusCode);
+        using var rejected = await host.PostAsJsonAsync(root + "/turns",
+            new { messages = new[] { new { role = "user", text = "Find stock." } } });
+        Assert.AreEqual(HttpStatusCode.Unauthorized, rejected.StatusCode);
+        Assert.IsNotNull(await integrations.AuthenticateAsync(integrationId, replacement!, CancellationToken.None));
+    }
+
+    [TestMethod]
+    public async Task ManagedHostedHistoryIsIsolatedByIntegrationUserAndWorkspace()
+    {
+        await using var env = await Env.StartAsync();
+        using var scope = env.Factory.Services.CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<HostedIntegrationService>();
+
+        async Task<(string Root, string Key)> Create(string name)
+        {
+            var result = await service.SaveAsync(env.AccountId, null,
+                new HostedIntegrationInput { Name = name, AgentId = env.Agent.Id, HistoryMode = "AgentDock" },
+                CancellationToken.None);
+            Assert.IsNotNull(result.Integration);
+            var id = result.Integration!.Id;
+            return (IntegrationPath(id), (await service.CreateKeyAsync(env.AccountId, id, "Host", CancellationToken.None))!);
+        }
+
+        var first = await Create("First host");
+        var second = await Create("Second host");
+        var user = Guid.NewGuid();
+        var workspace = Guid.NewGuid();
+        env.Claude.Script = (_, _) => FakeClaudeGateway.Text("hello from AgentDock");
+        using var host = ScopedHost(env, first.Key, user, workspace);
+        using var created = await host.PostAsync(first.Root + "/conversations", null);
+        Assert.AreEqual(HttpStatusCode.Created, created.StatusCode);
+        var thread = (await created.Content.ReadFromJsonAsync<ConversationView>())!.Id;
+        var path = first.Root + $"/conversations/{thread:D}";
+        using var completed = await host.PostAsJsonAsync(path + "/turns", new { text = "Hi." });
+        Assert.AreEqual("text/event-stream", completed.Content.Headers.ContentType?.MediaType);
+        StringAssert.Contains(await completed.Content.ReadAsStringAsync(), "\"type\":\"done\"");
+        StringAssert.Contains(await host.GetStringAsync(path), "hello from AgentDock");
+        Assert.HasCount(1, (await host.GetFromJsonAsync<ConversationView[]>(first.Root + "/conversations"))!);
+        Assert.AreEqual(HttpStatusCode.NotFound, (await host.PostAsJsonAsync(first.Root + "/turns",
+            new { messages = new[] { new { role = "user", text = "Wrong mode." } } })).StatusCode);
+
+        using var otherUser = ScopedHost(env, first.Key, Guid.NewGuid(), workspace);
+        using var otherWorkspace = ScopedHost(env, first.Key, user, Guid.NewGuid());
+        using var otherIntegration = ScopedHost(env, second.Key, user, workspace);
+        Assert.AreEqual(HttpStatusCode.NotFound, (await otherUser.GetAsync(path)).StatusCode);
+        Assert.AreEqual(HttpStatusCode.NotFound, (await otherWorkspace.GetAsync(path)).StatusCode);
+        Assert.AreEqual(HttpStatusCode.NotFound, (await otherIntegration.GetAsync(second.Root + $"/conversations/{thread:D}")).StatusCode);
+        Assert.HasCount(0, (await otherIntegration.GetFromJsonAsync<ConversationView[]>(second.Root + "/conversations"))!);
+        Assert.HasCount(0, env.Claude.Requests.Single().Tools ?? []);
+    }
+
+    private static string IntegrationPath(Guid id) => $"/api/hosted-integrations/v1/{id:D}";
+
+    private static HttpClient ScopedHost(Env env, string key, Guid user, Guid workspace)
+    {
+        var client = env.Factory.CreateClient(new() { AllowAutoRedirect = false, HandleCookies = false });
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", key);
+        client.DefaultRequestHeaders.Add("X-AgentDock-User", user.ToString());
+        client.DefaultRequestHeaders.Add("X-AgentDock-Workspace", workspace.ToString());
+        return client;
+    }
+}

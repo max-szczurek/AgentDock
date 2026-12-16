@@ -5,9 +5,10 @@
     <h1>Tools for @Model.AgentName</h1>
     <span><a href="/Agents/Edit/@Model.AgentId">Back to agent</a> | <a href="/Agents/Transcripts/@Model.AgentId">Transcripts</a></span>
 </div>
-<p class="muted">Pick which tools from your connections this agent may use. Only ticked tools are ever offered to the model.
+<p class="muted">Pick which tools this agent may use in its embedded widget.
 Tools that change data (or do not declare themselves read-only) require confirmation by default.
 When the agent wants to use a tool that requires confirmation, the visitor sees an approval card in the chat first.</p>
+<p class="muted">Set up server-to-server tools under <a asp-page="/HostedIntegrations/Index">Hosted integrations</a>.</p>
 @if (!string.IsNullOrEmpty(Model.Message)) { <p class="notice" id="tools-message">@Model.Message</p> }
 @foreach (var e in Model.Errors) { <p class="error">@e</p> }
 @if (Model.Items.Count == 0 && Model.HttpItems.Count == 0) { <p class="muted" id="no-connections">No connections or HTTP tools yet. <a href="/Connections/Edit">Create a connection</a> or an <a href="/HttpTools/Edit">HTTP tool</a>.</p> }

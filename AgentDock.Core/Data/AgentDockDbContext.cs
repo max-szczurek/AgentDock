@@ -20,6 +20,8 @@ public class AgentDockDbContext(DbContextOptions<AgentDockDbContext> options)
     public DbSet<ToolExecution> ToolExecutions => Set<ToolExecution>();
     public DbSet<HttpTool> HttpTools => Set<HttpTool>();
     public DbSet<AgentHttpTool> AgentHttpTools => Set<AgentHttpTool>();
+    public DbSet<HostedIntegration> HostedIntegrations => Set<HostedIntegration>();
+    public DbSet<HostedIntegrationKey> HostedIntegrationKeys => Set<HostedIntegrationKey>();
     public DbSet<VisitorSession> VisitorSessions => Set<VisitorSession>();
     public DbSet<Conversation> Conversations => Set<Conversation>();
     public DbSet<ConversationMessage> ConversationMessages => Set<ConversationMessage>();
@@ -179,6 +181,30 @@ public class AgentDockDbContext(DbContextOptions<AgentDockDbContext> options)
             e.Property(x => x.StartedUtc).HasColumnType("datetime2(3)");
             e.Property(x => x.CompletedUtc).HasColumnType("datetime2(3)");
             e.Property(x => x.ExpiresUtc).HasColumnType("datetime2(3)");
+        });
+
+        builder.Entity<HostedIntegration>(e =>
+        {
+            e.ToTable("HostedIntegration");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).ValueGeneratedNever();
+            e.Property(x => x.Name).HasMaxLength(100);
+            e.Property(x => x.HistoryMode).HasMaxLength(10);
+            e.Property(x => x.CredentialMode).HasMaxLength(10);
+            e.Property(x => x.WorkspaceArgument).HasMaxLength(128);
+            e.Property(x => x.CreatedUtc).HasColumnType("datetime2(3)");
+            e.Property(x => x.UpdatedUtc).HasColumnType("datetime2(3)");
+        });
+
+        builder.Entity<HostedIntegrationKey>(e =>
+        {
+            e.ToTable("HostedIntegrationKey");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).ValueGeneratedNever();
+            e.Property(x => x.Name).HasMaxLength(100);
+            e.Property(x => x.KeyHash).HasColumnType("binary(32)");
+            e.Property(x => x.CreatedUtc).HasColumnType("datetime2(3)");
+            e.Property(x => x.RevokedUtc).HasColumnType("datetime2(3)");
         });
 
         builder.Entity<VisitorSession>(e =>

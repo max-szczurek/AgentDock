@@ -104,7 +104,7 @@ public sealed class ToolExecutor(AgentDockDbContext db, IConnectionService conne
         return await RunAsync(ctx, tool, row, args, isNew: false, keepContent: true, ct);
     }
 
-    private static (string Code, string Message)? Validate(RegisteredTool tool, JsonObject args)
+    internal static (string Code, string Message)? Validate(RegisteredTool tool, JsonObject args)
     {
         try
         {

@@ -132,6 +132,7 @@ app.UseAuthorization();
 app.MapRazorPages();
 app.MapWidget();
 app.MapHostedChat();
+app.MapHostedExecution();
 app.MapGet("/health", async (AgentDockDbContext db, CancellationToken ct) =>
     await db.Database.CanConnectAsync(ct) ? Results.Ok(new { status = "ok" }) : Results.StatusCode(503))
     .AllowAnonymous();

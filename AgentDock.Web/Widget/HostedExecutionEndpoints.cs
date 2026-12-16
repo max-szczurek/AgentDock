@@ -39,14 +39,49 @@ public static class HostedExecutionEndpoints
         ctx.Response.Headers["X-Accel-Buffering"] = "no";
         await ctx.Response.StartAsync(ct);
 
-        async Task Emit(ExecutionEvent message, CancellationToken cancellation)
+        using var stream = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        using var writing = new SemaphoreSlim(1);
+
+        async Task WriteFrame(string frame, CancellationToken cancellation)
         {
-            await ctx.Response.WriteAsync($"data: {JsonSerializer.Serialize(message, Json)}\n\n", cancellation);
-            await ctx.Response.Body.FlushAsync(cancellation);
+            await writing.WaitAsync(cancellation);
+            try
+            {
+                await ctx.Response.WriteAsync(frame, cancellation);
+                await ctx.Response.Body.FlushAsync(cancellation);
+            }
+            finally { writing.Release(); }
         }
 
-        var tools = new HostedMcpTurn(hosted.McpUrl, token, hosted.Workspace);
-        await execution.RunAsync(hosted.Agent, hosted.User, hosted.Workspace, tools, messages, Emit, ct);
+        async Task KeepAlive()
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(8));
+            try
+            {
+                while (await timer.WaitForNextTickAsync(stream.Token))
+                    await WriteFrame(": keepalive\n\n", stream.Token);
+            }
+            catch (OperationCanceledException) when (stream.IsCancellationRequested) { }
+            catch (IOException)
+            {
+                await stream.CancelAsync();
+            }
+        }
+
+        await WriteFrame(": connected\n\n", stream.Token);
+        var keepAlive = KeepAlive();
+        try
+        {
+            var tools = new HostedMcpTurn(hosted.McpUrl, token, hosted.Workspace);
+            await execution.RunAsync(hosted.Agent, hosted.User, hosted.Workspace, tools, messages,
+                (message, cancellation) => WriteFrame($"data: {JsonSerializer.Serialize(message, Json)}\n\n", cancellation),
+                stream.Token);
+        }
+        finally
+        {
+            await stream.CancelAsync();
+            await keepAlive;
+        }
         return Results.Empty;
     }
 }

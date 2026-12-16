@@ -1,3 +1,4 @@
+using System.Reflection;
 using AgentDock.Core;
 using AgentDock.Core.Data;
 using AgentDock.Core.Security;
@@ -60,8 +61,12 @@ builder.Services.AddSingleton(_ => vaultCredential.Value);
 if (!builder.Environment.IsDevelopment() &&
     !string.IsNullOrWhiteSpace(config["WEBSITE_HOSTNAME"]) &&
     !string.IsNullOrWhiteSpace(config["AGENTDOCK_KEYVAULT_KEY_ID"]) &&
-    !string.IsNullOrWhiteSpace(config["AgentDock:HostedChat:AgentId"]))
-    builder.Services.AddHostedService<KeyVaultTokenWarmup>();
+    Guid.TryParse(config["AgentDock:HostedChat:AgentId"], out var hostedAgentId) &&
+    hostedAgentId != Guid.Empty)
+{
+    builder.Services.AddSingleton<HostedAgentWarmup>();
+    builder.Services.AddHostedService(services => services.GetRequiredService<HostedAgentWarmup>());
+}
 
 var dp = builder.Services.AddDataProtection().SetApplicationName("AgentDock").PersistKeysToDbContext<AgentDockDbContext>();
 var dpKey = config["AGENTDOCK_DATAPROTECTION_KEY_ID"];
@@ -133,8 +138,15 @@ app.MapRazorPages();
 app.MapWidget();
 app.MapHostedChat();
 app.MapHostedExecution();
-app.MapGet("/health", async (AgentDockDbContext db, CancellationToken ct) =>
-    await db.Database.CanConnectAsync(ct) ? Results.Ok(new { status = "ok" }) : Results.StatusCode(503))
+var buildRevision = typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+app.MapGet("/health", async (HttpContext context, AgentDockDbContext db, CancellationToken ct) =>
+{
+    if (context.RequestServices.GetService<HostedAgentWarmup>() is { Finished: false })
+        return Results.StatusCode(503);
+    return await db.Database.CanConnectAsync(ct)
+        ? Results.Ok(new { status = "ok", revision = buildRevision })
+        : Results.StatusCode(503);
+})
     .AllowAnonymous();
 
 app.Run();

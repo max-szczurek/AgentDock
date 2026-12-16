@@ -40,7 +40,7 @@ AgentDock is built to run on Azure. To host your own copy you need:
 
 | Resource | What it is used for |
 |---|---|
-| App Service (Linux, .NET 10) | Runs `AgentDock.Web`. Turn on HTTPS only, Always On, and a system-assigned managed identity. Set the health check path to `/health`. |
+| App Service (Linux, .NET 10) | Runs `AgentDock.Web`. Turn on HTTPS only, Always On, and a system-assigned managed identity. Set the health check path to `/health`. To make App Service wait for readiness when replacing a worker, also set `WEBSITE_WARMUP_PATH=/health` and `WEBSITE_WARMUP_STATUSES=200`. |
 | Azure SQL Database | Stores accounts, agents, conversations, usage, encrypted secrets, and the ASP.NET Core Data Protection key ring. Use SQL authentication with `Encrypt=True`. |
 | Key Vault | Holds an RSA key that wraps stored secrets, and optionally a second RSA key that protects the Data Protection key ring. |
 | Key Vault access for the app | Give the App Service managed identity `get`, `wrapKey`, and `unwrapKey` on those keys. This can be an access policy or the Key Vault Crypto User role. |
@@ -106,6 +106,8 @@ Unit tests need nothing. Integration tests that use SQL run only when `AGENTDOCK
 
 Publish with `dotnet publish AgentDock.Web -c Release` and deploy the output to the App Service, for example with the `azure/webapps-deploy` GitHub Action. Set the configuration above as application settings first.
 
+When a hosted agent and Key Vault are configured on App Service, AgentDock loads that agent's model access during startup. The health endpoint returns 503 while that warm-up is in progress. It also reports the running build revision so deployment checks can distinguish the new worker from an earlier one.
+
 ## Embedding an agent
 
 On an agent's Embed page, AgentDock shows a script tag to paste before the closing `</body>` of any page on an allowed origin. The snippet contains no secrets. Chat is served from a frame with a per-agent content security policy, so a site that is not on the agent's allowed-origin list cannot embed it.
@@ -140,7 +142,7 @@ curl --no-buffer "$AGENTDOCK_URL/api/hosted-execution/v1/turns" \
   --data '{"messages":[{"role":"user","text":"Which parts are in the back room?"}]}'
 ```
 
-A successful request opens a `text/event-stream` response. Each event carries a JSON object on a `data:` line.
+A successful request opens a `text/event-stream` response. Each event carries a JSON object on a `data:` line. Ignore lines starting with `:`, which keep the connection active during waits.
 
 | `type` | What the host should do |
 | --- | --- |

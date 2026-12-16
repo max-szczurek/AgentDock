@@ -1,6 +1,9 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Net.ServerSentEvents;
+using AgentDock.Core.Data;
+using Microsoft.EntityFrameworkCore;
 using System.Text.Json.Nodes;
 using AgentDock.Core.Mcp;
 using AgentDock.Core.Outbound;
@@ -75,6 +78,91 @@ public partial class McpToolTests
             Assert.AreEqual(HttpStatusCode.NotFound, (await client.GetAsync(path)).StatusCode);
             Assert.AreEqual(HttpStatusCode.NotFound, (await client.PostAsJsonAsync(path + "/turns", new { text = "Read it" })).StatusCode);
         }
+    }
+
+    [TestMethod]
+    public async Task HostOwnedExecutionStreamsBeforeCompletionWithoutCreatingStoredHistory()
+    {
+        HostMcp? mcp = null;
+        await using var env = await Env.StartAsync(services =>
+        {
+            services.RemoveAll<IMcpGateway>();
+            services.AddScoped<IMcpGateway>(sp => mcp ??= new HostMcp(sp.GetRequiredService<IOutboundHttpClientFactory>()));
+        });
+        const string hostKey = "test-host-key-for-streamed-execution";
+        var config = env.Factory.Services.GetRequiredService<IConfiguration>();
+        config["AgentDock:HostedChat:HostKey"] = hostKey;
+        config["AgentDock:HostedChat:AgentId"] = env.Agent.Id.ToString();
+        config["AgentDock:HostedChat:McpUrl"] = "https://inventory.example.test/mcp";
+        config["AgentDock:HostedChat:HistoryMode"] = "ReadOnly";
+
+        var actor = Guid.NewGuid();
+        var workspace = Guid.NewGuid();
+        using var client = env.Factory.CreateClient(new() { AllowAutoRedirect = false, HandleCookies = false });
+        using var unauthenticated = await client.PostAsJsonAsync("/api/hosted-execution/v1/turns", new
+        {
+            messages = new[] { new { role = "user", text = "Check QA stock." } }
+        });
+        Assert.AreEqual(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
+
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", hostKey);
+        client.DefaultRequestHeaders.Add("X-AgentDock-User", actor.ToString());
+        client.DefaultRequestHeaders.Add("X-AgentDock-Workspace", workspace.ToString());
+
+        using var legacy = await client.PostAsync("/api/hosted-chat/v1/conversations", null);
+        Assert.AreEqual(HttpStatusCode.NotFound, legacy.StatusCode);
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/hosted-execution/v1/turns")
+        {
+            Content = JsonContent.Create(new
+            {
+                messages = new[]
+                {
+                    new { role = "user", text = "Remember part QA." },
+                    new { role = "assistant", text = "I’ll remember QA." },
+                    new { role = "user", text = "Check its stock." }
+                }
+            })
+        };
+        request.Headers.Add("X-AgentDock-Mcp-Token", "synthetic-per-turn-inventory-token");
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var model = CallThenAnswer("inventory__get_stock", """{"sku":"QA"}""");
+        env.Claude.Script = (req, ct) =>
+            req.Messages.Last()?["content"] is JsonArray ? Infrastructure.FakeClaudeGateway.Gated(gate.Task, ct) : model(req, ct);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        Assert.AreEqual("text/event-stream", response.Content.Headers.ContentType?.MediaType);
+        await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
+        var events = new List<string>();
+        var receivedBeforeCompletion = false;
+        try
+        {
+            await foreach (var item in SseParser.Create(stream).EnumerateAsync(timeout.Token))
+            {
+                var value = JsonNode.Parse(item.Data)!;
+                var type = value["type"]!.GetValue<string>();
+                events.Add(type);
+                if (type == "delta" && !gate.Task.IsCompleted)
+                {
+                    Assert.AreEqual("Hel", value["text"]?.GetValue<string>());
+                    receivedBeforeCompletion = true;
+                    gate.TrySetResult();
+                }
+            }
+        }
+        finally { gate.TrySetResult(); }
+
+        Assert.IsTrue(receivedBeforeCompletion);
+        Assert.AreEqual("done", events.Last());
+        Assert.AreEqual(workspace.ToString(), mcp!.LastArguments!["organization"]!.GetValue<string>());
+        Assert.AreEqual("Remember part QA.", env.Claude.Requests[0].Messages[0]["content"]!.GetValue<string>());
+
+        using var scope = env.Factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AgentDockDbContext>();
+        Assert.IsFalse(await db.VisitorSessions.AnyAsync(s => s.AgentId == env.Agent.Id));
+        Assert.IsFalse(await db.Conversations.AnyAsync(c => c.AgentId == env.Agent.Id));
+        Assert.IsFalse(await db.ToolExecutions.AnyAsync(t => t.AgentId == env.Agent.Id));
     }
 
     private sealed class HostMcp(IOutboundHttpClientFactory outbound) : IMcpGateway

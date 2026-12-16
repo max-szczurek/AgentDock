@@ -130,3 +130,27 @@ Use GET to list chats, POST to create a conversation, GET `/{id}` to read it, an
 `X-AgentDock-Mcp-Token`, a short-lived bearer credential issued by the host for that user's
 workspace. AgentDock supplies the workspace as the tool's `organization` argument and exposes only
 read-only tools from the configured endpoint. The host's MCP server enforces the credential scope.
+
+### Host-owned history and streamed execution
+
+Use `POST /api/hosted-execution/v1/turns` when the host keeps its own history. The existing
+hosted-chat routes continue to serve integrations that use AgentDock storage. The execution
+route authenticates the existing hosted server credential and accepts the existing
+`X-AgentDock-User`, `X-AgentDock-Workspace`, and `X-AgentDock-Mcp-Token` headers. The agent and
+MCP URL come from AgentDock’s server settings. The host sends JSON with a bounded
+`messages` array of `{"role":"user","text":"..." }` or assistant text entries, oldest first.
+The final entry is the current user message. The limit is 40 entries and 32,000 text characters
+across the array. The configured agent’s message limit still applies to the current question.
+
+The response is `text/event-stream`. Each `data:` line carries JSON with a `type` and optional
+`text`. Read `status` for progress, append `delta` text, and stop at `done` or `error`.
+Closing the request cancels the turn. AgentDock keeps prompt history and tool results in memory
+while it runs the turn. It stores aggregate usage counters for limits. The host owns all
+durable messages and decides who may access them.
+
+For a cutover, optionally set `AgentDock__HostedChat__HistoryMode` to `ReadOnly` after the
+new host client is live. The old hosted-chat endpoints still serve scoped reads, including
+`GET /api/hosted-chat/v1/conversations/export?offset=0` for paged conversation metadata.
+Follow each page’s `nextOffset` and fetch the individual conversations for their display
+messages. Set the mode to `Disabled` once the migration is complete. Existing AgentDock
+transcripts remain subject to the owner’s retention or deletion policy.

@@ -8,12 +8,16 @@ using Microsoft.EntityFrameworkCore;
 namespace AgentDock.Web.Widget;
 
 /// <summary>Accepts authenticated backend-to-backend calls from a configured host.</summary>
+internal sealed record HostedCaller(Agent Agent, Guid User, Guid Workspace, Uri McpUrl);
+
 public static class HostedChatEndpoints
 {
     public static void MapHostedChat(this WebApplication app)
     {
         var group = app.MapGroup("/api/hosted-chat/v1/conversations").AllowAnonymous();
+        group.AddEndpointFilter(LegacyModeAsync);
         group.AddEndpointFilter(AuthorizeHostAsync);
+        group.AddEndpointFilter(LoadLegacySessionAsync);
         group.MapGet("", (HttpContext context, IConversationService conversations, CancellationToken ct) =>
             conversations.ListAsync(context.Session(), ct));
         group.MapPost("", async (HttpContext context, IConversationService conversations, CancellationToken ct) =>
@@ -28,12 +32,41 @@ public static class HostedChatEndpoints
                 Results.Ok(new { conversation.Id, messages = await conversations.MessagesAsync(conversation, ct) });
         });
         group.MapPost("/{id:guid}/turns", TurnAsync);
+        group.MapGet("/export", ExportAsync);
+    }
+
+    private static ValueTask<object?> LegacyModeAsync(EndpointFilterInvocationContext invocation, EndpointFilterDelegate next)
+    {
+        var ctx = invocation.HttpContext;
+        var mode = ctx.RequestServices.GetRequiredService<IConfiguration>()["AgentDock:HostedChat:HistoryMode"];
+        if (string.Equals(mode, "Disabled", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(mode, "ReadOnly", StringComparison.OrdinalIgnoreCase) && !HttpMethods.IsGet(ctx.Request.Method))
+            return ValueTask.FromResult<object?>(Results.NotFound());
+        return next(invocation);
+    }
+
+    private static async Task<IResult> ExportAsync(int offset, HttpContext ctx, AgentDockDbContext db, CancellationToken ct)
+    {
+        if (offset < 0) return Results.BadRequest();
+        var session = ctx.Session();
+        const int pageSize = 10;
+        var rows = await db.Conversations.AsNoTracking()
+            .Where(c => c.AgentId == session.AgentId && c.AccountId == session.AccountId &&
+                c.ExternalUserId == session.ExternalUserId && c.ExternalSessionId == session.ExternalSessionId &&
+                c.DeletedUtc == null && c.MessageCount > 0)
+            .OrderBy(c => c.Id).Skip(offset).Take(pageSize + 1)
+            .Select(c => new ConversationView(c.Id, c.Title, c.UpdatedUtc)).ToListAsync(ct);
+        return Results.Ok(new
+        {
+            conversations = rows.Take(pageSize),
+            nextOffset = rows.Count > pageSize ? (int?)checked(offset + pageSize) : null
+        });
     }
 
     internal static bool IsHostedAgent(IConfiguration config, Guid agentId) =>
         Guid.TryParse(config["AgentDock:HostedChat:AgentId"], out var configured) && configured == agentId;
 
-    private static async ValueTask<object?> AuthorizeHostAsync(EndpointFilterInvocationContext invocation, EndpointFilterDelegate next)
+    internal static async ValueTask<object?> AuthorizeHostAsync(EndpointFilterInvocationContext invocation, EndpointFilterDelegate next)
     {
         var context = invocation.HttpContext;
         var services = context.RequestServices;
@@ -59,7 +92,19 @@ public static class HostedChatEndpoints
         var agent = await db.Agents.AsNoTracking().SingleOrDefaultAsync(a => a.Id == agentId && a.DeletedUtc == null && a.Status == "Enabled", ct);
         if (agent is null) return Results.StatusCode(503);
 
-        // The private host asserts both values. No public widget session can populate ExternalUserId.
+        context.Items[typeof(HostedCaller)] = new HostedCaller(agent, user, workspace, mcpUrl);
+        return await next(invocation);
+    }
+
+    private static async ValueTask<object?> LoadLegacySessionAsync(EndpointFilterInvocationContext invocation, EndpointFilterDelegate next)
+    {
+        var context = invocation.HttpContext;
+        var services = context.RequestServices;
+        var hosted = (HostedCaller)context.Items[typeof(HostedCaller)]!;
+        var (agent, user, workspace, mcpUrl) = hosted;
+        var agentId = agent.Id;
+        var db = services.GetRequiredService<AgentDockDbContext>();
+        var ct = context.RequestAborted;
         var identity = $"inventory:{user:N}:{workspace:N}";
         var session = await db.VisitorSessions.AsNoTracking().SingleOrDefaultAsync(s =>
             s.AgentId == agentId && s.Mode == "Signed" && s.ExternalUserId == identity, ct);
@@ -91,8 +136,6 @@ public static class HostedChatEndpoints
         }
 
         context.Items[VisitorAuth.ItemKey] = session;
-        context.Items[typeof(Agent)] = agent;
-        context.Items[typeof(Uri)] = mcpUrl;
         return await next(invocation);
     }
 
@@ -106,10 +149,9 @@ public static class HostedChatEndpoints
         var token = context.Request.Headers["X-AgentDock-Mcp-Token"].ToString();
         if (token.Length is < 32 or > 4096) return Results.BadRequest();
 
-        var agent = (Agent)context.Items[typeof(Agent)]!;
-        var mcpUrl = (Uri)context.Items[typeof(Uri)]!;
-        var toolContext = new HostedMcpTurn(mcpUrl, token, session.ExternalSessionId!.Value);
-        var prepared = await turns.PrepareAsync(new TurnRequest(agent, session, conversation, body.Text ?? "",
+        var hosted = (HostedCaller)context.Items[typeof(HostedCaller)]!;
+        var toolContext = new HostedMcpTurn(hosted.McpUrl, token, hosted.Workspace);
+        var prepared = await turns.PrepareAsync(new TurnRequest(hosted.Agent, session, conversation, body.Text ?? "",
             null, session.ExternalUserId, toolContext), ct);
         if (prepared.Rejection is { } rejected)
             return Results.Json(new { error = rejected.Message }, statusCode: rejected.Status);

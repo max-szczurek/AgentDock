@@ -423,7 +423,7 @@ public sealed class ChatTurnService(
             CitationsJson = acc.UsedSources.Count == 0 ? null : System.Text.Json.JsonSerializer.Serialize(acc.UsedSources),
         }, CancellationToken.None);
 
-    private static ResolvedModel? ResolveModel(Agent agent, string? requestedFamily, CatalogView? catalog)
+    internal static ResolvedModel? ResolveModel(Agent agent, string? requestedFamily, CatalogView? catalog)
     {
         if (catalog is not { Available: true }) return null;
 

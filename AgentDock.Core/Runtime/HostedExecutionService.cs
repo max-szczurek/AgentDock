@@ -1,0 +1,186 @@
+using System.Text.Json.Nodes;
+using AgentDock.Core.Data;
+using AgentDock.Core.Mcp;
+using AgentDock.Core.Services;
+using Microsoft.Extensions.Logging;
+
+namespace AgentDock.Core.Runtime;
+
+public sealed record ExecutionMessage(string Role, string Text);
+public sealed record ExecutionEvent(string Type, string? Text = null);
+
+/// <summary>Runs one host-owned turn with in-memory conversation state and aggregate usage accounting.</summary>
+public sealed class HostedExecutionService(
+    IClaudeGateway claude,
+    IMcpGateway mcp,
+    IAnthropicCredentialService credentials,
+    ISkillService skills,
+    IUsageService usage,
+    SlidingWindowLimiter limits,
+    TimeProvider time,
+    ILogger<HostedExecutionService> logger)
+{
+    public const int MaxMessages = 40;
+    public const int MaxContextLength = 32_000;
+    public const int MaxReplyLength = 64_000;
+
+    public async Task RunAsync(Agent agent, Guid user, Guid workspace, HostedMcpTurn hosted,
+        IReadOnlyList<ExecutionMessage> input, Func<ExecutionEvent, CancellationToken, Task> emit, CancellationToken cancellationToken)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(ChatTurnService.TurnDeadline);
+        var ct = deadline.Token;
+        var settings = AgentLimits.FromJson(agent.LimitsJson);
+        var toolCalls = 0;
+        long inputTokens = 0, outputTokens = 0;
+        var reserved = false;
+        try
+        {
+            if (!limits.TryAcquire($"host-session:{agent.Id}:{workspace}:{user}", settings.TurnsPerSessionPerHour, TimeSpan.FromHours(1))
+                || !limits.TryAcquire($"host-user:{agent.Id}:{user}", settings.TurnsPerIpPerHour, TimeSpan.FromHours(1))
+                || !await usage.TryReserveTurnAsync(agent.AccountId, agent.Id, settings.TurnsPerDay, ct))
+            {
+                await usage.RecordRejectedAsync(agent.AccountId, agent.Id, ct);
+                await emit(new("error", "The assistant reached its usage limit. Try again later."), ct);
+                return;
+            }
+            reserved = true;
+
+            await emit(new("status", "Preparing the assistant…"), ct);
+            var access = await credentials.GetChatModelAccessAsync(agent.AccountId, ct);
+            var model = ChatTurnService.ResolveModel(agent, null, access?.Catalog);
+            if (access is null || model is null)
+            {
+                await emit(new("error", ChatTurnService.ErrorText("agent_unavailable")), ct);
+                return;
+            }
+
+            var assigned = await skills.ForAgentAsync(agent.AccountId, agent.Id, ct);
+            var system = InstructionAssembler.Assemble(agent.SystemPrompt,
+                assigned.Select(f => new SkillText(f.DisplayName, f.FileName, f.Version, f.Content)).ToList(), time.GetUtcNow());
+            var registry = await hosted.BuildAsync(mcp, ct);
+            var tools = registry.ClaudeToolDefinitions();
+            var history = input.Select(x => (JsonNode)new JsonObject { ["role"] = x.Role, ["content"] = x.Text }).ToList();
+            var refreshedModel = false;
+            var replyLength = 0;
+            for (var iteration = 0; iteration < ChatTurnService.MaxIterations; iteration++)
+            {
+                var content = new StreamingContentAccumulator();
+                var maxTokens = Math.Max(256, Math.Min(agent.MaxOutputTokens, model.MaxOutputTokens));
+                try
+                {
+                    await foreach (var chunk in claude.StreamAsync(
+                        new ClaudeRequest(model.ModelId, maxTokens, system, history, tools.Count == 0 ? null : tools), access.Key, ct))
+                    {
+                        if (content.Apply(chunk) is { Length: > 0 } text)
+                        {
+                            replyLength += text.Length;
+                            if (replyLength > MaxReplyLength)
+                            {
+                                await emit(new("error", "The assistant’s reply exceeded the size limit."), ct);
+                                return;
+                            }
+                            await emit(new("delta", text), ct);
+                        }
+                        if (content.ErrorType is not null) break;
+                    }
+                }
+                catch (ClaudeApiException ex) when (ex.IsModelNotFound && content.Blocks.Count == 0 && !refreshedModel)
+                {
+                    refreshedModel = true;
+                    var catalog = await credentials.GetCatalogAsync(agent.AccountId, forceRefresh: true, ct);
+                    var replacement = ChatTurnService.ResolveModel(agent, null, catalog);
+                    if (replacement is null) throw;
+                    model = replacement;
+                    iteration--;
+                    continue;
+                }
+
+                inputTokens += content.InputTokens;
+                outputTokens += content.OutputTokens;
+                if (content.ErrorType is not null || content.StopReason is null or "max_tokens")
+                {
+                    await emit(new("error", "The assistant’s reply was interrupted."), ct);
+                    return;
+                }
+
+                var calls = content.ClientToolUses();
+                if (content.StopReason != "tool_use" || calls.Count == 0)
+                {
+                    await emit(new("done"), ct);
+                    return;
+                }
+                if (toolCalls + calls.Count > ChatTurnService.MaxToolCallsPerTurn) break;
+
+                toolCalls += calls.Count;
+                await emit(new("status", "Looking up inventory…"), ct);
+                using var parallel = new SemaphoreSlim(ChatTurnService.MaxParallelTools);
+                var results = await Task.WhenAll(calls.Select(async call =>
+                {
+                    await parallel.WaitAsync(ct);
+                    try { return await RunToolAsync(registry, hosted, call, ct); }
+                    finally { parallel.Release(); }
+                }));
+                history.Add(new JsonObject { ["role"] = "assistant", ["content"] = content.ContentArray() });
+                history.Add(new JsonObject { ["role"] = "user", ["content"] = new JsonArray(results) });
+            }
+            await emit(new("error", "The assistant reached the tool limit for this turn."), ct);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+        {
+            await emit(new("error", ChatTurnService.ErrorText("timeout")), cancellationToken);
+        }
+        catch (ClaudeApiException ex)
+        {
+            if (ex.IsAuth) await credentials.MarkInvalidAsync(agent.AccountId, "messages_" + ex.StatusCode, cancellationToken);
+            logger.LogWarning("Hosted Claude execution failed with HTTP {Status}.", ex.StatusCode);
+            await emit(new("error", ChatTurnService.ErrorText(ex.IsBusy ? "busy" : "upstream_error")), cancellationToken);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            logger.LogWarning("Hosted execution failed ({ErrorType}).", ex.GetType().Name);
+            await emit(new("error", ChatTurnService.ErrorText("internal_error")), cancellationToken);
+        }
+        finally
+        {
+            if (reserved)
+            {
+                using var accounting = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                try { await usage.AddTokensAsync(agent.Id, inputTokens, outputTokens, 0, toolCalls, accounting.Token); }
+                catch (Exception ex) { logger.LogWarning("Hosted usage accounting failed ({ErrorType}).", ex.GetType().Name); }
+            }
+        }
+    }
+
+    private async Task<JsonNode?> RunToolAsync(TurnToolRegistry registry, HostedMcpTurn hosted, JsonObject call, CancellationToken ct)
+    {
+        var id = call["id"]?.GetValue<string>();
+        var name = call["name"]?.GetValue<string>() ?? "";
+        JsonObject Result(string text, bool error) => new()
+        {
+            ["type"] = "tool_result", ["tool_use_id"] = id, ["content"] = text, ["is_error"] = error
+        };
+        if (!registry.TryGet(name, out var tool) || !tool.IsHosted || tool.RequiresConfirmation)
+            return Result("Tool unavailable.", true);
+        if (call["input"] is not JsonObject args || args.ToJsonString().Length > ToolExecutor.MaxInputJsonChars ||
+            ToolExecutor.Validate(tool, args) is not null)
+            return Result("Invalid tool input.", true);
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(hosted.Access.TimeoutSeconds));
+        try
+        {
+            var result = await mcp.CallToolAsync(hosted.Access, tool.UpstreamName, hosted.Bind(args), timeout.Token);
+            var text = result.Text.Length > ToolExecutor.MaxResultChars
+                ? result.Text[..ToolExecutor.MaxResultChars] + "\n[tool result truncated]"
+                : result.Text;
+            return Result(text, result.IsError);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning("Hosted MCP call failed ({ErrorType}).", ex.GetType().Name);
+            return Result("Inventory did not return a result for this tool.", true);
+        }
+    }
+}

@@ -31,6 +31,7 @@ public static partial class McpAnnotations
         {
             using var doc = JsonDocument.Parse(annotationsJson);
             var r = doc.RootElement;
+            if (r.ValueKind != JsonValueKind.Object) return true;
             var readOnly = r.TryGetProperty("readOnlyHint", out var ro) && ro.ValueKind == JsonValueKind.True;
             var destructive = r.TryGetProperty("destructiveHint", out var d) && d.ValueKind == JsonValueKind.True;
             return !readOnly || destructive;

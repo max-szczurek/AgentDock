@@ -164,3 +164,7 @@ For legacy stored chats, set `AgentDock__HostedChat__HistoryMode=ReadOnly` after
 ## Widget display modes
 
 The **Embed** page offers two snippets. The default docked launcher toggles a chat panel in the configured corner. Add `data-mode="fullscreen"` to the loader script on a dedicated chat page to fill the viewport immediately. Both layouts render Markdown and keep the composer visible as the thread scrolls. Enter sends and Shift+Enter inserts a line break. The composer scrolls internally after eight lines or sooner on short screens.
+
+### Hosted integration tool access
+
+List read-only MCP tools by name in the integration’s allowed tools. Use `write:tool_name` to let hosted chat execute a tool that can change data. The integration treats each entry as approval to run that tool and uses its configured MCP credential. If a workspace argument is configured, AgentDock binds it on every call. The MCP server must enforce its own authorization.

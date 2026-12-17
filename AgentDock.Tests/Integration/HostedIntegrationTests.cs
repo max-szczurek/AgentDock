@@ -98,6 +98,19 @@ public partial class McpToolTests
         var issued = await db.HostedIntegrationKeys.AsNoTracking().SingleAsync(row => row.IntegrationId == integrationId);
         Assert.AreEqual(32, issued.KeyHash.Length);
         var integrations = scope.ServiceProvider.GetRequiredService<HostedIntegrationService>();
+        var writable = await integrations.SaveAsync(env.AccountId, integrationId, new HostedIntegrationInput
+        {
+            Name = "Integration QA", ConnectionId = connection.Id, CredentialMode = "PerTurn",
+            WorkspaceArgument = "organization", AllowedTools = "get_stock\nwrite:delete_part", Enabled = true
+        }, CancellationToken.None);
+        Assert.IsNotNull(writable.Integration);
+        env.Claude.Script = CallThenAnswer("hosted__delete_part", """{"sku":"QA","organization":"override-attempt"}""");
+        using var write = await host.PostAsJsonAsync(root + "/turns",
+            new { messages = new[] { new { role = "user", text = "Delete part QA." } } });
+        StringAssert.Contains(await write.Content.ReadAsStringAsync(), """ "type":"done" """.Trim());
+        Assert.AreEqual("delete_part", mcp.LastToolName);
+        Assert.AreEqual(workspace.ToString(), mcp.LastArguments!["organization"]!.GetValue<string>());
+
         var replacement = await integrations.CreateKeyAsync(env.AccountId, integrationId, "Replacement", CancellationToken.None);
         Assert.IsNotNull(await integrations.AuthenticateAsync(integrationId, key, CancellationToken.None));
         Assert.IsNotNull(await integrations.AuthenticateAsync(integrationId, replacement!, CancellationToken.None));

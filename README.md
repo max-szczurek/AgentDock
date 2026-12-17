@@ -160,3 +160,7 @@ Closing the request cancels the turn. A connection that ends before `done` or `e
 Existing integrations using `AgentDock__HostedChat__AgentId`, `AgentDock__HostedChat__HostKey`, and `AgentDock__HostedChat__McpUrl` can continue to call `/api/hosted-execution/v1/turns` and `/api/hosted-chat/v1/conversations` during cutover. Their server sends the legacy bearer secret, the same user and workspace headers, and a short-lived MCP token for each turn.
 
 For legacy stored chats, set `AgentDock__HostedChat__HistoryMode=ReadOnly` after moving new turns to a configurable integration. Use `GET /api/hosted-chat/v1/conversations/export?offset=0` to page through metadata for the authenticated legacy user and workspace. Follow `nextOffset` until it is `null`, fetching each conversation's messages by ID. Use `Disabled` to retire the legacy conversation routes after migration. Existing transcripts remain subject to the owner’s retention policy.
+
+## Widget display modes
+
+The **Embed** page offers two snippets. The default docked launcher toggles a chat panel in the configured corner. Add `data-mode="fullscreen"` to the loader script on a dedicated chat page to fill the viewport immediately. Both layouts render Markdown and keep the composer visible as the thread scrolls. Enter sends and Shift+Enter inserts a line break. The composer scrolls internally after eight lines or sooner on short screens.

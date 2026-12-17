@@ -133,7 +133,10 @@
     return d;
   }
   function note(text, cls) { var d = el('div', cls || 'note', text); els.msgs.appendChild(d); scroll(); return d; }
-  function scroll() { els.msgs.scrollTop = els.msgs.scrollHeight; }
+  var following = true;
+  function scroll() {
+    if (following) els.msgs.scrollTop = els.msgs.scrollHeight;
+  }
 
   function buildUi(cfg) {
     var a = cfg.appearance;
@@ -159,20 +162,38 @@
     var nb = el('button', null, 'New'); nb.title = 'New conversation'; nb.id = 'new-conv';
     nb.addEventListener('click', newConversation);
     hd.appendChild(nb);
-    if (inFrame && !preview) {
+    if (inFrame && !preview && !state.fullscreen) {
+      document.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape') toHost({ type: 'agentdock:close' });
+      });
       var cb = el('button', null, '\u00d7'); cb.title = 'Close'; cb.setAttribute('aria-label', 'Close');
       cb.addEventListener('click', function () { toHost({ type: 'agentdock:close' }); });
       hd.appendChild(cb);
     }
 
     els.msgs = el('div', 'msgs'); els.msgs.setAttribute('aria-live', 'polite');
+    els.msgs.addEventListener('scroll', function () {
+      following = els.msgs.scrollHeight - els.msgs.scrollTop - els.msgs.clientHeight < 36;
+    });
     var ft = el('div', 'ft');
     els.input = el('textarea'); els.input.rows = 1; els.input.maxLength = cfg.maxMessageChars || 4000;
     els.input.placeholder = a.placeholder || 'Type a message\u2026';
     els.input.addEventListener('keydown', function (e) {
-      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+        e.preventDefault();
+        if (!e.repeat) send();
+      }
     });
-    els.input.addEventListener('input', function () { els.input.style.height = 'auto'; els.input.style.height = Math.min(els.input.scrollHeight, 120) + 'px'; });
+    els.input.setAttribute('aria-label', 'Message');
+    function resizeInput() {
+      els.input.style.height = 'auto';
+      els.input.style.height = els.input.scrollHeight + 'px';
+      scroll();
+    }
+    els.input.addEventListener('input', resizeInput);
+    window.addEventListener('resize', function () {
+      if (els.input.clientWidth) resizeInput();
+    });
     els.send = el('button', null, 'Send'); els.send.id = 'send';
     els.send.addEventListener('click', function () { state.busy ? stop() : send(); });
     ft.appendChild(els.input); ft.appendChild(els.send);
@@ -222,6 +243,7 @@
   }
 
   function newConversation() {
+    following = true;
     if (state.busy) return;
     set(K.conv, null); state.convId = null; state.fresh = true;
     loadHistory().then(function () { state.fresh = false; });
@@ -278,6 +300,7 @@
   function send() {
     var text = els.input.value.trim();
     if (!text || state.busy) return;
+    following = true;
     els.input.value = ''; els.input.style.height = 'auto';
     var userEl = addMsg('user', text);
     runStream(function () {
@@ -410,6 +433,8 @@
       if (ev.source !== window.parent || !ev.data || ev.data.type !== 'agentdock:init') return;
       window.removeEventListener('message', onInit);
       state.hostOrigin = ev.origin;
+      state.fullscreen = ev.data.fullscreen === true;
+      app.classList.toggle('fullscreen', state.fullscreen);
       var sid = typeof ev.data.sessionId === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(ev.data.sessionId) ? ev.data.sessionId.toLowerCase() : null;
       if (sid) { state.sessionId = sid; setKeys(sid); }
       state.token = get(K.token);

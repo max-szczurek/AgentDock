@@ -27,7 +27,7 @@ public sealed class HostedExecutionService(
 
     public async Task RunAsync(Agent agent, Guid user, Guid workspace, HostedMcpTurn hosted,
         IReadOnlyList<ExecutionMessage> input, Func<ExecutionEvent, CancellationToken, Task> emit, CancellationToken cancellationToken,
-        string? pageContext = null)
+        string? pageContext = null, AttachmentContext? attachments = null)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(ChatTurnService.TurnDeadline);
@@ -74,11 +74,17 @@ public sealed class HostedExecutionService(
                 hosted = hosted.AsReadOnly();
                 system = [..system, HostedPageContext.Instructions()];
             }
+            if (attachments is not null)
+            {
+                hosted = hosted.AsReadOnly();
+                system = [..system, AttachmentContext.Instructions];
+            }
             phase = "MCP discovery";
             stage.Restart();
             var registry = await hosted.BuildAsync(mcp, ct);
             logger.LogInformation("Hosted execution discovered MCP tools in {ElapsedMs} ms.", stage.ElapsedMilliseconds);
-            var tools = registry.ClaudeToolDefinitions();
+            var tools = registry.ClaudeToolDefinitions().ToList();
+            if (attachments is not null) tools.Add(AttachmentContext.Tool);
             if (registry.Tools.Any(tool => tool.IsHostedWrite))
             {
                 system = [..system, new JsonObject
@@ -95,10 +101,12 @@ public sealed class HostedExecutionService(
                 phase = "model response";
                 var content = new StreamingContentAccumulator();
                 var maxTokens = Math.Max(256, Math.Min(agent.MaxOutputTokens, model.MaxOutputTokens));
+                var modelMessages = HostedPageContext.Attach(history, pageContext);
+                if (attachments is not null) modelMessages = attachments.Attach(modelMessages);
                 try
                 {
                     await foreach (var chunk in claude.StreamAsync(
-                        new ClaudeRequest(model.ModelId, maxTokens, system, HostedPageContext.Attach(history, pageContext),
+                        new ClaudeRequest(model.ModelId, maxTokens, system, modelMessages,
                             tools.Count == 0 ? null : tools), access.Key, ct))
                     {
                         if (content.Apply(chunk) is { Length: > 0 } text)
@@ -154,7 +162,7 @@ public sealed class HostedExecutionService(
                 {
                     var ordered = new List<JsonNode?>();
                     foreach (var call in calls)
-                        ordered.Add(await RunToolAsync(registry, hosted, call, ct));
+                        ordered.Add(await RunToolAsync(registry, hosted, call, attachments, ct));
                     results = ordered.ToArray();
                 }
                 else
@@ -163,7 +171,7 @@ public sealed class HostedExecutionService(
                     results = await Task.WhenAll(calls.Select(async call =>
                     {
                         await parallel.WaitAsync(ct);
-                        try { return await RunToolAsync(registry, hosted, call, ct); }
+                        try { return await RunToolAsync(registry, hosted, call, attachments, ct); }
                         finally { parallel.Release(); }
                     }));
                 }
@@ -201,7 +209,7 @@ public sealed class HostedExecutionService(
         }
     }
 
-    private async Task<JsonNode?> RunToolAsync(TurnToolRegistry registry, HostedMcpTurn hosted, JsonObject call, CancellationToken ct)
+    private async Task<JsonNode?> RunToolAsync(TurnToolRegistry registry, HostedMcpTurn hosted, JsonObject call, AttachmentContext? attachments, CancellationToken ct)
     {
         var id = call["id"]?.GetValue<string>();
         var name = call["name"]?.GetValue<string>() ?? "";
@@ -209,6 +217,8 @@ public sealed class HostedExecutionService(
         {
             ["type"] = "tool_result", ["tool_use_id"] = id, ["content"] = text, ["is_error"] = error
         };
+        if (name == AttachmentContext.ToolName && attachments is not null && call["input"] is JsonObject fileInput)
+            return Result(attachments.Read(fileInput), false);
         if (hosted.Access is not { } access || !registry.TryGet(name, out var tool) || !tool.IsHosted || tool.RequiresConfirmation)
             return Result("Tool unavailable.", true);
         if (call["input"] is not JsonObject args || args.ToJsonString().Length > ToolExecutor.MaxInputJsonChars ||

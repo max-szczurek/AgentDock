@@ -15,6 +15,9 @@ public static class HostedIntegrationEndpoints
         group.MapPost("/turns", HostedExecutionEndpoints.ExecuteAsync)
             .WithMetadata(new RequestSizeLimitAttribute(262_144))
             .AddEndpointFilter((invocation, next) => RequireMode(invocation, next, "Host"));
+        group.MapPost("/attachment-turns", HostedAttachmentEndpoints.Run)
+            .WithMetadata(new RequestSizeLimitAttribute(AgentDock.Core.Runtime.AttachmentPolicy.RequestBytes))
+            .AddEndpointFilter((invocation, next) => RequireMode(invocation, next, "Host"));
         group.MapGet("/attachment-policy", (HttpContext ctx) =>
             Results.Ok((AgentLimits.FromJson(ctx.Hosted().Agent.LimitsJson).Attachments ?? new()).Narrow(null)));
         HostedChatEndpoints.MapManagedHistory(group);

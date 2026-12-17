@@ -17,9 +17,13 @@ public static class HostedExecutionEndpoints
             .AllowAnonymous()
             .AddEndpointFilter(HostedChatEndpoints.AuthorizeHostAsync);
 
-    public sealed record ExecuteBody(ExecutionMessage[] Messages, JsonElement? PageContext = null);
+    public sealed record ExecuteBody(ExecutionMessage[] Messages, JsonElement? PageContext = null, bool ReadOnly = false);
 
-    internal static async Task<IResult> ExecuteAsync(ExecuteBody body, HttpContext ctx, HostedExecutionService execution, CancellationToken ct)
+    internal static Task<IResult> ExecuteAsync(ExecuteBody body, HttpContext ctx, HostedExecutionService execution, CancellationToken ct) =>
+        ExecuteTurn(body, ctx, execution, null, ct);
+
+    internal static async Task<IResult> ExecuteTurn(ExecuteBody body, HttpContext ctx, HostedExecutionService execution,
+        AttachmentContext? attachments, CancellationToken ct)
     {
         var hosted = ctx.Hosted();
         var messages = body.Messages;
@@ -37,7 +41,8 @@ public static class HostedExecutionEndpoints
         var (tools, error) = await HostedIntegrationEndpoints.ResolveToolsAsync(ctx, ct);
         if (error is not null) return error;
         return await StreamAsync(ctx, (emit, cancellation) =>
-            execution.RunAsync(hosted.Agent, hosted.User, hosted.Workspace, tools!, messages, emit, cancellation, pageContext), ct);
+            execution.RunAsync(hosted.Agent, hosted.User, hosted.Workspace, body.ReadOnly ? tools!.AsReadOnly() : tools!,
+                messages, emit, cancellation, pageContext, attachments), ct);
     }
 
     internal static async Task<IResult> StreamAsync(HttpContext ctx,

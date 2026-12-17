@@ -5,13 +5,15 @@ namespace AgentDock.Core.Mcp;
 
 /// <summary>Tool access and fixed workspace arguments for one authenticated host turn.</summary>
 public sealed class HostedMcpTurn(ConnectionAccess? access, Guid workspace, string? workspaceArgument,
-    IReadOnlySet<string>? allowedTools)
+    IReadOnlySet<string>? allowedTools, bool readOnly = false)
 {
     public HostedMcpTurn(Uri endpoint, string bearerToken, Guid workspace)
         : this(new ConnectionAccess(Guid.Empty, endpoint, new OutboundCredential("Authorization", "Bearer " + bearerToken),
             new Dictionary<string, string>(), 25), workspace, "organization", null) { }
 
     public ConnectionAccess? Access { get; } = access;
+
+    public HostedMcpTurn AsReadOnly() => new(Access, workspace, workspaceArgument, allowedTools, readOnly: true);
 
     public async Task<TurnToolRegistry> BuildAsync(IMcpGateway gateway, CancellationToken ct)
     {
@@ -25,7 +27,7 @@ public sealed class HostedMcpTurn(ConnectionAccess? access, Guid workspace, stri
         {
             var write = McpAnnotations.DefaultRequiresConfirmation(tool.AnnotationsJson);
             var entry = write ? "write:" + tool.Name : tool.Name;
-            if (allowedTools is null ? write : !allowedTools.Contains(entry)) continue;
+            if ((readOnly && write) || (allowedTools is null ? write : !allowedTools.Contains(entry))) continue;
             if (JsonNode.Parse(tool.InputSchemaJson) is not JsonObject schema) continue;
 
             if (workspaceArgument is { } field)

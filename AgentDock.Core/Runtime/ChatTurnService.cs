@@ -10,7 +10,7 @@ using Microsoft.Extensions.Logging;
 namespace AgentDock.Core.Runtime;
 
 public sealed record WidgetEvent(string Name, JsonObject Data);
-public sealed record TurnRequest(Agent Agent, VisitorSession Session, Conversation Conversation, string Text, string? ModelFamily, string? ClientIp, HostedMcpTurn? HostedMcp = null);
+public sealed record TurnRequest(Agent Agent, VisitorSession Session, Conversation Conversation, string Text, string? ModelFamily, string? ClientIp, HostedMcpTurn? HostedMcp = null, string? PageContext = null);
 public sealed record TurnRejection(int Status, string Code, string Message);
 
 public sealed class TurnHandle(Guid turnId, ChannelReader<WidgetEvent> events, CancellationTokenSource cts)
@@ -192,8 +192,9 @@ public sealed class ChatTurnService(
             var skillFiles = await skills.ForAgentAsync(r.Agent.AccountId, r.Agent.Id, CancellationToken.None);
             var system = InstructionAssembler.Assemble(r.Agent.SystemPrompt,
                 skillFiles.Select(f => new SkillText(f.DisplayName, f.FileName, f.Version, f.Content)).ToList(), time.GetUtcNow());
+            if (r.PageContext is not null) system = [..system, HostedPageContext.Instructions()];
             var toolRegistry = r.HostedMcp is { } hosted
-                ? await hosted.BuildAsync(mcp, ct)
+                ? await (r.PageContext is null ? hosted : hosted.AsReadOnly()).BuildAsync(mcp, ct)
                 : await toolRegistries.BuildAsync(r.Agent.AccountId, r.Agent.Id, ct);
             var toolCtx = new ToolCallContext(r.Agent.AccountId, r.Agent.Id, r.Conversation.Id, turnId, r.HostedMcp);
             if (resume != null)
@@ -230,7 +231,8 @@ public sealed class ChatTurnService(
                 var allTools = new List<JsonObject>();
                 if (searchTool != null) allTools.Add(searchTool);
                 allTools.AddRange(toolRegistry.ClaudeToolDefinitions());
-                var request = new ClaudeRequest(model.ModelId, maxTokens, system, history, allTools.Count == 0 ? null : allTools);
+                var request = new ClaudeRequest(model.ModelId, maxTokens, system, HostedPageContext.Attach(history, r.PageContext),
+                    allTools.Count == 0 ? null : allTools);
                 acc = new StreamingContentAccumulator(citations);
                 persistedPartial = false;
                 try

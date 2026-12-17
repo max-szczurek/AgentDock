@@ -17,6 +17,7 @@ public sealed class HostedIntegrationInput
     public string CredentialMode { get; set; } = "Stored";
     public string? WorkspaceArgument { get; set; }
     public string? AllowedTools { get; set; }
+    public bool PageContextEnabled { get; set; }
     public bool Enabled { get; set; } = true;
 }
 
@@ -84,6 +85,7 @@ public sealed class HostedIntegrationService(AgentDockDbContext db, IConnectionS
         integration.ConnectionId = input.ConnectionId;
         integration.CredentialMode = input.CredentialMode;
         integration.WorkspaceArgument = string.IsNullOrEmpty(workspaceArgument) ? null : workspaceArgument;
+        integration.PageContextEnabled = input.PageContextEnabled;
         integration.AllowedToolsJson = JsonSerializer.Serialize(toolNames);
         integration.Enabled = input.Enabled;
         integration.UpdatedUtc = Now;

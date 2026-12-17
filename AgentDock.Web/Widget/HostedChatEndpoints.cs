@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using AgentDock.Core.Data;
 using AgentDock.Core.Services;
 using AgentDock.Core.Runtime;
@@ -46,7 +47,8 @@ public static class HostedChatEndpoints
             return conversation is null ? Results.NotFound() :
                 Results.Ok(new { conversation.Id, messages = await conversations.MessagesAsync(conversation, ct) });
         });
-        group.MapPost("/{id:guid}/turns", TurnAsync);
+        group.MapPost("/{id:guid}/turns", TurnAsync)
+            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(262_144));
     }
 
     private static ValueTask<object?> LegacyModeAsync(EndpointFilterInvocationContext invocation, EndpointFilterDelegate next)
@@ -154,7 +156,9 @@ public static class HostedChatEndpoints
         return await next(invocation);
     }
 
-    private static async Task<IResult> TurnAsync(Guid id, TurnBody body, HttpContext context,
+    private sealed record HostedTurnBody(string? Text, JsonElement? PageContext);
+
+    private static async Task<IResult> TurnAsync(Guid id, HostedTurnBody body, HttpContext context,
         IConversationService conversations, IChatTurnService turns, CancellationToken ct)
     {
         var session = context.Session();
@@ -162,10 +166,12 @@ public static class HostedChatEndpoints
         if (conversation is null) return Results.NotFound();
 
         var hosted = context.Hosted();
+        if (!HostedPageContext.TryRead(body.PageContext, hosted.Integration?.PageContextEnabled == true, out var pageContext))
+            return Results.BadRequest(new { error = "Invalid page context." });
         var (toolContext, error) = await HostedIntegrationEndpoints.ResolveToolsAsync(context, ct);
         if (error is not null) return error;
         var prepared = await turns.PrepareAsync(new TurnRequest(hosted.Agent, session, conversation, body.Text ?? "",
-            null, session.ExternalUserId, toolContext), ct);
+            null, session.ExternalUserId, toolContext, pageContext), ct);
         if (prepared.Rejection is { } rejected)
             return Results.Json(new { error = rejected.Message }, statusCode: rejected.Status);
 

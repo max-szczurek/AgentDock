@@ -111,6 +111,16 @@
         </div>
     </fieldset>
 
+<fieldset>
+        <legend>Chat attachments</legend>
+        <div><label><input asp-for="Input.AttachmentsEnabled" /> Allow users to attach files</label></div>
+        <div><label asp-for="Input.AttachmentTypes">Allowed extensions, separated by commas</label><input asp-for="Input.AttachmentTypes" /></div>
+        <div><label asp-for="Input.AttachmentFileMiB">Maximum MiB per file</label><input asp-for="Input.AttachmentFileMiB" min="1" max="10" /></div>
+        <div><label asp-for="Input.AttachmentTotalMiB">Maximum combined MiB per message</label><input asp-for="Input.AttachmentTotalMiB" min="1" max="20" /></div>
+        <div><label asp-for="Input.AttachmentCount">Maximum files per message</label><input asp-for="Input.AttachmentCount" min="1" max="5" /></div>
+        <div><label asp-for="Input.AttachmentRetentionDays">Retention in days</label><input asp-for="Input.AttachmentRetentionDays" min="1" max="90" /></div>
+        <div><label><input asp-for="Input.AttachmentPageOverrides" /> Allow hosts to narrow the policy per page</label></div>
+    </fieldset>
     <div><button type="submit" id="save">Save agent</button></div>
 </form>
 @if (Model.AgentId != null)

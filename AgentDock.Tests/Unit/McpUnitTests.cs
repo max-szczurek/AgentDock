@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using AgentDock.Core.Mcp;
 
 namespace AgentDock.Tests.Unit;
@@ -44,4 +45,37 @@ public class McpUnitTests
     [DataRow("not json", true)]
     public void DefaultConfirmation_OnUnlessReadOnly(string? annotations, bool expected) =>
         Assert.AreEqual(expected, McpAnnotations.DefaultRequiresConfirmation(annotations));
+
+    [TestMethod]
+    [DataRow("delete_part", false)]
+    [DataRow("write:delete_part", true)]
+    public async Task HostedWritesRequireExplicitOptIn(string entry, bool enabled)
+    {
+        var workspace = Guid.NewGuid();
+        var access = new ConnectionAccess(Guid.NewGuid(), new Uri("https://example.test/mcp"), null,
+            new Dictionary<string, string>(), 10);
+        var turn = new HostedMcpTurn(access, workspace, "organization", new HashSet<string> { entry });
+        var registry = await turn.BuildAsync(new WriteToolGateway(), CancellationToken.None);
+        Assert.AreEqual(enabled, registry.TryGet("hosted__delete_part", out var tool));
+        if (enabled)
+        {
+            Assert.IsTrue(tool.IsHostedWrite);
+            Assert.IsNull(tool.InputSchema["properties"]!["organization"]);
+            var bound = turn.Bind(new JsonObject { ["organization"] = Guid.NewGuid().ToString() });
+            Assert.AreEqual(workspace.ToString(), bound["organization"]!.GetValue<string>());
+        }
+    }
+
+    private sealed class WriteToolGateway : IMcpGateway
+    {
+        public Task<IReadOnlyList<McpToolInfo>> ListToolsAsync(ConnectionAccess access, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<McpToolInfo>>([
+                new("delete_part", "Delete part", "Delete a part",
+                    """{"type":"object","properties":{"organization":{"type":"string"}}}""",
+                    """{"readOnlyHint":false}""")
+            ]);
+
+        public Task<McpCallResult> CallToolAsync(ConnectionAccess access, string toolName, JsonObject arguments, CancellationToken ct) =>
+            throw new NotSupportedException();
+    }
 }

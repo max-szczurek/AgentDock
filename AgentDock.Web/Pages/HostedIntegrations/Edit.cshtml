@@ -53,7 +53,7 @@
 
     <label asp-for="Input.AllowedTools">Allowed MCP tools</label>
     <textarea asp-for="Input.AllowedTools" rows="5"></textarea>
-    <p class="muted">Enter one tool name per line. Only listed tools that declare themselves read-only can run.</p>
+    <p class="muted">Enter one tool name per line. List read-only tools by name. To allow a tool that can change data, use <code>write:tool_name</code>. Approved tools can run during hosted chat.</p>
     @if (Model.Tools.Count > 0)
     {
         <p class="muted">Tools discovered by the connection</p>

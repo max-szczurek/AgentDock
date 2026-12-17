@@ -238,6 +238,7 @@ public partial class McpToolTests
             """;
         private readonly McpGateway ordinary = new(outbound);
         public JsonObject? LastArguments { get; private set; }
+        public string? LastToolName { get; private set; }
 
         public Task<IReadOnlyList<McpToolInfo>> ListToolsAsync(ConnectionAccess access, CancellationToken ct) =>
             access.BaseUrl.Host == "inventory.example.test" ? Task.FromResult<IReadOnlyList<McpToolInfo>>([
@@ -248,7 +249,7 @@ public partial class McpToolTests
         public Task<McpCallResult> CallToolAsync(ConnectionAccess access, string toolName, JsonObject arguments, CancellationToken ct)
         {
             Assert.AreEqual("Bearer synthetic-per-turn-inventory-token", access.Credential?.Value);
-            Assert.AreEqual("get_stock", toolName);
+            LastToolName = toolName;
             LastArguments = arguments;
             return Task.FromResult(new McpCallResult(false, "scoped stock result", 19));
         }

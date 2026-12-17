@@ -23,13 +23,10 @@ public sealed class HostedMcpTurn(ConnectionAccess? access, Guid workspace, stri
         var definitions = new List<RegisteredTool>();
         foreach (var tool in tools)
         {
-            if (allowedTools is not null && !allowedTools.Contains(tool.Name)) continue;
-            if (tool.AnnotationsJson is not { } annotations ||
-                JsonNode.Parse(annotations) is not JsonObject metadata ||
-                metadata["readOnlyHint"] is not JsonValue readOnly ||
-                !readOnly.TryGetValue<bool>(out var declaredReadOnly) || !declaredReadOnly ||
-                JsonNode.Parse(tool.InputSchemaJson) is not JsonObject schema)
-                continue;
+            var write = McpAnnotations.DefaultRequiresConfirmation(tool.AnnotationsJson);
+            var entry = write ? "write:" + tool.Name : tool.Name;
+            if (allowedTools is null ? write : !allowedTools.Contains(entry)) continue;
+            if (JsonNode.Parse(tool.InputSchemaJson) is not JsonObject schema) continue;
 
             if (workspaceArgument is { } field)
             {
@@ -45,7 +42,7 @@ public sealed class HostedMcpTurn(ConnectionAccess? access, Guid workspace, stri
             var alias = allowedTools is null ? "inventory" : "hosted";
             var name = ToolRegistryFactory.ExposedName(alias, tool.Name);
             definitions.Add(new RegisteredTool(name, tool.Title ?? tool.Name, tool.Description, schema, schema.ToJsonString(),
-                connection.ConnectionId, alias, connection.ConnectionId, tool.Name, false, IsHosted: true));
+                connection.ConnectionId, alias, connection.ConnectionId, tool.Name, false, IsHosted: true, IsHostedWrite: write));
         }
         // A provider can return names that normalize to the same model-facing identifier.
         var unambiguous = definitions.GroupBy(tool => tool.ExposedName, StringComparer.Ordinal)

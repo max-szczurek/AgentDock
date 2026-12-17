@@ -61,7 +61,8 @@ public sealed class HostedIntegrationService(AgentDockDbContext db, IConnectionS
         if (input.CredentialMode is not ("Stored" or "PerTurn")) errors.Add("Choose an MCP credential mode.");
         if (workspaceArgument is { Length: > 128 } || workspaceArgument?.Any(char.IsControl) == true)
             errors.Add("Enter a valid MCP workspace argument up to 128 characters.");
-        if (toolNames.Length > 100 || toolNames.Any(t => t.Length > 128 || t.Any(char.IsControl)))
+        if (toolNames.Length > 100 || toolNames.Any(t => (t.StartsWith("write:", StringComparison.Ordinal) ? t[6..] : t)
+            is { Length: < 1 or > 128 } || t.Any(char.IsControl)))
             errors.Add("Enter up to 100 MCP tool names of up to 128 characters each.");
         if (existing is null && !await db.Agents.AnyAsync(a => a.Id == agentId && a.AccountId == account && a.DeletedUtc == null, ct))
             errors.Add("Select one of your agents.");

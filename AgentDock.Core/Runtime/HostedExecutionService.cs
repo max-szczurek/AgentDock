@@ -26,7 +26,8 @@ public sealed class HostedExecutionService(
     public const int MaxReplyLength = 64_000;
 
     public async Task RunAsync(Agent agent, Guid user, Guid workspace, HostedMcpTurn hosted,
-        IReadOnlyList<ExecutionMessage> input, Func<ExecutionEvent, CancellationToken, Task> emit, CancellationToken cancellationToken)
+        IReadOnlyList<ExecutionMessage> input, Func<ExecutionEvent, CancellationToken, Task> emit, CancellationToken cancellationToken,
+        string? pageContext = null)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(ChatTurnService.TurnDeadline);
@@ -68,6 +69,11 @@ public sealed class HostedExecutionService(
             var assigned = await skills.ForAgentAsync(agent.AccountId, agent.Id, ct);
             var system = InstructionAssembler.Assemble(agent.SystemPrompt,
                 assigned.Select(f => new SkillText(f.DisplayName, f.FileName, f.Version, f.Content)).ToList(), time.GetUtcNow());
+            if (pageContext is not null)
+            {
+                hosted = hosted.AsReadOnly();
+                system = [..system, HostedPageContext.Instructions()];
+            }
             phase = "MCP discovery";
             stage.Restart();
             var registry = await hosted.BuildAsync(mcp, ct);
@@ -92,7 +98,8 @@ public sealed class HostedExecutionService(
                 try
                 {
                     await foreach (var chunk in claude.StreamAsync(
-                        new ClaudeRequest(model.ModelId, maxTokens, system, history, tools.Count == 0 ? null : tools), access.Key, ct))
+                        new ClaudeRequest(model.ModelId, maxTokens, system, HostedPageContext.Attach(history, pageContext),
+                            tools.Count == 0 ? null : tools), access.Key, ct))
                     {
                         if (content.Apply(chunk) is { Length: > 0 } text)
                         {

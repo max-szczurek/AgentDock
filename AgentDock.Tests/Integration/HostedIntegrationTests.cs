@@ -101,9 +101,23 @@ public partial class McpToolTests
         var writable = await integrations.SaveAsync(env.AccountId, integrationId, new HostedIntegrationInput
         {
             Name = "Integration QA", ConnectionId = connection.Id, CredentialMode = "PerTurn",
-            WorkspaceArgument = "organization", AllowedTools = "get_stock\nwrite:delete_part", Enabled = true
+            WorkspaceArgument = "organization", AllowedTools = "get_stock\nwrite:delete_part", Enabled = true, PageContextEnabled = true
         }, CancellationToken.None);
         Assert.IsNotNull(writable.Integration);
+        var pageRead = new
+        {
+            messages = new[] { new { role = "user", text = "What stock is available here?" } },
+            pageContext = new { version = 1, page = new { id = "stock", title = "Stock" }, data = new { location = "QA Back Room" } }
+        };
+        env.Claude.Script = CallThenAnswer("hosted__delete_part", """{"sku":"QA"}""");
+        var before = env.Claude.Requests.Count;
+        using var contextual = await host.PostAsJsonAsync(root + "/turns", pageRead);
+        StringAssert.Contains(await contextual.Content.ReadAsStringAsync(), """ "type":"done" """.Trim());
+        var contextualRequest = env.Claude.Requests[before];
+        Assert.AreEqual("hosted__get_stock", contextualRequest.Tools!.Single()["name"]!.GetValue<string>());
+        StringAssert.Contains(contextualRequest.Messages.Last()["content"]![0]!["text"]!.GetValue<string>(), "QA Back Room");
+        Assert.AreEqual("get_stock", mcp.LastToolName);
+
         env.Claude.Script = CallThenAnswer("hosted__delete_part", """{"sku":"QA","organization":"override-attempt"}""");
         using var write = await host.PostAsJsonAsync(root + "/turns",
             new { messages = new[] { new { role = "user", text = "Delete part QA." } } });
@@ -133,7 +147,7 @@ public partial class McpToolTests
         async Task<(string Root, string Key)> Create(string name)
         {
             var result = await service.SaveAsync(env.AccountId, null,
-                new HostedIntegrationInput { Name = name, AgentId = env.Agent.Id, HistoryMode = "AgentDock" },
+                new HostedIntegrationInput { Name = name, AgentId = env.Agent.Id, HistoryMode = "AgentDock", PageContextEnabled = true },
                 CancellationToken.None);
             Assert.IsNotNull(result.Integration);
             var id = result.Integration!.Id;
@@ -150,10 +164,18 @@ public partial class McpToolTests
         Assert.AreEqual(HttpStatusCode.Created, created.StatusCode);
         var thread = (await created.Content.ReadFromJsonAsync<ConversationView>())!.Id;
         var path = first.Root + $"/conversations/{thread:D}";
-        using var completed = await host.PostAsJsonAsync(path + "/turns", new { text = "Hi." });
+        using var completed = await host.PostAsJsonAsync(path + "/turns", new
+        {
+            text = "Hi.",
+            pageContext = new { version = 1, page = new { id = "stock", title = "Stock" }, data = new { example = "Transient snapshot" } }
+        });
         Assert.AreEqual("text/event-stream", completed.Content.Headers.ContentType?.MediaType);
         StringAssert.Contains(await completed.Content.ReadAsStringAsync(), "\"type\":\"done\"");
-        StringAssert.Contains(await host.GetStringAsync(path), "hello from AgentDock");
+        var history = await host.GetStringAsync(path);
+        StringAssert.Contains(history, "hello from AgentDock");
+        Assert.IsFalse(history.Contains("Transient snapshot", StringComparison.Ordinal));
+        StringAssert.Contains(env.Claude.Requests.Single().Messages.Last()["content"]![0]!["text"]!.GetValue<string>(),
+            "Transient snapshot");
         Assert.HasCount(1, (await host.GetFromJsonAsync<ConversationView[]>(first.Root + "/conversations"))!);
         Assert.AreEqual(HttpStatusCode.NotFound, (await host.PostAsJsonAsync(first.Root + "/turns",
             new { messages = new[] { new { role = "user", text = "Wrong mode." } } })).StatusCode);

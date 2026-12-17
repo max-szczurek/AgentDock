@@ -93,6 +93,7 @@ public sealed class EditModel(HostedIntegrationService integrations, IAgentServi
                     Name = Integration.Name, AgentId = Integration.AgentId, ConnectionId = Integration.ConnectionId,
                     HistoryMode = Integration.HistoryMode, CredentialMode = Integration.CredentialMode,
                     WorkspaceArgument = Integration.WorkspaceArgument, Enabled = Integration.Enabled,
+                    PageContextEnabled = Integration.PageContextEnabled,
                     AllowedTools = string.Join("\n", HostedIntegrationService.ToolNames(Integration))
                 };
             }

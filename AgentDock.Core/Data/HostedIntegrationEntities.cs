@@ -11,6 +11,7 @@ public sealed class HostedIntegration
     public string CredentialMode { get; set; } = "Stored";
     public string? WorkspaceArgument { get; set; }
     public string AllowedToolsJson { get; set; } = "[]";
+    public bool PageContextEnabled { get; set; }
     public bool Enabled { get; set; } = true;
     public DateTime CreatedUtc { get; set; }
     public DateTime UpdatedUtc { get; set; }

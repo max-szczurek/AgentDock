@@ -142,6 +142,50 @@ Use the MCP token header for the per-turn credential option. AgentDock retains a
 
 Under `/api/hosted-integrations/v1/{integrationId}/conversations`, use `POST` to start a conversation and `GET` to list conversations with messages. Use `GET /{conversationId}` to reopen it. Send `{"text":"..."}` to `POST /{conversationId}/turns` for a streamed reply. AgentDock scopes the conversation to the integration, user, and workspace. Create a new integration to choose a different agent or history owner.
 
+#### Share page context
+
+Enable **Accept page context** in the hosted integration editor. Both hosted turn endpoints accept an optional
+`pageContext` object alongside the existing request fields.
+
+```json
+{
+  "version": 1,
+  "page": { "id": "purchase-order", "title": "Purchase order" },
+  "entity": { "type": "PurchaseOrder", "id": "c922eb28-c6db-49eb-8be8-1989dcfa5a40", "label": "PO-1042" },
+  "data": { "outstandingQuantity": 60 }
+}
+```
+
+Supply `version` and `page` with `id` and `title`. You can also include an entity, a selection of up to
+20 entity references, object-valued `filters` and `data`, and an ISO 8601 `capturedAt` timestamp. Keep the
+snapshot under 8 KiB of UTF-8 JSON. A disabled integration or invalid snapshot returns HTTP 400 when a
+snapshot is supplied.
+
+Capture approved application fields when the user sends a message. In a JavaScript host, use the same
+application state that renders the selected record.
+
+```javascript
+const pageContext = currentOrder
+    ? {
+        version: 1,
+        page: { id: "purchase-order", title: "Purchase order" },
+        entity: { type: "PurchaseOrder", id: currentOrder.id, label: currentOrder.number }
+      }
+    : undefined;
+
+await fetch("/api/assistant/turn", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text: draft, pageContext })
+});
+```
+
+Your backend forwards the snapshot after checking the user's access. A snapshot enables only read-only
+MCP tools for that turn, and the MCP server still checks user and workspace permissions. AgentDock
+uses the snapshot for the current reply and does not store its payload with the conversation.
+Assistant replies can refer to fields from the snapshot. Provide a preview and an option to omit
+context when users send a message.
+
 #### Read the reply stream
 
 Check the HTTP status, then read `text/event-stream`. Ignore lines starting with `:`, which keep the connection active during waits. Each `data:` line contains a JSON event.

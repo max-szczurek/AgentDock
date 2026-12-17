@@ -199,6 +199,19 @@ Check the HTTP status, then read `text/event-stream`. Ignore lines starting with
 
 Closing the request cancels the turn. A connection that ends before `done` or `error` is an interrupted turn.
 
+### Chat attachments
+
+In the agent editor, enable **Chat attachments** and choose extensions, size limits, files per message, and retention. PDF, Markdown, plain text, CSV, DOCX, XLSX, JPEG, PNG, WebP, and GIF are supported. PDF pages and images use Claude document and image blocks. Word and Excel are parsed as structured text and tables. Excel formulas use cached cell values.
+
+Widget and AgentDock-managed hosted conversations use the private Blob container at `AgentDock__Attachments__ContainerUri`. Create the container before enabling uploads and grant the app identity only blob read, create, delete, and tag-read access to it. Enable Defender for Storage on-upload malware scanning and scan-result index tags. Uploads become readable only when the app observes a clean scan. Use a container lifecycle rule to remove orphaned blobs and handle any storage-level version or soft-delete retention. AgentDock expires draft uploads after 24 hours and purges expired or removed files in its background worker.
+
+Hosts that own conversation history can obtain limits from `GET /api/hosted-integrations/v1/{integrationId}/attachment-policy`. Authenticate it with the same integration key and user and workspace headers as the turn API. Keep originals in host-owned storage and call `POST /api/hosted-integrations/v1/{integrationId}/attachment-turns` with:
+
+- A multipart field named `request` containing JSON with `turn` and optional `policy` properties. The turn has the same fields as the text-turn API. The optional policy can narrow `allowedTypes`, `maxFileMiB`, `maxTotalMiB`, `maxFiles`, or set `enabled` to false.
+- One file part per authorized, scanned file. Use its UUID as the field name and its display name as the filename.
+
+The attachment route has the same streamed response as the text route. Attachment turns enforce read-only business tools. A host can also send `readOnly: true` on a text turn when its conversation still contains information derived from attachments. File references use `[[source:attachment-uuid:location]]`. Render these as controls that call an authorization-checked host download route and show the cited location. For PDFs, open the file at the cited page.
+
 ### Legacy hosted endpoints
 
 Existing integrations using `AgentDock__HostedChat__AgentId`, `AgentDock__HostedChat__HostKey`, and `AgentDock__HostedChat__McpUrl` can continue to call `/api/hosted-execution/v1/turns` and `/api/hosted-chat/v1/conversations` during cutover. Their server sends the legacy bearer secret, the same user and workspace headers, and a short-lived MCP token for each turn.

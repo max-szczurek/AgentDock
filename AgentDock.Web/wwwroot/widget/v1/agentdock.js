@@ -4,6 +4,7 @@
   if (!script || !script.src) return;
   var agentId = script.getAttribute('data-agent-id');
   if (!agentId) return;
+  var fullscreen = script.getAttribute('data-mode') === 'fullscreen';
   var adOrigin = new URL(script.src).origin;
   var rawSessionId = script.getAttribute('data-session-id');
   var sessionId = rawSessionId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawSessionId.trim()) ? rawSessionId.trim() : null;
@@ -32,17 +33,43 @@
       'background:' + a.primaryColor + ';color:' + a.textOnPrimary + ';box-shadow:0 4px 14px rgba(0,0,0,.25);display:flex;align-items:center;justify-content:center;padding:0}' +
       '.btn svg{width:26px;height:26px;fill:currentColor}' +
       '.dot{position:absolute;top:6px;right:6px;width:12px;height:12px;border-radius:50%;background:#ef4444;display:none}' +
-      '.panel{position:fixed;' + side + ':20px;bottom:88px;width:' + a.panelWidth + 'px;height:' + a.panelHeight + 'px;max-width:calc(100vw - 24px);max-height:calc(100vh - 108px);' +
+      '.panel{position:fixed;' + side + ':20px;bottom:88px;width:' + a.panelWidth + 'px;height:' + a.panelHeight + 'px;max-width:calc(100vw - 24px);max-height:calc(100dvh - 108px);' +
       'border:0;border-radius:14px;overflow:hidden;box-shadow:0 10px 40px rgba(0,0,0,.3);z-index:2147483647;background:#fff;display:none}' +
       '.panel.open{display:block}.panel iframe{width:100%;height:100%;border:0;display:block}' +
-      '@media (max-width:480px){.panel{left:8px;right:8px;bottom:8px;width:auto;height:calc(100vh - 16px);max-height:none}}';
+      '@media (max-width:480px){.panel{left:8px;right:8px;bottom:86px;width:auto;height:calc(100dvh - 94px);max-height:none}}' +
+      '.panel.fullscreen{inset:0;width:100%;height:100dvh;max-width:none;max-height:none;border-radius:0;box-shadow:none}';
     var btn = document.createElement('button');
     btn.className = 'btn'; btn.type = 'button'; btn.setAttribute('aria-label', a.title); btn.setAttribute('aria-expanded', 'false');
     btn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + (ICONS[a.iconPreset] || ICONS.chat) + '</svg><span class="dot"></span>';
     var dot = btn.querySelector('.dot');
     var panel = document.createElement('div'); panel.className = 'panel';
-    root.appendChild(style); root.appendChild(panel); root.appendChild(btn);
+    root.appendChild(style);
+    root.appendChild(panel);
+    if (!fullscreen) root.appendChild(btn);
+    panel.setAttribute('role', fullscreen ? 'region' : 'dialog');
+    panel.setAttribute('aria-label', a.title);
+    if (fullscreen) panel.classList.add('fullscreen');
     document.body.appendChild(host);
+
+    // The keyboard can shrink the visual viewport without resizing the iframe.
+    var viewport = window.visualViewport;
+    function fitViewport() {
+      if (!viewport || viewport.scale !== 1) return;
+      var offset = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
+      if (fullscreen) {
+        panel.style.top = viewport.offsetTop + 'px';
+        panel.style.height = viewport.height + 'px';
+      } else {
+        btn.style.bottom = (offset + 20) + 'px';
+        panel.style.bottom = (offset + 88) + 'px';
+        panel.style.maxHeight = Math.max(0, viewport.height - 100) + 'px';
+      }
+    }
+    if (viewport) {
+      viewport.addEventListener('resize', fitViewport);
+      viewport.addEventListener('scroll', fitViewport);
+      fitViewport();
+    }
 
     var frame = null;
     function open() {
@@ -55,16 +82,22 @@
       }
       panel.classList.add('open'); btn.setAttribute('aria-expanded', 'true'); dot.style.display = 'none';
     }
-    function close() { panel.classList.remove('open'); btn.setAttribute('aria-expanded', 'false'); }
+    function close() {
+      if (fullscreen) return;
+      panel.classList.remove('open');
+      btn.setAttribute('aria-expanded', 'false');
+      btn.focus();
+    }
     btn.addEventListener('click', function () { panel.classList.contains('open') ? close() : open(); });
 
     window.addEventListener('message', function (ev) {
       if (ev.origin !== adOrigin || !frame || ev.source !== frame.contentWindow) return;
       var d = ev.data;
       if (!d || d.source !== 'agentdock') return;
-      if (d.type === 'agentdock:ready') frame.contentWindow.postMessage({ source: 'agentdock', type: 'agentdock:init', v: 1, sessionId: sessionId }, adOrigin);
+      if (d.type === 'agentdock:ready') frame.contentWindow.postMessage({ source: 'agentdock', type: 'agentdock:init', v: 1, sessionId: sessionId, fullscreen: fullscreen }, adOrigin);
       else if (d.type === 'agentdock:close') close();
       else if (d.type === 'agentdock:unread' && !panel.classList.contains('open')) dot.style.display = 'block';
     });
+    if (fullscreen) open();
   }
 })();

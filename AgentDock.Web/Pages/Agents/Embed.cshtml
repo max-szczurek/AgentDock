@@ -16,9 +16,12 @@
 </div>
 
 <div class="card wide">
-    <h2>Snippet</h2>
+    <h2>Docked chat</h2>
     <p class="muted">Paste before the closing <code>&lt;/body&gt;</code> tag of any page on an allowed origin. The snippet contains no secrets.</p>
     <pre id="snippet"><code>@Model.Snippet</code></pre>
+    <h2>Full-screen chat</h2>
+    <p class="muted">Use this on a dedicated page. Chat opens immediately and fills the viewport.</p>
+    <pre><code>@Model.Snippet.Replace(" async", " data-mode=\"fullscreen\" async")</code></pre>
     @if (Model.AllowSessionId)
     {
         <h3>Optional: your own session id</h3>

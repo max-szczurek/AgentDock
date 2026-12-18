@@ -1,6 +1,7 @@
 using System.Reflection;
 using AgentDock.Core;
 using AgentDock.Core.Data;
+using AgentDock.Core.Runtime;
 using AgentDock.Core.Security;
 using AgentDock.Web.Services;
 using AgentDock.Web.Widget;
@@ -58,6 +59,13 @@ builder.Services.ConfigureApplicationCookie(o =>
 
 var vaultCredential = new Lazy<Azure.Core.TokenCredential>(() => CredentialFactory.Create(builder.Environment, config));
 builder.Services.AddSingleton(_ => vaultCredential.Value);
+builder.Services.AddSingleton(sp => new AttachmentBlobs(
+    Uri.TryCreate(config["AgentDock:Attachments:ContainerUri"], UriKind.Absolute, out var attachmentUri) &&
+    attachmentUri.Scheme == "https" && attachmentUri.UserInfo.Length == 0 && attachmentUri.Query.Length == 0
+        ? new Azure.Storage.Blobs.BlobContainerClient(attachmentUri, sp.GetRequiredService<Azure.Core.TokenCredential>())
+        : null));
+builder.Services.AddScoped<ManagedAttachments>();
+builder.Services.AddHostedService<AgentDock.Web.Services.AttachmentCleanup>();
 if (!builder.Environment.IsDevelopment() &&
     !string.IsNullOrWhiteSpace(config["WEBSITE_HOSTNAME"]) &&
     !string.IsNullOrWhiteSpace(config["AGENTDOCK_KEYVAULT_KEY_ID"]) &&

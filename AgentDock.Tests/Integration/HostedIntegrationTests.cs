@@ -118,6 +118,34 @@ public partial class McpToolTests
         StringAssert.Contains(contextualRequest.Messages.Last()["content"]![0]!["text"]!.GetValue<string>(), "QA Back Room");
         Assert.AreEqual("get_stock", mcp.LastToolName);
 
+        var fileId = Guid.NewGuid();
+        var limits = new AgentLimits { Attachments = new AttachmentPolicy { Enabled = true } };
+        await db.Agents.Where(agent => agent.Id == env.Agent.Id)
+            .ExecuteUpdateAsync(update => update.SetProperty(agent => agent.LimitsJson, limits.ToJson()));
+        MultipartFormDataContent StockSheet(string kind)
+        {
+            var multipart = new MultipartFormDataContent();
+            multipart.Add(JsonContent.Create(new { turn = pageRead, policy = new { allowedTypes = new[] { kind } } }), "request");
+            multipart.Add(new StringContent("Part,Quantity\r\nFixture,60", System.Text.Encoding.UTF8, "text/csv"),
+                fileId.ToString("D"), "counts.csv");
+            return multipart;
+        }
+
+        using var blockedFile = StockSheet("pdf");
+        using var blockedTurn = await host.PostAsync(root + "/attachment-turns", blockedFile);
+        Assert.AreEqual(HttpStatusCode.BadRequest, blockedTurn.StatusCode);
+
+        using var stockSheet = StockSheet("csv");
+        before = env.Claude.Requests.Count;
+        using var fileTurn = await host.PostAsync(root + "/attachment-turns", stockSheet);
+        Assert.AreEqual(HttpStatusCode.OK, fileTurn.StatusCode, await fileTurn.Content.ReadAsStringAsync());
+        StringAssert.Contains(await fileTurn.Content.ReadAsStringAsync(), """ "type":"done" """.Trim());
+        var fileRequest = env.Claude.Requests[before];
+        Assert.IsTrue(fileRequest.Tools!.Any(tool => (string?)tool["name"] == AttachmentContext.ToolName));
+        Assert.IsFalse(fileRequest.Tools!.Any(tool => (string?)tool["name"] == "hosted__delete_part"));
+        StringAssert.Contains(fileRequest.Messages.Last().ToJsonString(), "counts.csv");
+        Assert.AreEqual("get_stock", mcp.LastToolName);
+
         env.Claude.Script = CallThenAnswer("hosted__delete_part", """{"sku":"QA","organization":"override-attempt"}""");
         using var write = await host.PostAsJsonAsync(root + "/turns",
             new { messages = new[] { new { role = "user", text = "Delete part QA." } } });

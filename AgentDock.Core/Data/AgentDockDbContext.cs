@@ -24,6 +24,7 @@ public class AgentDockDbContext(DbContextOptions<AgentDockDbContext> options)
     public DbSet<HostedIntegrationKey> HostedIntegrationKeys => Set<HostedIntegrationKey>();
     public DbSet<VisitorSession> VisitorSessions => Set<VisitorSession>();
     public DbSet<Conversation> Conversations => Set<Conversation>();
+    public DbSet<ChatAttachment> ChatAttachments => Set<ChatAttachment>();
     public DbSet<ConversationMessage> ConversationMessages => Set<ConversationMessage>();
     public DbSet<UsageDaily> UsageDailies => Set<UsageDaily>();
     public DbSet<Secret> Secrets => Set<Secret>();
@@ -233,6 +234,7 @@ public class AgentDockDbContext(DbContextOptions<AgentDockDbContext> options)
                 e.Property(p).HasColumnType("datetime2(3)");
         });
 
+        builder.Entity<ChatAttachment>().ToTable("ChatAttachment");
         builder.Entity<ConversationMessage>(e =>
         {
             e.ToTable("ConversationMessage");

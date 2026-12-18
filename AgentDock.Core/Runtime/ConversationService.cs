@@ -4,7 +4,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace AgentDock.Core.Runtime;
 
-public sealed record MessageView(Guid Id, string Role, string Text, bool Incomplete, DateTime CreatedUtc, IReadOnlyList<CitationSource>? Citations = null);
+public sealed record MessageView(Guid Id, string Role, string Text, bool Incomplete, DateTime CreatedUtc, IReadOnlyList<CitationSource>? Citations = null,
+    IReadOnlyList<ChatAttachmentView>? Attachments = null);
 public sealed record ConversationView(Guid Id, string Title, DateTime UpdatedUtc);
 
 public interface IConversationService
@@ -53,10 +54,14 @@ public sealed class ConversationService(AgentDockDbContext db, TimeProvider time
         var rows = await db.ConversationMessages.AsNoTracking()
             .Where(m => m.ConversationId == conversation.Id)
             .OrderBy(m => m.Sequence)
-            .Select(m => new { m.Id, m.Role, m.DisplayText, m.ContentJson, m.IsIncomplete, m.CreatedUtc, m.CitationsJson }).ToListAsync(ct);
+            .Select(m => new { m.Id, m.TurnId, m.Role, m.DisplayText, m.ContentJson, m.IsIncomplete, m.CreatedUtc, m.CitationsJson }).ToListAsync(ct);
+        var files = (await db.ChatAttachments.AsNoTracking()
+            .Where(file => file.ConversationId == conversation.Id && file.TurnId != null).ToListAsync(ct))
+            .ToLookup(file => file.TurnId, ManagedAttachments.View);
         return rows.Where(r => r.Role == "assistant" || IsVisitorText(r.ContentJson))
             .Where(r => r.DisplayText.Length > 0 || r.Role == "assistant" && r.IsIncomplete)
-            .Select(r => new MessageView(r.Id, r.Role, r.DisplayText, r.IsIncomplete, r.CreatedUtc, ParseCitations(r.CitationsJson))).ToList();
+            .Select(r => new MessageView(r.Id, r.Role, r.DisplayText, r.IsIncomplete, r.CreatedUtc, ParseCitations(r.CitationsJson),
+                r.Role == "user" && files.Contains(r.TurnId) ? files[r.TurnId].ToArray() : null)).ToList();
     }
 
     public async Task<bool> TryBeginTurnAsync(Conversation c, Guid turnId, TimeSpan lease, CancellationToken ct = default)

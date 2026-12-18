@@ -10,7 +10,8 @@ using Microsoft.Extensions.Logging;
 namespace AgentDock.Core.Runtime;
 
 public sealed record WidgetEvent(string Name, JsonObject Data);
-public sealed record TurnRequest(Agent Agent, VisitorSession Session, Conversation Conversation, string Text, string? ModelFamily, string? ClientIp, HostedMcpTurn? HostedMcp = null, string? PageContext = null);
+public sealed record TurnRequest(Agent Agent, VisitorSession Session, Conversation Conversation, string Text, string? ModelFamily, string? ClientIp, HostedMcpTurn? HostedMcp = null, string? PageContext = null,
+    Guid[]? AttachmentIds = null, AttachmentOverride? AttachmentOverride = null);
 public sealed record TurnRejection(int Status, string Code, string Message);
 
 public sealed class TurnHandle(Guid turnId, ChannelReader<WidgetEvent> events, CancellationTokenSource cts)
@@ -59,6 +60,7 @@ public sealed class ChatTurnService(
     IApprovalService approvals,
     IServiceScopeFactory scopes,
     ActiveTurnRegistry registry,
+    ManagedAttachments attachments,
     TimeProvider time,
     ILogger<ChatTurnService> logger) : IChatTurnService
 {
@@ -105,6 +107,23 @@ public sealed class ChatTurnService(
             var model = ResolveModel(r.Agent, r.ModelFamily, access?.Catalog);
             if (model == null || access == null) return Reject(503, "agent_unavailable", "This assistant is temporarily unavailable.");
 
+            var policy = (limits.Attachments ?? new()).Narrow(r.AttachmentOverride);
+            ManagedAttachmentTurn files;
+            try
+            {
+                files = await attachments.Prepare(r.Conversation, policy, r.AttachmentIds ?? [], ct);
+            }
+            catch (Exception ex) when (ex is InvalidDataException or System.Text.DecoderFallbackException or
+                System.Xml.XmlException or Microsoft.VisualBasic.FileIO.MalformedLineException or ArgumentException)
+            {
+                return Reject(400, "invalid_attachment", "A selected attachment is unavailable or could not be read.");
+            }
+            foreach (var file in files.NewFiles)
+            {
+                file.TurnId = turnId;
+                file.ExpiresUtc = time.GetUtcNow().UtcDateTime.AddDays(policy.RetentionDays);
+            }
+
             await conversations.AppendAsync(r.Conversation, new ConversationMessage
             {
                 TurnId = turnId, Role = "user", DisplayText = text,
@@ -116,7 +135,7 @@ public sealed class ChatTurnService(
             var handle = new TurnHandle(turnId, channel.Reader, cts);
             registry.Add(r.Conversation.Id, handle);
             ok = true;
-            handle.Completion = Task.Run(() => ExecuteAsync(r, access.Key, model, turnId, channel.Writer, cts, handle), CancellationToken.None);
+            handle.Completion = Task.Run(() => ExecuteAsync(r, access.Key, model, turnId, channel.Writer, cts, handle, files: files), CancellationToken.None);
             return new PrepareResult(null, handle);
         }
         finally
@@ -168,7 +187,7 @@ public sealed class ChatTurnService(
 
     private async Task ExecuteAsync(
         TurnRequest r, string apiKey, ResolvedModel model, Guid turnId,
-        ChannelWriter<WidgetEvent> output, CancellationTokenSource cts, TurnHandle handle, ResumeInfo? resume = null)
+        ChannelWriter<WidgetEvent> output, CancellationTokenSource cts, TurnHandle handle, ResumeInfo? resume = null, ManagedAttachmentTurn? files = null)
     {
         using var deadline = new CancellationTokenSource(TurnDeadline);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cts.Token, deadline.Token);
@@ -193,9 +212,11 @@ public sealed class ChatTurnService(
             var system = InstructionAssembler.Assemble(r.Agent.SystemPrompt,
                 skillFiles.Select(f => new SkillText(f.DisplayName, f.FileName, f.Version, f.Content)).ToList(), time.GetUtcNow());
             if (r.PageContext is not null) system = [..system, HostedPageContext.Instructions()];
+            var fileContext = files?.Context;
+            if (fileContext is not null) system = [..system, AttachmentContext.Instructions];
             var toolRegistry = r.HostedMcp is { } hosted
-                ? await (r.PageContext is null ? hosted : hosted.AsReadOnly()).BuildAsync(mcp, ct)
-                : await toolRegistries.BuildAsync(r.Agent.AccountId, r.Agent.Id, ct);
+                ? await (r.PageContext is not null || files?.ReadOnly == true ? hosted.AsReadOnly() : hosted).BuildAsync(mcp, ct)
+                : files?.ReadOnly == true ? TurnToolRegistry.Empty : await toolRegistries.BuildAsync(r.Agent.AccountId, r.Agent.Id, ct);
             var toolCtx = new ToolCallContext(r.Agent.AccountId, r.Agent.Id, r.Conversation.Id, turnId, r.HostedMcp);
             if (resume != null)
             {
@@ -227,11 +248,17 @@ public sealed class ChatTurnService(
             for (var iteration = 1; iteration <= MaxIterations; iteration++)
             {
                 var history = await conversations.HistoryAsync(r.Conversation, ConversationService.DefaultHistoryChars, CancellationToken.None);
-                var searchTool = r.HostedMcp is null ? WebSearchTool.Build(r.Agent, model) : null;
+                var searchTool = r.HostedMcp is null && files?.ReadOnly != true ? WebSearchTool.Build(r.Agent, model) : null;
                 var allTools = new List<JsonObject>();
                 if (searchTool != null) allTools.Add(searchTool);
                 allTools.AddRange(toolRegistry.ClaudeToolDefinitions());
-                var request = new ClaudeRequest(model.ModelId, maxTokens, system, HostedPageContext.Attach(history, r.PageContext),
+                var modelHistory = HostedPageContext.Attach(history, r.PageContext);
+                if (fileContext is not null)
+                {
+                    modelHistory = fileContext.Attach(modelHistory);
+                    allTools.Add(AttachmentContext.Tool);
+                }
+                var request = new ClaudeRequest(model.ModelId, maxTokens, system, modelHistory,
                     allTools.Count == 0 ? null : allTools);
                 acc = new StreamingContentAccumulator(citations);
                 persistedPartial = false;
@@ -285,6 +312,11 @@ public sealed class ChatTurnService(
                         if (Interlocked.Increment(ref toolCalls) > MaxToolCallsPerTurn)
                         {
                             outcomes[i] = new ToolOutcome(toolName, true, "Too many tool calls in this turn.", "Blocked", "Too many tool calls in this turn.");
+                            return;
+                        }
+                        if (toolName == AttachmentContext.ToolName && fileContext is not null && t["input"] is JsonObject fileInput)
+                        {
+                            outcomes[i] = new ToolOutcome(toolName, false, fileContext.Read(fileInput), "Completed", null);
                             return;
                         }
                         var known = toolRegistry.TryGet(toolName, out var rt);

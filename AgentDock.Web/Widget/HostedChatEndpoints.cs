@@ -30,6 +30,7 @@ public static class HostedChatEndpoints
         group.AddEndpointFilter((invocation, next) => HostedIntegrationEndpoints.RequireMode(invocation, next, "AgentDock"));
         group.AddEndpointFilter(LoadSessionAsync);
         MapConversationRoutes(group);
+        ManagedAttachmentEndpoints.Map(group, "/{id:guid}");
     }
 
     private static void MapConversationRoutes(RouteGroupBuilder group)
@@ -156,7 +157,8 @@ public static class HostedChatEndpoints
         return await next(invocation);
     }
 
-    private sealed record HostedTurnBody(string? Text, JsonElement? PageContext);
+    private sealed record HostedTurnBody(string? Text, JsonElement? PageContext, Guid[]? AttachmentIds = null,
+        AttachmentOverride? AttachmentPolicy = null);
 
     private static async Task<IResult> TurnAsync(Guid id, HostedTurnBody body, HttpContext context,
         IConversationService conversations, IChatTurnService turns, CancellationToken ct)
@@ -166,12 +168,13 @@ public static class HostedChatEndpoints
         if (conversation is null) return Results.NotFound();
 
         var hosted = context.Hosted();
+        if (hosted.Integration is null && body.AttachmentIds is { Length: > 0 }) return Results.BadRequest();
         if (!HostedPageContext.TryRead(body.PageContext, hosted.Integration?.PageContextEnabled == true, out var pageContext))
             return Results.BadRequest(new { error = "Invalid page context." });
         var (toolContext, error) = await HostedIntegrationEndpoints.ResolveToolsAsync(context, ct);
         if (error is not null) return error;
         var prepared = await turns.PrepareAsync(new TurnRequest(hosted.Agent, session, conversation, body.Text ?? "",
-            null, session.ExternalUserId, toolContext, pageContext), ct);
+            null, session.ExternalUserId, toolContext, pageContext, body.AttachmentIds, body.AttachmentPolicy), ct);
         if (prepared.Rejection is { } rejected)
             return Results.Json(new { error = rejected.Message }, statusCode: rejected.Status);
 

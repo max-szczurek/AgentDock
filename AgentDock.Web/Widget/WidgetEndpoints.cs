@@ -11,7 +11,7 @@ namespace AgentDock.Web.Widget;
 
 public sealed record SessionRequest(string? HostOrigin, string? SessionId = null);
 public sealed record ApprovalBody(bool Approve);
-public sealed record TurnBody(string? Text, string? Model);
+public sealed record TurnBody(string? Text, string? Model, Guid[]? AttachmentIds = null);
 
 public static class WidgetEndpoints
 {
@@ -35,6 +35,7 @@ public static class WidgetEndpoints
         api.MapPost("/conversations", CreateConversationAsync);
         api.MapGet("/conversations/{id:guid}/messages", MessagesAsync);
         api.MapPost("/conversations/{id:guid}/turns", TurnAsync);
+        ManagedAttachmentEndpoints.Map(api, "/conversations/{id:guid}");
         api.MapPost("/conversations/{id:guid}/cancel", CancelAsync);
         api.MapPost("/conversations/{id:guid}/approvals/{toolExecutionId:guid}", ApprovalAsync);
     }
@@ -93,6 +94,8 @@ public static class WidgetEndpoints
             identityMode = agent.IdentityMode,
             modelSelector = agent.ShowModelSelector ? new { families = allowed, defaultFamily = agent.DefaultModelFamily.ToLowerInvariant() } : null,
             maxMessageChars = AgentLimits.FromJson(agent.LimitsJson).MaxMessageChars,
+            attachmentPolicy = ctx.RequestServices.GetRequiredService<AttachmentBlobs>().Enabled
+                ? (AgentLimits.FromJson(agent.LimitsJson).Attachments ?? new()).Narrow(null) : new AttachmentPolicy(),
         }, Json);
     }
 
@@ -167,7 +170,7 @@ public static class WidgetEndpoints
         if (agent == null) return Results.NotFound();
 
         var ip = ctx.Connection.RemoteIpAddress?.ToString();
-        var prepared = await turns.PrepareAsync(new TurnRequest(agent, session, conversation, body?.Text ?? "", body?.Model, ip), ct);
+        var prepared = await turns.PrepareAsync(new TurnRequest(agent, session, conversation, body?.Text ?? "", body?.Model, ip, AttachmentIds: body?.AttachmentIds), ct);
         if (prepared.Rejection is { } rej) return ErrorJson(rej.Status, rej.Code, rej.Message);
 
         return await StreamAsync(prepared.Handle!, ctx);

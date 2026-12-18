@@ -15,6 +15,141 @@
 
   var state = { token: null, convId: null, config: null, hostOrigin: null, busy: false, ctrl: null, sessionId: null };
   var els = {};
+  var draftFiles = [], knownFiles = new Map(), uploading = false;
+  var fileMarker = /\[\[source:([0-9a-f-]{36}):([^\]\r\n]{1,100})\]\]/gi;
+
+  function fileEndpoint(cid, file) {
+    return '/conversations/' + cid + '/attachments' + (file ? '/' + file : '');
+  }
+
+  function documentAvailable(file) {
+    return !file.deleted && Date.parse(file.expiresUtc) > Date.now();
+  }
+
+  function openFile(file, location) {
+    var image = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp' }[file.kind];
+    var mime = file.kind === 'pdf' ? 'application/pdf' : image;
+    var popup = mime ? window.open('', '_blank') : null;
+    if (popup) popup.opener = null;
+    api(fileEndpoint(state.convId, file.id) + '/content').then(async function (response) {
+      if (!response.ok) throw new Error('missing');
+      var url = URL.createObjectURL(new Blob([await response.arrayBuffer()], { type: mime || 'application/octet-stream' }));
+      var page = file.kind === 'pdf' ? /^page\s+([1-9]\d{0,2})$/i.exec(location || '') : null;
+      if (popup) popup.location.replace(url + (page ? '#page=' + page[1] : ''));
+      else {
+        var anchor = el('a'); anchor.href = url; anchor.download = file.name; anchor.click();
+      }
+      setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+    }).catch(function () {
+      if (popup) popup.close();
+      note('This attachment could not be opened.', 'err');
+    });
+  }
+
+  function removeFile(file, card) {
+    return api(fileEndpoint(state.convId, file.id), { method: 'DELETE' }).then(function (response) {
+      if (!response.ok) throw new Error('missing');
+      file.deleted = true;
+      draftFiles = draftFiles.filter(function (draft) { return draft.id !== file.id; });
+      if (card) {
+        card.replaceChildren(el('span', null, file.name + ' (removed)'));
+      }
+      paintDraftFiles();
+    }).catch(function () { note('The attachment could not be removed.', 'err'); });
+  }
+
+  function paintDraftFiles() {
+    if (!els.files) return;
+    els.files.replaceChildren();
+    draftFiles.forEach(function (file) {
+      var status = { ready: 'Ready', scanning: 'Scanning', rejected: 'Rejected' }[file.status] || 'Scanning';
+      var row = el('div', 'file-chip');
+      var preview = el('button', 'attachment-source', file.name);
+      preview.disabled = file.status !== 'ready';
+      preview.onclick = function () { openFile(file); };
+      row.append(preview, el('span', null, status));
+      var remove = el('button', null, '×');
+      remove.type = 'button';
+      remove.setAttribute('aria-label', 'Remove ' + file.name);
+      remove.onclick = function () { if (!state.busy) removeFile(file); };
+      row.appendChild(remove);
+      els.files.appendChild(row);
+    });
+    if (uploading) els.files.append(el('span', null, 'Uploading…'));
+  }
+
+  function watchScan(cid, file, attempts) {
+    if (state.convId !== cid || file.deleted || !draftFiles.includes(file)) return;
+    if (attempts >= 90) { file.status = 'rejected'; paintDraftFiles(); return; }
+    setTimeout(async function () {
+      if (state.convId !== cid || file.deleted || !draftFiles.includes(file)) return;
+      try {
+        var scan = await api(fileEndpoint(cid, file.id));
+        if (!scan.ok) throw new Error('scan unavailable');
+        file.status = (await scan.json()).status;
+        paintDraftFiles();
+        if (file.status === 'scanning') watchScan(cid, file, attempts + 1);
+      } catch (error) {
+        file.status = 'rejected';
+        paintDraftFiles();
+      }
+    }, 2000);
+  }
+
+  async function uploadFiles(selected) {
+    var policy = state.config.attachmentPolicy;
+    if (!policy?.enabled || state.busy || uploading || !selected.length) return;
+    var files = Array.from(selected);
+    var existingBytes = draftFiles.reduce(function (total, file) { return total + file.size; }, 0);
+    if (draftFiles.length + files.length > policy.maxFiles ||
+        existingBytes + files.reduce(function (total, file) { return total + file.size; }, 0) > policy.maxTotalMiB * 1048576 ||
+        files.some(function (file) {
+          return !policy.allowedTypes.includes(file.name.split('.').pop().toLowerCase()) || file.size > policy.maxFileMiB * 1048576 || !file.size;
+        })) {
+      note('Check the allowed types, file sizes and attachment count.', 'err');
+      return;
+    }
+    uploading = true;
+    paintDraftFiles();
+    try {
+      var cid = await ensureConversation();
+      for (var file of files) {
+        var body = new FormData();
+        body.append('file', file);
+        var response = await api(fileEndpoint(cid), { method: 'POST', body: body });
+        var result = await response.json().catch(function () { return {}; });
+        if (!response.ok) throw new Error(typeof result.error === 'string' ? result.error : 'Upload failed.');
+        result.status = 'scanning';
+        draftFiles.push(result);
+        knownFiles.set(result.id, result);
+        watchScan(cid, result, 0);
+        paintDraftFiles();
+      }
+    } catch (error) {
+      note(error.message || 'Upload failed.', 'err');
+    } finally {
+      uploading = false;
+      paintDraftFiles();
+    }
+  }
+
+  function addAttachmentCards(message, files) {
+    (files || []).forEach(function (file) {
+      var card = el('div', 'file-chip');
+      var name = el('button', 'attachment-source', file.name);
+      name.disabled = !documentAvailable(file);
+      name.onclick = function () { openFile(file); };
+      card.appendChild(name);
+      if (documentAvailable(file)) {
+        var remove = el('button', null, 'Delete');
+        remove.setAttribute('aria-label', 'Delete ' + file.name);
+        remove.onclick = function () { if (!state.busy) removeFile(file, card); };
+        card.appendChild(remove);
+      } else card.appendChild(el('span', 'muted', 'Unavailable'));
+      message.appendChild(card);
+    });
+  }
+
 
   function get(k) { try { return store.getItem(k); } catch (e) { return null; } }
   function set(k, v) { try { if (v == null) store.removeItem(k); else store.setItem(k, v); } catch (e) { /* storage unavailable */ } }
@@ -55,6 +190,8 @@
   }
 
   function renderMarkdown(target, text, sources) {
+    var citations = Array.from(text.matchAll(fileMarker));
+    text = text.replace(fileMarker, '');
     var html = window.marked ? marked.parse(text, { gfm: true, breaks: true, async: false }) : null;
     if (html == null || !window.DOMPurify) { target.textContent = text.replace(MARKER, ''); return; }
     target.innerHTML = DOMPurify.sanitize(html, {
@@ -63,6 +200,16 @@
       ALLOWED_URI_REGEXP: /^(?:https?:|mailto:)/i
     });
     applyCitations(target, sources);
+    var used = new Set();
+    citations.forEach(function (match) {
+      var file = knownFiles.get(match[1].toLowerCase());
+      if (!file || used.has(match[0])) return;
+      used.add(match[0]);
+      var source = el('button', 'attachment-source', file.name + ' · ' + match[2]);
+      source.disabled = !documentAvailable(file);
+      source.onclick = function () { openFile(file, match[2]); };
+      target.appendChild(source);
+    });
   }
 
   function host(url) { try { return new URL(url).hostname.replace(/^www\./, ''); } catch (e) { return ''; } }
@@ -122,6 +269,7 @@
     var d = el('div', 'm ' + role);
     var sources = opts && opts.sources;
     if (role === 'assistant') renderMarkdown(d, text || '', sources); else d.textContent = text;
+    if (opts?.attachments) addAttachmentCards(d, opts.attachments);
     if (opts && opts.incomplete) d.classList.add('incomplete');
     els.msgs.appendChild(d);
     if (sources) {
@@ -198,7 +346,42 @@
     els.send.addEventListener('click', function () { state.busy ? stop() : send(); });
     ft.appendChild(els.input); ft.appendChild(els.send);
 
-    app.replaceChildren(hd, els.msgs, ft);
+    if (cfg.attachmentPolicy?.enabled && cfg.attachmentPolicy.allowedTypes.length) {
+      els.files = el('div', 'attachment-list');
+      els.files.setAttribute('aria-live', 'polite');
+      var picker = el('input'); picker.type = 'file'; picker.multiple = true; picker.hidden = true;
+      picker.accept = cfg.attachmentPolicy.allowedTypes.map(function (type) { return '.' + type; }).join(',');
+      picker.onchange = function () { uploadFiles(picker.files); picker.value = ''; };
+      var attach = el('button', 'attachment-picker', '＋');
+      attach.setAttribute('aria-label', 'Attach files');
+      attach.onclick = function () { if (!uploading && !state.busy) picker.click(); };
+      ft.prepend(attach, picker);
+      if (navigator.maxTouchPoints > 0 && cfg.attachmentPolicy.allowedTypes.some(function (type) {
+        return ['jpg', 'jpeg', 'png', 'webp', 'gif'].includes(type);
+      })) {
+        var camera = el('input'); camera.type = 'file'; camera.accept = 'image/*'; camera.hidden = true;
+        camera.setAttribute('capture', 'environment');
+        camera.onchange = function () { uploadFiles(camera.files); camera.value = ''; };
+        var take = el('button', 'attachment-picker', 'Photo');
+        take.setAttribute('aria-label', 'Take a photo');
+        take.onclick = function () { if (!uploading && !state.busy) camera.click(); };
+        ft.prepend(take, camera);
+      }
+      app.addEventListener('dragover', function (event) {
+        if (event.dataTransfer.types.includes('Files')) event.preventDefault();
+      });
+      app.addEventListener('drop', function (event) {
+        if (!event.dataTransfer.files.length) return;
+        event.preventDefault();
+        uploadFiles(event.dataTransfer.files);
+      });
+      els.input.addEventListener('paste', function (event) {
+        if (!event.clipboardData.files.length) return;
+        event.preventDefault();
+        uploadFiles(event.clipboardData.files);
+      });
+      app.replaceChildren(hd, els.msgs, els.files, ft);
+    } else app.replaceChildren(hd, els.msgs, ft);
   }
 
   function setBusy(b) {
@@ -232,10 +415,14 @@
       if (!r.ok) { set(K.conv, null); state.convId = null; return; }
       return r.json().then(function (d) {
         state.convId = id;
+        knownFiles.clear();
+        d.messages.forEach(function (m) {
+          (m.attachments || []).forEach(function (file) { knownFiles.set(file.id, file); });
+        });
         d.messages.forEach(function (m) {
           var sources = null;
           (m.citations || []).forEach(function (c) { sources = sources || {}; sources[c.index] = c; });
-          addMsg(m.role, m.text, { incomplete: m.incomplete, sources: sources });
+          addMsg(m.role, m.text, { incomplete: m.incomplete, sources: sources, attachments: m.attachments });
         });
         (d.pendingApprovals || []).forEach(function (a) { approvalCard(a); });
       });
@@ -243,6 +430,10 @@
   }
 
   function newConversation() {
+    if (uploading) return;
+    draftFiles = [];
+    knownFiles.clear();
+    paintDraftFiles();
     following = true;
     if (state.busy) return;
     set(K.conv, null); state.convId = null; state.fresh = true;
@@ -299,14 +490,17 @@
 
   function send() {
     var text = els.input.value.trim();
-    if (!text || state.busy) return;
+    if (!text || state.busy || uploading || draftFiles.some(function (file) { return file.status !== 'ready'; })) return;
+    var files = draftFiles.slice();
+    draftFiles = [];
+    paintDraftFiles();
     following = true;
     els.input.value = ''; els.input.style.height = 'auto';
-    var userEl = addMsg('user', text);
+    var userEl = addMsg('user', text, { attachments: files });
     runStream(function () {
       return ensureConversation().then(function (cid) {
         state.ctrl = new AbortController();
-        var body = { text: text };
+        var body = { text: text, attachmentIds: files.map(function (file) { return file.id; }) };
         if (els.model) body.model = els.model.value;
         return api('/conversations/' + cid + '/turns', {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: state.ctrl.signal
@@ -314,6 +508,8 @@
       });
     }, function (d) {
       userEl.remove();
+      draftFiles = files;
+      paintDraftFiles();
       els.input.value = text;
       note((d.error && d.error.message) || 'Something went wrong. Please try again.', 'err');
     });

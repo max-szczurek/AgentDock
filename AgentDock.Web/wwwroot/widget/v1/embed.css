@@ -20,6 +20,10 @@ body { font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 .m.streaming::after { content: "\25CF"; margin-left: 4px; animation: blink 1s infinite; color: var(--muted); }
 .note { align-self: center; color: var(--muted); font-size: 12px; text-align: center; }
 .err { align-self: stretch; background: #fef2f2; color: #991b1b; border-radius: 8px; padding: 8px 12px; }
+.attachment-list { display: flex; flex-wrap: wrap; gap: .3rem; max-height: 7rem; overflow: auto; padding-inline: .55rem; }
+.file-chip { display: inline-flex; gap: .4rem; align-items: baseline; padding: .2rem; overflow-wrap: anywhere; }
+.attachment-source { text-decoration: underline; margin-inline-end: .35rem; }
+.attachment-picker { padding: .45rem; }
 .ft { display: flex; gap: 8px; margin: 10px; padding: 8px 8px 8px 16px; border: 1px solid var(--border); border-radius: 22px; align-items: flex-end; flex: none; }
 .ft textarea { flex: 1; resize: none; margin: 8px 0; font: inherit; min-width: 0; max-height: min(8lh, 50dvh); overflow-y: auto; border: none; padding: 0; outline: none; line-height: 1.5; }
 .ft button { border: 0; border-radius: 20px; padding: 8px 14px; background: var(--primary); color: var(--on-primary); font: inherit; cursor: pointer; }

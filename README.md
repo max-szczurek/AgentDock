@@ -4,13 +4,15 @@
 
 [Run locally](docs/operations.md) · [Integrate your backend](docs/hosted-integrations.md) · [Explore the runtime](AgentDock.Core/Runtime) · [Read the tests](AgentDock.Tests)
 
-## A question that needs application context
+## How AgentDock answers a question about the current page
+
+Inventory is a private web application for tracking warehouse stock and purchase orders. It uses AgentDock behind its own chat interface. A buyer looking at a purchase order can ask a question without copying the order number into chat.
 
 > How many units are still outstanding on this order?
 
-In Inventory, a buyer can ask that question while viewing a purchase order. The browser sends the question and a small snapshot of the selected order to Inventory. The backend verifies the buyer's access, supplies the conversation history, and delegates a short-lived credential for the active organization. AgentDock can then look up current quantities through the Model Context Protocol (MCP) and stream the answer back.
+The browser sends the question and a small snapshot of the selected order to Inventory’s API. The backend supplies the conversation history and a short-lived credential for the buyer’s active organization. AgentDock can then look up current quantities through the Model Context Protocol (MCP) and stream the answer back.
 
-Three decisions belong to different systems. **Inventory** decides who the buyer is and which organization they can access. **AgentDock** decides which tools Claude can see on this turn. **The MCP server** authorizes each operation against the delegated credential. The order number helps Claude understand the question. It grants no access.
+**Inventory** authenticates the buyer and checks their organization membership. **AgentDock** decides which tools Claude can see on this turn. **The MCP server** authorizes each operation against the delegated credential. The order number tells Claude what “this order” means. It grants no access.
 
 ```mermaid
 sequenceDiagram

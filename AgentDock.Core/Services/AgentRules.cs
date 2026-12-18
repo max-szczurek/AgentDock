@@ -84,6 +84,7 @@ public sealed record AgentLimits
     public int TurnsPerIpPerHour { get; init; } = 60;
     public int TurnsPerDay { get; init; } = 500;
     public int MaxMessageChars { get; init; } = 4000;
+    public AgentDock.Core.Runtime.AttachmentPolicy Attachments { get; init; } = new();
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -93,6 +94,7 @@ public sealed record AgentLimits
         if (TurnsPerSessionPerHour is < 1 or > 120) e.Add("Turns per session per hour must be 1-120.");
         if (TurnsPerIpPerHour is < 1 or > 300) e.Add("Turns per IP per hour must be 1-300.");
         if (TurnsPerDay is < 1 or > 5000) e.Add("Turns per day must be 1-5000.");
+        if (Attachments?.IsValid() != true) e.Add("Check the attachment formats, size, file count and retention limits.");
         if (MaxMessageChars is < 100 or > 8000) e.Add("Message length must be 100-8000 characters.");
         return e;
     }

@@ -38,6 +38,13 @@ public class EditModel(IAgentService agents, IAnthropicCredentialService credent
         public int TurnsPerIpPerHour { get; set; } = 60;
         public int TurnsPerDay { get; set; } = 500;
         public int MaxMessageChars { get; set; } = 4000;
+        public bool AttachmentsEnabled { get; set; }
+        public string AttachmentTypes { get; set; } = string.Join(", ", AgentDock.Core.Runtime.AttachmentPolicy.Supported);
+        public int AttachmentFileMiB { get; set; } = 10;
+        public int AttachmentTotalMiB { get; set; } = 20;
+        public int AttachmentCount { get; set; } = 5;
+        public int AttachmentRetentionDays { get; set; } = 30;
+        public bool AttachmentPageOverrides { get; set; } = true;
         public bool AllowExternalSessionId { get; set; } = true;
         public bool WebSearchEnabled { get; set; }
         public int WebSearchMaxUses { get; set; } = 5;
@@ -178,6 +185,13 @@ public class EditModel(IAgentService agents, IAnthropicCredentialService credent
         WebSearchDomainMode = i.WebSearchDomainMode, WebSearchDomainsText = string.Join("\n", i.WebSearchDomains),
         TurnsPerSessionPerHour = i.Limits.TurnsPerSessionPerHour, TurnsPerIpPerHour = i.Limits.TurnsPerIpPerHour,
         TurnsPerDay = i.Limits.TurnsPerDay, MaxMessageChars = i.Limits.MaxMessageChars,
+        AttachmentsEnabled = i.Limits.Attachments.Enabled,
+        AttachmentTypes = string.Join(", ", i.Limits.Attachments.AllowedTypes),
+        AttachmentFileMiB = i.Limits.Attachments.MaxFileMiB,
+        AttachmentTotalMiB = i.Limits.Attachments.MaxTotalMiB,
+        AttachmentCount = i.Limits.Attachments.MaxFiles,
+        AttachmentRetentionDays = i.Limits.Attachments.RetentionDays,
+        AttachmentPageOverrides = i.Limits.Attachments.AllowPageOverrides,
         ConcurrencyStamp = stamp == null ? null : Convert.ToBase64String(stamp),
     };
 
@@ -212,6 +226,16 @@ public class EditModel(IAgentService agents, IAnthropicCredentialService credent
             {
                 TurnsPerSessionPerHour = f.TurnsPerSessionPerHour, TurnsPerIpPerHour = f.TurnsPerIpPerHour,
                 TurnsPerDay = f.TurnsPerDay, MaxMessageChars = f.MaxMessageChars,
+                Attachments = new()
+                {
+                    Enabled = f.AttachmentsEnabled,
+                    AllowedTypes = (f.AttachmentTypes ?? "").ToLowerInvariant()
+                        .Split([',', ' '], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+                        .Select(type => type.TrimStart('.')).Distinct().ToArray(),
+                    MaxFileMiB = f.AttachmentFileMiB, MaxTotalMiB = f.AttachmentTotalMiB,
+                    MaxFiles = f.AttachmentCount, RetentionDays = f.AttachmentRetentionDays,
+                    AllowPageOverrides = f.AttachmentPageOverrides
+                },
             },
             Origins = (f.OriginsText ?? "").Split(['\n', '\r', ',', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList(),
         };

@@ -58,7 +58,8 @@ public static class HostedIntegrationEndpoints
 
     internal static HostedCaller Hosted(this HttpContext context) => (HostedCaller)context.Items[typeof(HostedCaller)]!;
 
-    internal static async Task<(HostedMcpTurn? Tools, IResult? Error)> ResolveToolsAsync(HttpContext context, CancellationToken ct)
+    internal static async Task<(HostedMcpTurn? Tools, IResult? Error)> ResolveToolsAsync(HttpContext context, CancellationToken ct,
+        string[]? allowedMcpTools)
     {
         var caller = context.Hosted();
         var token = context.Request.Headers["X-AgentDock-Mcp-Token"].ToString();
@@ -67,14 +68,19 @@ public static class HostedIntegrationEndpoints
                 caller.Integration is null && token.Length < 32))
             return (null, Results.BadRequest(new { error = "Supply a valid per-turn MCP bearer token." }));
 
+        (HostedMcpTurn?, IResult?) Narrow(HostedMcpTurn tools) =>
+            tools.Narrow(allowedMcpTools) is { } narrowed
+                ? (narrowed, null)
+                : (null, Results.BadRequest(new { error = "Invalid turn MCP tool allowlist." }));
+
         if (caller.LegacyMcpUrl is { } legacyUrl)
-            return (new HostedMcpTurn(legacyUrl, token, caller.Workspace), null);
+            return Narrow(new HostedMcpTurn(legacyUrl, token, caller.Workspace));
 
         var integrations = context.RequestServices.GetRequiredService<HostedIntegrationService>();
         try
         {
             var tools = await integrations.ResolveToolsAsync(caller.Integration!, caller.Workspace, token, ct);
-            return tools is null ? (null, Results.StatusCode(503)) : (tools, null);
+            return tools is null ? (null, Results.StatusCode(503)) : Narrow(tools);
         }
         catch (SecretUnprotectException) { return (null, Results.StatusCode(503)); }
     }

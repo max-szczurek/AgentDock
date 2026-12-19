@@ -66,7 +66,24 @@ The loader opens an iframe with a per-agent `frame-ancestors` policy. Allowed or
 
 Create a **Hosted integration**, choose the history owner, and store its server key in your backend. Start with a read-only tool such as `get_order`. When you configure a workspace argument, AgentDock removes that field from the model's tool schema and injects the trusted value at execution time.
 
-Hosted writes require an explicit `write:tool_name` entry. That entry authorizes execution **without a widget confirmation prompt**. A turn with page context or attachments restricts hosted MCP access to read-only tools, even when writes are enabled. See the [request examples and authorization rules](docs/hosted-integrations.md).
+Hosted writes require an explicit `write:tool_name` entry. That entry authorizes execution **without a widget confirmation prompt**. A turn with page context or attachments restricts hosted MCP access to read-only tools, even when writes are enabled.
+
+### Choose MCP tools for each screen
+
+A single hosted agent can serve several screens in the same conversation. For example, an order details page can offer order and receipt lookups. When the user moves to stock, the backend can send a different list with the next message.
+
+```json
+{
+  "messages": [{ "role": "user", "text": "Has order PO-1042 arrived?" }],
+  "allowedMcpTools": ["get_order", "get_receipt"]
+}
+```
+
+Use the exact tool names from the MCP server. AgentDock shows the model only tools allowed by both the integration and the current turn, and checks each call against that same list. Send `[]` to disable MCP for a turn. Omitting the field or sending `null` uses the integration defaults.
+
+Compute the list on the host server. A browser can report which screen is open, so keep user, workspace, record and write authorization in your application and MCP service. When retrying a message, preserve its restrictions and check current permissions again.
+
+Both history modes support this field. See the [hosted request examples and authorization rules](docs/hosted-integrations.md#limit-tools-for-one-turn) for details, including multipart file requests.
 
 ### Ask questions about files
 

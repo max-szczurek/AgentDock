@@ -25,6 +25,15 @@ List a read-only tool by name, for example `get_order`. A tool classified as req
 
 Set the workspace argument to the exact input field your MCP tools expect, for example `organization`. AgentDock omits tools missing that field, hides it from the model for eligible tools, and binds the workspace UUID on every call. With stored credentials, the upstream service sees the connection's identity. Use a delegated token when it needs to authorize the individual caller.
 
+
+### Limit tools for one turn
+
+An authenticated host can add an optional `allowedMcpTools` array to the turn body. Use the exact, case-sensitive names advertised by the MCP server. For example, a purchase-order page might supply `"allowedMcpTools": ["get_order", "get_receipt"]`. For a multipart request, put it inside the `turn` object. The field also works on conversation turns when AgentDock stores history.
+
+AgentDock intersects this list with the integration's configured tools. An omitted or null list uses the integration settings. An empty list disables MCP for that turn and skips discovery. The list accepts up to 100 names of up to 128 characters. Unknown or unapproved names grant no access. Use the raw MCP name for writes as well. The integration's `write:tool_name` approval and the turn's other write restrictions still apply.
+
+AgentDock enforces the result when supplying tools to the model and when executing a tool call. The host backend should compute the list from validated application state. The MCP service still authorizes every call for the current user, workspace and record.
+
 ## Host application stores history
 
 Call `POST /api/hosted-integrations/v1/{integrationId}/turns`. Send the messages to include in the model’s context, oldest first, ending with the current user message. Each entry has a `role` of `user` or `assistant` and a `text` value. The request accepts up to 40 entries and 32,000 text characters in total. The agent's configured message limit also applies to the current user message.

@@ -5,7 +5,7 @@ namespace AgentDock.Core.Mcp;
 
 /// <summary>Tool access and fixed workspace arguments for one authenticated host turn.</summary>
 public sealed class HostedMcpTurn(ConnectionAccess? access, Guid workspace, string? workspaceArgument,
-    IReadOnlySet<string>? allowedTools, bool readOnly = false)
+    IReadOnlySet<string>? allowedTools, bool readOnly = false, IReadOnlySet<string>? turnTools = null)
 {
     public HostedMcpTurn(Uri endpoint, string bearerToken, Guid workspace)
         : this(new ConnectionAccess(Guid.Empty, endpoint, new OutboundCredential("Authorization", "Bearer " + bearerToken),
@@ -13,11 +13,22 @@ public sealed class HostedMcpTurn(ConnectionAccess? access, Guid workspace, stri
 
     public ConnectionAccess? Access { get; } = access;
 
-    public HostedMcpTurn AsReadOnly() => new(Access, workspace, workspaceArgument, allowedTools, readOnly: true);
+    public HostedMcpTurn AsReadOnly() => new(Access, workspace, workspaceArgument, allowedTools, readOnly: true, turnTools);
+
+    public HostedMcpTurn? Narrow(string[]? names)
+    {
+        if (names is null) return this;
+        if (names.Length > 100 || names.Any(name => name is not { Length: > 0 and <= 128 } ||
+            name.Any(char.IsControl) || string.IsNullOrWhiteSpace(name))) return null;
+
+        var requested = names.ToHashSet(StringComparer.Ordinal);
+        if (turnTools is not null) requested.IntersectWith(turnTools);
+        return new(Access, workspace, workspaceArgument, allowedTools, readOnly, requested);
+    }
 
     public async Task<TurnToolRegistry> BuildAsync(IMcpGateway gateway, CancellationToken ct)
     {
-        if (Access is not { } connection || allowedTools?.Count == 0) return TurnToolRegistry.Empty;
+        if (Access is not { } connection || allowedTools?.Count == 0 || turnTools?.Count == 0) return TurnToolRegistry.Empty;
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(connection.TimeoutSeconds));
@@ -25,6 +36,7 @@ public sealed class HostedMcpTurn(ConnectionAccess? access, Guid workspace, stri
         var definitions = new List<RegisteredTool>();
         foreach (var tool in tools)
         {
+            if (turnTools is not null && !turnTools.Contains(tool.Name)) continue;
             var write = McpAnnotations.DefaultRequiresConfirmation(tool.AnnotationsJson);
             var entry = write ? "write:" + tool.Name : tool.Name;
             if ((readOnly && write) || (allowedTools is null ? write : !allowedTools.Contains(entry))) continue;

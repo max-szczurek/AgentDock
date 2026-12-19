@@ -118,6 +118,21 @@ public partial class McpToolTests
         StringAssert.Contains(contextualRequest.Messages.Last()["content"]![0]!["text"]!.GetValue<string>(), "QA Back Room");
         Assert.AreEqual("get_stock", mcp.LastToolName);
 
+        using var limited = await host.PostAsJsonAsync(root + "/turns", new
+        {
+            messages = pageRead.messages, allowedMcpTools = new[] { "get_stock", "get_receipt" }
+        });
+        StringAssert.Contains(await limited.Content.ReadAsStringAsync(), "\"type\":\"done\"");
+        Assert.AreEqual("hosted__get_stock", env.Claude.Requests[^2].Tools!.Single()["name"]!.GetValue<string>());
+        StringAssert.Contains(env.Claude.Requests[^1].Messages.Last().ToJsonString(), "Tool unavailable.");
+        Assert.AreEqual("get_stock", mcp.LastToolName);
+
+        using var invalid = await host.PostAsJsonAsync(root + "/turns", new
+        {
+            messages = pageRead.messages, allowedMcpTools = new[] { "" }
+        });
+        Assert.AreEqual(HttpStatusCode.BadRequest, invalid.StatusCode);
+
         var fileId = Guid.NewGuid();
         var limits = new AgentLimits { Attachments = new AttachmentPolicy { Enabled = true } };
         await db.Agents.Where(agent => agent.Id == env.Agent.Id)
@@ -125,7 +140,11 @@ public partial class McpToolTests
         MultipartFormDataContent StockSheet(string kind)
         {
             var multipart = new MultipartFormDataContent();
-            multipart.Add(JsonContent.Create(new { turn = pageRead, policy = new { allowedTypes = new[] { kind } } }), "request");
+            multipart.Add(JsonContent.Create(new
+            {
+                turn = new { pageRead.messages, pageRead.pageContext, allowedMcpTools = Array.Empty<string>() },
+                policy = new { allowedTypes = new[] { kind } }
+            }), "request");
             multipart.Add(new StringContent("Part,Quantity\r\nFixture,60", System.Text.Encoding.UTF8, "text/csv"),
                 fileId.ToString("D"), "counts.csv");
             return multipart;
@@ -141,8 +160,7 @@ public partial class McpToolTests
         Assert.AreEqual(HttpStatusCode.OK, fileTurn.StatusCode, await fileTurn.Content.ReadAsStringAsync());
         StringAssert.Contains(await fileTurn.Content.ReadAsStringAsync(), """ "type":"done" """.Trim());
         var fileRequest = env.Claude.Requests[before];
-        Assert.IsTrue(fileRequest.Tools!.Any(tool => (string?)tool["name"] == AttachmentContext.ToolName));
-        Assert.IsFalse(fileRequest.Tools!.Any(tool => (string?)tool["name"] == "hosted__delete_part"));
+        Assert.AreEqual(AttachmentContext.ToolName, fileRequest.Tools!.Single()["name"]!.GetValue<string>());
         StringAssert.Contains(fileRequest.Messages.Last().ToJsonString(), "counts.csv");
         Assert.AreEqual("get_stock", mcp.LastToolName);
 
@@ -195,6 +213,7 @@ public partial class McpToolTests
         using var completed = await host.PostAsJsonAsync(path + "/turns", new
         {
             text = "Hi.",
+            allowedMcpTools = Array.Empty<string>(),
             pageContext = new { version = 1, page = new { id = "stock", title = "Stock" }, data = new { example = "Transient snapshot" } }
         });
         Assert.AreEqual("text/event-stream", completed.Content.Headers.ContentType?.MediaType);

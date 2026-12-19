@@ -63,6 +63,30 @@ public sealed class HostedPageContextTests
         Assert.IsTrue(restricted.TryGet("hosted__get_stock", out _));
     }
 
+    [TestMethod]
+    public async Task TurnToolAllowlistOnlyNarrowsConfiguredToolsAndSurvivesReadOnlyMode()
+    {
+        var access = new ConnectionAccess(Guid.NewGuid(), new Uri("https://inventory.example.test/mcp"), null,
+            new Dictionary<string, string>(), 20);
+        var turn = new HostedMcpTurn(access, Guid.NewGuid(), null,
+            new HashSet<string> { "get_stock", "write:update_stock" });
+        var gateway = new ToolDiscovery();
+
+        var narrowed = turn.Narrow(["get_stock", "get_receipt"])!;
+        var readTools = await narrowed.BuildAsync(gateway, CancellationToken.None);
+        Assert.AreEqual("get_stock", readTools.Tools.Single().UpstreamName);
+
+        var differentTurn = turn.Narrow(["update_stock"])!;
+        Assert.AreEqual("update_stock", (await differentTurn.BuildAsync(gateway, CancellationToken.None)).Tools.Single().UpstreamName);
+        Assert.HasCount(0, (await differentTurn.AsReadOnly().BuildAsync(gateway, CancellationToken.None)).Tools);
+        Assert.HasCount(0, (await narrowed.Narrow(["update_stock"])!.BuildAsync(gateway, CancellationToken.None)).Tools);
+        Assert.HasCount(0, (await turn.Narrow([])!.BuildAsync(gateway, CancellationToken.None)).Tools);
+        Assert.AreSame(turn, turn.Narrow(null));
+        Assert.IsNull(turn.Narrow([null!]));
+        Assert.IsNull(turn.Narrow([new string('x', 129)]));
+        Assert.IsNull(turn.Narrow(Enumerable.Repeat("get_stock", 101).ToArray()));
+    }
+
     private static JsonElement Parse(string text)
     {
         using var doc = JsonDocument.Parse(text);
@@ -74,6 +98,7 @@ public sealed class HostedPageContextTests
         public Task<IReadOnlyList<McpToolInfo>> ListToolsAsync(ConnectionAccess access, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<McpToolInfo>>([
                 new("get_stock", "Stock", "Get stock", """{"type":"object"}""", """{"readOnlyHint":true}"""),
+                new("get_receipt", "Receipt", "Get receipt", """{"type":"object"}""", """{"readOnlyHint":true}"""),
                 new("update_stock", "Update", "Update stock", """{"type":"object"}""", """{"readOnlyHint":false}""")
             ]);
 

@@ -158,7 +158,7 @@ public static class HostedChatEndpoints
     }
 
     private sealed record HostedTurnBody(string? Text, JsonElement? PageContext, Guid[]? AttachmentIds = null,
-        AttachmentOverride? AttachmentPolicy = null);
+        AttachmentOverride? AttachmentPolicy = null, string[]? AllowedMcpTools = null);
 
     private static async Task<IResult> TurnAsync(Guid id, HostedTurnBody body, HttpContext context,
         IConversationService conversations, IChatTurnService turns, CancellationToken ct)
@@ -171,7 +171,7 @@ public static class HostedChatEndpoints
         if (hosted.Integration is null && body.AttachmentIds is { Length: > 0 }) return Results.BadRequest();
         if (!HostedPageContext.TryRead(body.PageContext, hosted.Integration?.PageContextEnabled == true, out var pageContext))
             return Results.BadRequest(new { error = "Invalid page context." });
-        var (toolContext, error) = await HostedIntegrationEndpoints.ResolveToolsAsync(context, ct);
+        var (toolContext, error) = await HostedIntegrationEndpoints.ResolveToolsAsync(context, ct, body.AllowedMcpTools);
         if (error is not null) return error;
         var prepared = await turns.PrepareAsync(new TurnRequest(hosted.Agent, session, conversation, body.Text ?? "",
             null, session.ExternalUserId, toolContext, pageContext, body.AttachmentIds, body.AttachmentPolicy), ct);

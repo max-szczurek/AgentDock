@@ -17,7 +17,8 @@ public static class HostedExecutionEndpoints
             .AllowAnonymous()
             .AddEndpointFilter(HostedChatEndpoints.AuthorizeHostAsync);
 
-    public sealed record ExecuteBody(ExecutionMessage[] Messages, JsonElement? PageContext = null, bool ReadOnly = false);
+    public sealed record ExecuteBody(ExecutionMessage[] Messages, JsonElement? PageContext = null, bool ReadOnly = false,
+        string[]? AllowedMcpTools = null);
 
     internal static Task<IResult> ExecuteAsync(ExecuteBody body, HttpContext ctx, HostedExecutionService execution, CancellationToken ct) =>
         ExecuteTurn(body, ctx, execution, null, ct);
@@ -38,7 +39,7 @@ public static class HostedExecutionEndpoints
         if (!HostedPageContext.TryRead(body.PageContext, hosted.Integration?.PageContextEnabled == true, out var pageContext))
             return Results.BadRequest(new { error = "Invalid page context." });
 
-        var (tools, error) = await HostedIntegrationEndpoints.ResolveToolsAsync(ctx, ct);
+        var (tools, error) = await HostedIntegrationEndpoints.ResolveToolsAsync(ctx, ct, body.AllowedMcpTools);
         if (error is not null) return error;
         return await StreamAsync(ctx, (emit, cancellation) =>
             execution.RunAsync(hosted.Agent, hosted.User, hosted.Workspace, body.ReadOnly ? tools!.AsReadOnly() : tools!,

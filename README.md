@@ -66,7 +66,7 @@ The loader opens an iframe with a per-agent `frame-ancestors` policy. Allowed or
 
 Create a **Hosted integration**, choose the history owner, and store its server key in your backend. Start with a read-only tool such as `get_order`. When you configure a workspace argument, AgentDock removes that field from the model's tool schema and injects the trusted value at execution time.
 
-Hosted writes require an explicit `write:tool_name` entry. That entry authorizes execution **without a widget confirmation prompt**. A turn with page context or attachments restricts hosted MCP access to read-only tools, even when writes are enabled. See the [request examples and authorization rules](docs/hosted-integrations.md).
+Hosted writes require an explicit `write:tool_name` entry. That entry authorizes execution **without a widget confirmation prompt**. A turn with page context or attachments restricts hosted MCP access to read-only tools, even when writes are enabled. The host backend can also narrow the available MCP tools for an individual turn. See the [request examples and authorization rules](docs/hosted-integrations.md).
 
 ### Ask questions about files
 

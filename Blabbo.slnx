@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="Blabbo.Core/Blabbo.Core.csproj" />
+  <Project Path="Blabbo.Tests/Blabbo.Tests.csproj" />
+  <Project Path="Blabbo.Web/Blabbo.Web.csproj" />
+</Solution>

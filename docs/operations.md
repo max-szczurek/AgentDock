@@ -19,7 +19,7 @@ dotnet user-secrets set BLABBO_GOOGLE_CLIENT_SECRET "<client secret>"
 dotnet run --launch-profile https
 ```
 
-The app listens on `https://localhost:7294` and `http://localhost:5294`. In `Development` an empty `BLABBO_ALLOWED_EMAILS` lets any Google account in, so you do not need the allowlist locally. To skip Google while testing, set `BLABBO_DEV_LOGIN_SECRET` (32 or more characters) and `BLABBO_DEV_LOGIN_EMAILS`, then open `/dev/login`. A red banner shows whenever dev sign-in is on.
+The app listens on `https://localhost:7294` and `http://localhost:5294`. To skip Google while testing, set `BLABBO_DEV_LOGIN_SECRET` (32 or more characters) and `BLABBO_DEV_LOGIN_EMAILS`, then open `/dev/login`. A red banner shows whenever dev sign-in is on.
 
 Once signed in, add an Anthropic API key under **Settings**, create an agent, choose a model, and send a message in **Preview**. Verify the reply before adding tools. The preview uses the owner's Anthropic account.
 
@@ -72,7 +72,7 @@ Settings use flat names and can be supplied as environment variables, App Servic
 | `BLABBO_ALLOWED_EMAILS` | Outside Development | Comma-separated list of emails allowed to sign in. It is checked on every request, so removing an address locks that user out. If it is empty, everyone is denied except in the `Development` environment. |
 | `BLABBO_DATAPROTECTION_KEY_ID` | No | URL of a Key Vault key that protects the Data Protection key ring at rest. The key ring is stored in SQL either way, which keeps sign-in cookies valid across restarts and instances. |
 | `BLABBO_PUBLIC_BASE_URL` | Recommended | Public base URL of your deployment, used when building the embed snippet. |
-| `ASPNETCORE_ENVIRONMENT` | No | `Development`, `Staging`, or `Production`. It controls the allowlist default, dev sign-in, and which credential is used for Key Vault. |
+| `ASPNETCORE_ENVIRONMENT` | No | `Development`, `Staging`, or `Production`. It controls dev sign-in and which credential is used for Key Vault. |
 | `BLABBO_DEV_LOGIN_SECRET` | No | Enables `/dev/login`, a shared-secret sign-in for testing. It must be at least 32 characters, and it only works in `Development` and `Staging`. In `Production` the page returns 404. |
 | `BLABBO_DEV_LOGIN_EMAILS` | With dev login | Comma-separated emails that dev sign-in may sign in as. |
 | `Blabbo:DevLogin:Disabled` | No | Set to `true` to switch dev sign-in off without removing the secret. |
@@ -94,13 +94,13 @@ For host-owned history, configure storage and scanning in the host and use the [
 
 ### Validate sign-in before rollout
 
-Set a trusted HTTPS `BLABBO_PUBLIC_BASE_URL` and a verified SendGrid sender. Use controlled addresses on the private beta allowlist to test password-first linking, Google-first enrollment, third-party email verification, recovery and sign-out. Test expired and used links. Confirm that each pair of sign-in methods opens the same workspace.
+Set a trusted HTTPS `BLABBO_PUBLIC_BASE_URL` and a verified SendGrid sender. Use controlled test addresses to test password-first linking, Google-first enrollment, third-party email verification, recovery and sign-out. Test expired and used links. Confirm that each pair of sign-in methods opens the same workspace.
 
 Migration 0017 stops if existing rows share a normalized email. Review those identities and their workspace ownership before retrying. Pause enrollment if sign-in checks fail. Keep a compatible build with the secured Google callback available for rollback.
 
 The bundled password screening list uses entries of at least 15 characters from the [NCSC common password dataset](https://github.com/danielmiessler/SecLists/blob/master/Passwords/Common-Credentials/100k-most-used-passwords-NCSC.txt). It is checked locally. The list covers common passwords from the dataset.
 
-The [staging workflow](../.github/workflows/main_blabbo-staging.yml) runs on pushes to `main` that touch the Web, Core, or Tests projects or the workflow itself. It also supports manual dispatch. The deploy job targets `main`. It runs after packaging and verifies that `/health` reports the expected Git revision. Documentation-only changes do not trigger deployment.
+The [deployment workflow](../.github/workflows/main_blabbo_staging.yml) runs on pushes to `main` that touch the Web, Core, or Tests projects or the workflow itself. It also supports manual dispatch. The deploy job targets `main`. It runs after packaging and verifies that `/health` reports the expected Git revision. Documentation-only changes do not trigger deployment.
 
 Publish with `dotnet publish Blabbo.Web -c Release` and deploy the output to the App Service, for example with the `azure/webapps-deploy` GitHub Action. Set the configuration above as application settings first.
 
@@ -114,4 +114,4 @@ Use the `BLABBO_` settings and `Blabbo` configuration section for new deployment
 
 New embeds load `/widget/v1/blabbo.js` and hosted callers use `X-Blabbo-User`, `X-Blabbo-Workspace` and `X-Blabbo-Mcp-Token`. Existing script URLs and headers are accepted during migration. The widget's v1 browser messages and storage keys retain their original protocol values so cached scripts and existing chats on the same host keep working.
 
-The SQL migration lock, Data Protection application name and console cookie name are stable across the rename. Changing the hostname requires a fresh console sign-in because browser cookies and widget storage are scoped to an origin. The existing staging host remains available for old embeds.
+The SQL migration lock, Data Protection application name and console cookie name are stable across the rename. Changing the hostname requires a fresh console sign-in because browser cookies and widget storage are scoped to an origin. The public deployment uses https://blabbo.dev. Point new embeds and authentication callbacks at that domain.

@@ -30,6 +30,9 @@ if (csb.IntegratedSecurity && !OperatingSystem.IsWindows())
 
 builder.Services.AddRazorPages(o =>
 {
+    o.Conventions.AllowAnonymousToPage("/Welcome");
+    o.Conventions.AllowAnonymousToPage("/Privacy");
+    o.Conventions.AllowAnonymousToPage("/Terms");
     o.Conventions.AllowAnonymousToPage("/Account/Login");
     o.Conventions.AllowAnonymousToPage("/Account/Denied");
     o.Conventions.AllowAnonymousToPage("/Account/Email");
@@ -88,6 +91,13 @@ if (!string.IsNullOrWhiteSpace(googleId) && !string.IsNullOrWhiteSpace(googleSec
     {
         o.ClientId = googleId;
         o.ClientSecret = googleSecret;
+        o.Scope.Clear();
+        o.Scope.Add("openid");
+        o.Scope.Add("email");
+        o.SaveTokens = false;
+        o.ClaimActions.Remove(ClaimTypes.Name);
+        o.ClaimActions.Remove(ClaimTypes.GivenName);
+        o.ClaimActions.Remove(ClaimTypes.Surname);
         o.ClaimActions.MapJsonKey(GoogleAccount.VerifiedClaim, "verified_email");
         o.ClaimActions.MapJsonKey(GoogleAccount.VerifiedClaim, "email_verified");
         o.ClaimActions.MapJsonKey(GoogleAccount.HostedDomainClaim, "hd");
@@ -207,7 +217,7 @@ app.UseStaticFiles(new StaticFileOptions
 });
 app.UseRouting();
 app.UseAuthentication();
-app.UseMiddleware<AllowlistMiddleware>();
+app.UseMiddleware<DevLoginSessionMiddleware>();
 app.UseAuthorization();
 
 app.MapRazorPages();

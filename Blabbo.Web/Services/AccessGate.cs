@@ -4,7 +4,7 @@ using System.Text;
 namespace Blabbo.Web.Services;
 
 /// <summary>
-/// Pre-launch access controls (plan section 0.4): the sign-in allowlist and the dev sign-in switch.
+/// Controls shared-secret sign-in for development and staging environments.
 /// Values are read from configuration on each call so a settings change takes effect without code changes.
 /// </summary>
 public class AccessGate(IConfiguration config, IWebHostEnvironment env)
@@ -15,13 +15,6 @@ public class AccessGate(IConfiguration config, IWebHostEnvironment env)
     public static HashSet<string> ParseList(string? csv) =>
         (csv ?? "").Split([',', ';', ' ', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Select(e => e.ToLowerInvariant()).ToHashSet();
-
-    public bool IsEmailAllowed(string? email)
-    {
-        var allowed = ParseList(config.BlabboValue("BLABBO_ALLOWED_EMAILS"));
-        if (allowed.Count == 0) return env.IsDevelopment();
-        return !string.IsNullOrWhiteSpace(email) && allowed.Contains(email.Trim().ToLowerInvariant());
-    }
 
     public bool DevLoginEnabled
     {

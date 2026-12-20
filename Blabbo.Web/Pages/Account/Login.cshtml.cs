@@ -18,7 +18,6 @@ public class LoginModel(
     AccountCredentials credentials,
     AccountLinks links,
     AccountEmailThrottle throttle,
-    AccessGate gate,
     IAccountEmail sender,
     IConfiguration configuration,
     IAuthenticationSchemeProvider schemes) : PageModel
@@ -62,7 +61,7 @@ public class LoginModel(
     {
         await LoadAsync(returnUrl);
         if (throttle.Allow(HttpContext, "", "sign-in")
-            && AccountLinks.ValidEmail(email) is { } address && gate.IsEmailAllowed(address)
+            && AccountLinks.ValidEmail(email) is { } address
             && password is { Length: > 0 and <= 1024 }
             && await users.FindByEmailAsync(address) is { EmailConfirmed: true } user
             && await users.HasPasswordAsync(user))
@@ -206,7 +205,7 @@ public class LoginModel(
     private async Task<GoogleAccount?> GetGoogleAsync()
     {
         var google = GoogleAccount.From(await signIn.GetExternalLoginInfoAsync());
-        if (IsDev || google == null || !gate.IsEmailAllowed(google.Email)
+        if (IsDev || google == null
             || (google.OwnerId != null && google.OwnerId != users.GetUserId(User)))
             return null;
         google.Login.AuthenticationProperties!.Items.TryGetValue(ReturnKey, out var returnUrl);

@@ -39,8 +39,7 @@ public sealed class AccountCredentials(
     BlabboDbContext db,
     UserManager<IdentityUser> users,
     SignInManager<IdentityUser> signIn,
-    AccountProvisioner provisioner,
-    AccessGate gate)
+    AccountProvisioner provisioner)
 {
     // This token-table entry records mailbox ownership established through SendGrid.
     private const string GoogleMailbox = "VerifiedMailbox";
@@ -50,7 +49,7 @@ public sealed class AccountCredentials(
     public const string GoogleMailboxThisChallenge = "blabbo.google.mailbox";
 
     public async Task<bool> CanUseAsync(IdentityUser user) =>
-        gate.IsEmailAllowed(user.Email) && await signIn.CanSignInAsync(user)
+        await signIn.CanSignInAsync(user)
         && !await users.IsLockedOutAsync(user);
 
     public async Task<bool> MailboxVerifiedAsync(GoogleAccount google, IdentityUser? linked)

@@ -25,24 +25,6 @@ public class AccessGateTests
     private static readonly string Secret = new('s', 40);
 
     [TestMethod]
-    public void Allowlist_IsCaseInsensitiveAndTrimmed()
-    {
-        var g = Gate(Environments.Production, ("BLABBO_ALLOWED_EMAILS", " Max@Example.com , b@x.com "));
-        Assert.IsTrue(g.IsEmailAllowed("max@example.com"));
-        Assert.IsTrue(g.IsEmailAllowed(" B@X.COM "));
-        Assert.IsFalse(g.IsEmailAllowed("c@x.com"));
-        Assert.IsFalse(g.IsEmailAllowed(null));
-    }
-
-    [TestMethod]
-    public void EmptyAllowlist_FailsClosedOutsideDevelopment()
-    {
-        Assert.IsFalse(Gate(Environments.Production).IsEmailAllowed("a@b.com"));
-        Assert.IsFalse(Gate(Environments.Staging, ("BLABBO_ALLOWED_EMAILS", "")).IsEmailAllowed("a@b.com"));
-        Assert.IsTrue(Gate(Environments.Development).IsEmailAllowed("a@b.com"));
-    }
-
-    [TestMethod]
     [DataRow("Production", true, false)]
     [DataRow("Staging", true, true)]
     [DataRow("Development", true, true)]

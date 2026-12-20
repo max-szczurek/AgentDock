@@ -7,7 +7,6 @@ namespace Blabbo.Web.Pages.Account;
 [ResponseCache(Location = ResponseCacheLocation.None, NoStore = true)]
 public class EmailModel(
     IAccountEmail sender,
-    AccessGate gate,
     AccountEmailThrottle throttle,
     AccountEmailQueue queue,
     IConfiguration configuration) : PageModel
@@ -27,7 +26,7 @@ public class EmailModel(
             return Page();
         }
 
-        if (Available && throttle.Allow(HttpContext, address.ToUpperInvariant()) && gate.IsEmailAllowed(address))
+        if (Available && throttle.Allow(HttpContext, address.ToUpperInvariant()))
             queue.Request(Reset ? AccountLinks.Reset : AccountLinks.Register, address);
 
         Sent = true;

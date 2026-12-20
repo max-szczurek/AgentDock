@@ -21,7 +21,7 @@
     @if (Model.GoogleStep == "link")
     {
         <form method="post" asp-page-handler="Link">
-            <label for="password">Existing password</label>
+            <partial name="_PasswordHeading" model='( "password", "Existing password", "password" )' />
             <input id="password" name="password" type="password" autocomplete="current-password" maxlength="1024" required>
             <button type="submit">Confirm and connect</button>
         </form>
@@ -40,7 +40,7 @@
             <input type="hidden" name="returnUrl" value="@Model.ReturnUrl">
             <label for="email">Email</label>
             <input id="email" name="email" type="email" autocomplete="username" maxlength="200" required>
-            <label for="password">Password</label>
+            <partial name="_PasswordHeading" model='( "password", "Password", "password" )' />
             <input id="password" name="password" type="password" autocomplete="current-password" maxlength="1024" required>
             <button type="submit">Sign in</button>
         </form>

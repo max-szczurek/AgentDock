@@ -22,7 +22,7 @@
     var input = document.getElementById(button.getAttribute('aria-controls'));
     function setVisible(visible) {
       input.type = visible ? 'text' : 'password';
-      button.textContent = visible ? 'Hide password' : 'Show password';
+      button.textContent = (visible ? 'Hide ' : 'Show ') + button.dataset.togglePassword;
     }
     button.addEventListener('click', function () {
       setVisible(input.type === 'password');

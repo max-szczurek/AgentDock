@@ -7,7 +7,7 @@
     @if (!string.IsNullOrEmpty(Model.Error)) { <p class="error">@Model.Error</p> }
     <form method="post">
         <input type="hidden" name="returnUrl" value="@Model.ReturnUrl" />
-        <label for="secret">Secret</label>
+        <partial name="_PasswordHeading" model='("secret", "Secret", "secret")' />
         <input id="secret" name="secret" type="password" autocomplete="off" />
         <label for="email">Sign in as</label>
         <select id="email" name="email">

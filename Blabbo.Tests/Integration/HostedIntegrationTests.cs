@@ -201,7 +201,7 @@ public partial class McpToolTests
         async Task<(string Root, string Key)> Create(string name)
         {
             var result = await service.SaveAsync(env.AccountId, null,
-                new HostedIntegrationInput { Name = name, AgentId = env.Agent.Id, HistoryMode = "Blabbo", PageContextEnabled = true },
+                new HostedIntegrationInput { Name = name, AgentId = env.Agent.Id, HistoryMode = HostedIntegration.ManagedHistory, PageContextEnabled = true },
                 CancellationToken.None);
             Assert.IsNotNull(result.Integration);
             var id = result.Integration!.Id;

@@ -2,6 +2,8 @@ namespace Blabbo.Core.Data;
 
 public sealed class HostedIntegration
 {
+    // This database value is also used by installations created before the rename.
+    public const string ManagedHistory = "AgentDock";
     public Guid Id { get; set; } = Guid.CreateVersion7();
     public Guid AccountId { get; set; }
     public Guid AgentId { get; set; }

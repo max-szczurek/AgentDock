@@ -58,7 +58,7 @@ public sealed class HostedIntegrationService(BlabboDbContext db, IConnectionServ
         var historyMode = existing?.HistoryMode ?? input.HistoryMode;
         var errors = new List<string>();
         if (name.Length is < 1 or > 100) errors.Add("Enter a name up to 100 characters.");
-        if (historyMode is not ("Host" or "Blabbo")) errors.Add("Choose who stores chat history.");
+        if (historyMode is not ("Host" or HostedIntegration.ManagedHistory)) errors.Add("Choose who stores chat history.");
         if (input.CredentialMode is not ("Stored" or "PerTurn")) errors.Add("Choose an MCP credential mode.");
         if (workspaceArgument is { Length: > 128 } || workspaceArgument?.Any(char.IsControl) == true)
             errors.Add("Enter a valid MCP workspace argument up to 128 characters.");

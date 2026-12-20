@@ -26,7 +26,7 @@
         <label asp-for="Input.HistoryMode">Store chat history in</label>
         <select asp-for="Input.HistoryMode">
             <option value="Host">Host application</option>
-            <option value="Blabbo">Blabbo</option>
+            <option value="@Blabbo.Core.Data.HostedIntegration.ManagedHistory">Blabbo</option>
         </select>
     }
     else

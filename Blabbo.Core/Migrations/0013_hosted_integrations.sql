@@ -16,7 +16,7 @@ CREATE TABLE dbo.HostedIntegration (
         REFERENCES dbo.Agent(AccountId, Id) ON DELETE CASCADE,
     CONSTRAINT FK_HostedIntegration_Connection FOREIGN KEY (AccountId, ConnectionId)
         REFERENCES dbo.[Connection](AccountId, Id),
-    CONSTRAINT CK_HostedIntegration_History CHECK (HistoryMode IN ('Host', 'Blabbo')),
+    CONSTRAINT CK_HostedIntegration_History CHECK (HistoryMode IN ('Host', 'AgentDock')),
     CONSTRAINT CK_HostedIntegration_Credential CHECK (CredentialMode IN ('Stored', 'PerTurn')),
     CONSTRAINT CK_HostedIntegration_Tools CHECK (ISJSON(AllowedToolsJson) = 1)
 );

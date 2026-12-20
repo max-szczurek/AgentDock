@@ -28,7 +28,7 @@ public static class HostedChatEndpoints
     internal static void MapManagedHistory(RouteGroupBuilder integration)
     {
         var group = integration.MapGroup("/conversations");
-        group.AddEndpointFilter((invocation, next) => HostedIntegrationEndpoints.RequireMode(invocation, next, "Blabbo"));
+        group.AddEndpointFilter((invocation, next) => HostedIntegrationEndpoints.RequireMode(invocation, next, HostedIntegration.ManagedHistory));
         group.AddEndpointFilter(LoadSessionAsync);
         MapConversationRoutes(group);
         ManagedAttachmentEndpoints.Map(group, "/{id:guid}");

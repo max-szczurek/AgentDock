@@ -1,6 +1,6 @@
 # Hosted integrations
 
-[AgentDock](../README.md) · [Operations](operations.md)
+[Blabbo](../README.md) · [Operations](operations.md)
 
 Use this API from a trusted backend. The integration key identifies the integration. Your service authenticates the person making the request, checks membership, and derives the user and workspace UUIDs. Never forward scope headers directly from the browser.
 
@@ -8,51 +8,51 @@ Use this API from a trusted backend. The integration key identifies the integrat
 
 1. Enable the agent and open **Hosted integrations → New hosted integration**. Choose who stores history. The agent and history owner are fixed for the lifetime of the integration.
 2. For tools, select an MCP connection from **Connections**. List the allowed tool names and choose stored credentials or a bearer token supplied per turn.
-3. Create a server key and copy it to your backend's secret store. AgentDock shows the key once. To rotate, create a second key, switch your backend, then revoke the old key.
+3. Create a server key and copy it to your backend's secret store. Blabbo shows the key once. To rotate, create a second key, switch your backend, then revoke the old key.
 
 All paths below are relative to `/api/hosted-integrations/v1/{integrationId}`. A route for the other history mode returns HTTP 404.
 
 | Request header | Value |
 | --- | --- |
 | `Authorization` | `Bearer <integration key>` |
-| `X-AgentDock-User` | Nonempty UUID for the authenticated user |
-| `X-AgentDock-Workspace` | Nonempty UUID for the authorized workspace |
-| `X-AgentDock-Mcp-Token` | Required on turns using per-turn authentication. Supply the raw token. AgentDock adds the bearer prefix when calling MCP. |
+| `X-Blabbo-User` | Nonempty UUID for the authenticated user |
+| `X-Blabbo-Workspace` | Nonempty UUID for the authorized workspace |
+| `X-Blabbo-Mcp-Token` | Required on turns using per-turn authentication. Supply the raw token. Blabbo adds the bearer prefix when calling MCP. |
 
 ### Tool permissions
 
-List a read-only tool by name, for example `get_order`. A tool classified as requiring confirmation needs an entry such as `write:receive_order`. **This is standing approval to execute the tool.** Review the server's annotations and enforce any human approval requirement in your service. The MCP server must authorize each request even when AgentDock has allowed the tool.
+List a read-only tool by name, for example `get_order`. A tool classified as requiring confirmation needs an entry such as `write:receive_order`. **This is standing approval to execute the tool.** Review the server's annotations and enforce any human approval requirement in your service. The MCP server must authorize each request even when Blabbo has allowed the tool.
 
-Set the workspace argument to the exact input field your MCP tools expect, for example `organization`. AgentDock omits tools missing that field, hides it from the model for eligible tools, and binds the workspace UUID on every call. With stored credentials, the upstream service sees the connection's identity. Use a delegated token when it needs to authorize the individual caller.
+Set the workspace argument to the exact input field your MCP tools expect, for example `organization`. Blabbo omits tools missing that field, hides it from the model for eligible tools, and binds the workspace UUID on every call. With stored credentials, the upstream service sees the connection's identity. Use a delegated token when it needs to authorize the individual caller.
 
 
 ### Limit tools for one turn
 
-An authenticated host can add an optional `allowedMcpTools` array to the turn body. Use the exact, case-sensitive names advertised by the MCP server. For example, a purchase-order page might supply `"allowedMcpTools": ["get_order", "get_receipt"]`. For a multipart request, put it inside the `turn` object. The field also works on conversation turns when AgentDock stores history.
+An authenticated host can add an optional `allowedMcpTools` array to the turn body. Use the exact, case-sensitive names advertised by the MCP server. For example, a purchase-order page might supply `"allowedMcpTools": ["get_order", "get_receipt"]`. For a multipart request, put it inside the `turn` object. The field also works on conversation turns when Blabbo stores history.
 
-AgentDock intersects this list with the integration's configured tools. An omitted or null list uses the integration settings. An empty list disables MCP for that turn and skips discovery. The list accepts up to 100 names of up to 128 characters. Unknown or unapproved names grant no access. Use the raw MCP name for writes as well. The integration's `write:tool_name` approval and the turn's other write restrictions still apply.
+Blabbo intersects this list with the integration's configured tools. An omitted or null list uses the integration settings. An empty list disables MCP for that turn and skips discovery. The list accepts up to 100 names of up to 128 characters. Unknown or unapproved names grant no access. Use the raw MCP name for writes as well. The integration's `write:tool_name` approval and the turn's other write restrictions still apply.
 
-AgentDock enforces the result when supplying tools to the model and when executing a tool call. The host backend should compute the list from validated application state. The MCP service still authorizes every call for the current user, workspace and record.
+Blabbo enforces the result when supplying tools to the model and when executing a tool call. The host backend should compute the list from validated application state. The MCP service still authorizes every call for the current user, workspace and record.
 
 ## Host application stores history
 
 Call `POST /api/hosted-integrations/v1/{integrationId}/turns`. Send the messages to include in the model’s context, oldest first, ending with the current user message. Each entry has a `role` of `user` or `assistant` and a `text` value. The request accepts up to 40 entries and 32,000 text characters in total. The agent's configured message limit also applies to the current user message.
 
 ```bash
-curl --no-buffer "$AGENTDOCK_URL/api/hosted-integrations/v1/$INTEGRATION_UUID/turns" \
-  -H "Authorization: Bearer $AGENTDOCK_INTEGRATION_KEY" \
-  -H "X-AgentDock-User: $HOST_USER_UUID" \
-  -H "X-AgentDock-Workspace: $HOST_WORKSPACE_UUID" \
-  -H "X-AgentDock-Mcp-Token: $HOST_MCP_TOKEN" \
+curl --no-buffer "$BLABBO_URL/api/hosted-integrations/v1/$INTEGRATION_UUID/turns" \
+  -H "Authorization: Bearer $BLABBO_INTEGRATION_KEY" \
+  -H "X-Blabbo-User: $HOST_USER_UUID" \
+  -H "X-Blabbo-Workspace: $HOST_WORKSPACE_UUID" \
+  -H "X-Blabbo-Mcp-Token: $HOST_MCP_TOKEN" \
   -H 'Content-Type: application/json' \
   --data '{"messages":[{"role":"user","text":"Which parts are in the back room?"}]}'
 ```
 
-Omit the MCP token header for stored credentials or an integration without tools. AgentDock retains aggregate usage in this history mode. Your host stores the conversation and provides the relevant messages on the next turn.
+Omit the MCP token header for stored credentials or an integration without tools. Blabbo retains aggregate usage in this history mode. Your host stores the conversation and provides the relevant messages on the next turn.
 
-## AgentDock stores history
+## Blabbo stores history
 
-Use the same scope headers on every request. AgentDock looks up conversations by integration, user, and workspace.
+Use the same scope headers on every request. Blabbo looks up conversations by integration, user, and workspace.
 
 | Request | Result |
 | --- | --- |
@@ -115,18 +115,18 @@ await fetch("/api/assistant/turn", {
 ```
 
 Your backend forwards the snapshot after checking the user's access. A snapshot enables only read-only
-MCP tools for that turn, and the MCP server still checks user and workspace permissions. AgentDock
+MCP tools for that turn, and the MCP server still checks user and workspace permissions. Blabbo
 uses the snapshot for the current reply and does not store its payload with the conversation.
 Assistant replies can refer to fields from the snapshot. Provide a preview and an option to omit
 context when users send a message.
 
 ## Chat attachments
 
-Enable attachments on the agent. The [policy](../AgentDock.Core/Runtime/AttachmentPolicy.cs) permits up to five files, 10 MiB each, 20 MiB total, and 1–90 days of retention. Limit PDFs to 50 pages combined per turn. When page overrides are allowed, they can only narrow the agent policy.
+Enable attachments on the agent. The [policy](../Blabbo.Core/Runtime/AttachmentPolicy.cs) permits up to five files, 10 MiB each, 20 MiB total, and 1–90 days of retention. Limit PDFs to 50 pages combined per turn. When page overrides are allowed, they can only narrow the agent policy.
 
 ### Managed files
 
-[Configure storage and scanning](operations.md#managed-attachments) first. For AgentDock-managed history, upload one file as multipart form data to `POST /conversations/{id}/attachments`. Keep the returned file ID and poll `GET /conversations/{id}/attachments/{fileId}` while the status is `scanning`. Only include `ready` files in a turn.
+[Configure storage and scanning](operations.md#managed-attachments) first. For Blabbo-managed history, upload one file as multipart form data to `POST /conversations/{id}/attachments`. Keep the returned file ID and poll `GET /conversations/{id}/attachments/{fileId}` while the status is `scanning`. Only include `ready` files in a turn.
 
 ```json
 {
@@ -153,6 +153,6 @@ File references use `[[source:attachment-uuid:location]]`. Validate the UUID aga
 
 ## Legacy hosted endpoints
 
-Existing integrations using `AgentDock__HostedChat__AgentId`, `AgentDock__HostedChat__HostKey`, and `AgentDock__HostedChat__McpUrl` can continue to call `/api/hosted-execution/v1/turns` and `/api/hosted-chat/v1/conversations` during cutover. Their server sends the legacy bearer secret, the same user and workspace headers, and a short-lived MCP token for each turn.
+Existing integrations using `Blabbo__HostedChat__AgentId`, `Blabbo__HostedChat__HostKey`, and `Blabbo__HostedChat__McpUrl` can continue to call `/api/hosted-execution/v1/turns` and `/api/hosted-chat/v1/conversations` during cutover. Their server sends the legacy bearer secret, the same user and workspace headers, and a short-lived MCP token for each turn.
 
-For legacy stored chats, set `AgentDock__HostedChat__HistoryMode=ReadOnly` after moving new turns to a configurable integration. Use `GET /api/hosted-chat/v1/conversations/export?offset=0` to page through metadata for the authenticated legacy user and workspace. Follow `nextOffset` until it is `null`, fetching each conversation's messages by ID. Use `Disabled` to retire the legacy conversation routes after migration. Existing transcripts remain subject to the owner’s retention policy.
+For legacy stored chats, set `Blabbo__HostedChat__HistoryMode=ReadOnly` after moving new turns to a configurable integration. Use `GET /api/hosted-chat/v1/conversations/export?offset=0` to page through metadata for the authenticated legacy user and workspace. Follow `nextOffset` until it is `null`, fetching each conversation's messages by ID. Use `Disabled` to retire the legacy conversation routes after migration. Existing transcripts remain subject to the owner’s retention policy.

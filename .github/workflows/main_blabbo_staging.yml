@@ -1,0 +1,107 @@
+name: Deploy Blabbo staging
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Blabbo.Web/**'
+      - 'Blabbo.Core/**'
+      - 'Blabbo.Tests/**'
+      - '.github/workflows/main_blabbo_staging.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-blabbo-web
+  cancel-in-progress: false
+
+env:
+  DOTNET_VERSION: '10.0.x'
+  PROJECT: Blabbo.Web/Blabbo.Web.csproj
+  PUBLISH_DIR: ${{ github.workspace }}/output
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Test
+        run: dotnet test Blabbo.Tests
+
+      - name: Publish
+        run: |
+          dotnet publish ${{ env.PROJECT }} -c Release -o "${{ env.PUBLISH_DIR }}" \
+            -p:InformationalVersion="$GITHUB_SHA" -p:IncludeSourceRevisionInInformationalVersion=false
+
+      - name: Package the published app
+        working-directory: ${{ env.PUBLISH_DIR }}
+        run: zip -q -r "$RUNNER_TEMP/blabbo.zip" .
+
+      - name: Upload the deployment package
+        uses: actions/upload-artifact@v4
+        with:
+          name: blabbo-staging-package
+          path: ${{ runner.temp }}/blabbo.zip
+          if-no-files-found: error
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - name: Download the deployment package
+        uses: actions/download-artifact@v4
+        with:
+          name: blabbo-staging-package
+
+      - name: Azure login
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.BLABBO_AZURE_CLIENT_ID || vars.AGENTDOCK_AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.BLABBO_AZURE_TENANT_ID || vars.AGENTDOCK_AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.BLABBO_AZURE_SUBSCRIPTION_ID || vars.AGENTDOCK_AZURE_SUBSCRIPTION_ID }}
+
+      - name: Verify the staging target
+        run: |
+          az webapp show --resource-group AgentDock --name agentdock-staging \
+            --query "{name:name,state:state}" --output table
+
+      - name: Deploy to agentdock-staging
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: agentdock-staging
+          resource-group-name: AgentDock
+          package: blabbo.zip
+
+      - name: Start the Blabbo assembly
+        run: |
+          current=$(az webapp config show --resource-group AgentDock --name agentdock-staging \
+            --query appCommandLine --output tsv)
+          if [[ "$current" != "dotnet Blabbo.Web.dll" ]]; then
+            az webapp config set --resource-group AgentDock --name agentdock-staging \
+              --startup-file "dotnet Blabbo.Web.dll" --output none
+          fi
+
+      - name: Verify the staged build is ready
+        run: |
+          for attempt in {1..32}; do
+            if response=$(curl --fail --silent --show-error --max-time 8 \
+              https://agentdock-staging-fzeccvfrddemc5fj.eastus-01.azurewebsites.net/health) &&
+              jq -e --arg sha "$GITHUB_SHA" '.status == "ok" and .revision == $sha' <<< "$response" >/dev/null; then
+              echo "Blabbo staging is ready for $GITHUB_SHA."
+              exit 0
+            fi
+            sleep 12
+          done
+          echo "::error::Staging did not become healthy on $GITHUB_SHA."
+          exit 1

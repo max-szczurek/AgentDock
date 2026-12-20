@@ -1,0 +1,123 @@
+@page "{id:guid?}"
+@model Blabbo.Web.Pages.HostedIntegrations.EditModel
+@{
+    var integration = Model.Integration;
+    ViewData["Title"] = integration is null ? "New hosted integration" : "Edit hosted integration";
+}
+<p><a asp-page="Index">Hosted integrations</a></p>
+<h1>@ViewData["Title"]</h1>
+@if (!string.IsNullOrEmpty(Model.Notice)) { <p class="notice">@Model.Notice</p> }
+@if (Model.Errors.Count > 0)
+{
+    <div class="error" role="alert">
+        <ul>@foreach (var error in Model.Errors) { <li>@error</li> }</ul>
+    </div>
+}
+<form method="post" asp-route-id="@integration?.Id" class="card wide">
+    <label asp-for="Input.Name">Name</label>
+    <input asp-for="Input.Name" maxlength="100" required />
+
+    @if (integration is null)
+    {
+        <label asp-for="Input.AgentId">Agent</label>
+        <select asp-for="Input.AgentId" asp-items="Model.AgentOptions" required>
+            <option value="">Select an agent</option>
+        </select>
+        <label asp-for="Input.HistoryMode">Store chat history in</label>
+        <select asp-for="Input.HistoryMode">
+            <option value="Host">Host application</option>
+            <option value="Blabbo">Blabbo</option>
+        </select>
+    }
+    else
+    {
+        <p><strong>Agent</strong> @(Model.AgentOptions.FirstOrDefault(x => x.Value == integration.AgentId.ToString())?.Text ?? "Unavailable")</p>
+        <p><strong>History stored by</strong> @(integration.HistoryMode == "Host" ? "Host application" : "Blabbo")</p>
+    }
+
+    <label asp-for="Input.ConnectionId">MCP connection</label>
+    <select asp-for="Input.ConnectionId" asp-items="Model.ConnectionOptions">
+        <option value="">None</option>
+    </select>
+    <p class="muted">Manage MCP endpoints on the <a asp-page="/Connections/Index">Connections</a> page.</p>
+
+    <label asp-for="Input.CredentialMode">MCP authentication</label>
+    <select asp-for="Input.CredentialMode">
+        <option value="Stored">Use the connection’s authentication</option>
+        <option value="PerTurn">Host supplies a bearer token each turn</option>
+    </select>
+
+    <label asp-for="Input.WorkspaceArgument">MCP workspace argument</label>
+    <input asp-for="Input.WorkspaceArgument" maxlength="128" placeholder="organization" />
+    <p class="muted">Optional. Blabbo fills this tool argument from the authenticated host’s workspace header.</p>
+
+    <label asp-for="Input.AllowedTools">Allowed MCP tools</label>
+    <textarea asp-for="Input.AllowedTools" rows="5"></textarea>
+    <p class="muted">Enter one tool name per line. List read-only tools by name. To allow a tool that can change data, use <code>write:tool_name</code>. Approved tools can run during hosted chat.</p>
+    @if (Model.Tools.Count > 0)
+    {
+        <p class="muted">Tools discovered by the connection</p>
+        <ul>@foreach (var tool in Model.Tools) { <li><code>@tool.ToolName</code></li> }</ul>
+    }
+
+    <label><input asp-for="Input.Enabled" /> Enabled</label>
+    <label><input asp-for="Input.PageContextEnabled" /> Accept page context</label>
+    <p>Hosts can attach a structured page snapshot. Turns with a snapshot use read-only tools.</p>
+    <button type="submit" class="btn">Save integration</button>
+</form>
+
+@if (integration is not null)
+{
+    <section class="card wide">
+        <h2>Server setup</h2>
+        <p>Integration ID <code>@integration.Id</code></p>
+        @if (integration.HistoryMode == "Host")
+        {
+            <p>Turn endpoint <code>POST /api/hosted-integrations/v1/@integration.Id/turns</code></p>
+        }
+        else
+        {
+            <p>Conversations endpoint <code>/api/hosted-integrations/v1/@integration.Id/conversations</code></p>
+        }
+        <p>Use this Blabbo site's URL and a server key. Send the user and workspace UUIDs in <code>X-Blabbo-User</code> and <code>X-Blabbo-Workspace</code>.</p>
+    </section>
+    <section class="card wide">
+        <h2>Server keys</h2>
+        @if (Model.NewKey is not null)
+        {
+            <div class="notice">
+                <label for="new-hosted-key">Copy this key to your backend’s secret store. It is shown once.</label>
+                <input id="new-hosted-key" type="text" value="@Model.NewKey" readonly autocomplete="off" spellcheck="false" />
+            </div>
+        }
+        <form method="post" asp-page-handler="CreateKey" asp-route-id="@integration.Id" autocomplete="off">
+            <label asp-for="KeyName">Key name</label>
+            <input asp-for="KeyName" maxlength="100" required />
+            <button type="submit" class="btn">Create key</button>
+        </form>
+        @if (Model.Keys.Count > 0)
+        {
+            <table>
+                <thead><tr><th>Name</th><th>Created (UTC)</th><th>Status</th><th>Action</th></tr></thead>
+                <tbody>
+                @foreach (var key in Model.Keys)
+                {
+                    <tr>
+                        <td>@key.Name</td>
+                        <td>@key.CreatedUtc.ToString("yyyy-MM-dd HH:mm")</td>
+                        <td>@(key.RevokedUtc.HasValue ? "Revoked" : "Active")</td>
+                        <td>
+                            @if (key.RevokedUtc is null)
+                            {
+                                <form method="post" asp-page-handler="RevokeKey" asp-route-id="@integration.Id" asp-route-keyId="@key.Id">
+                                    <button type="submit" class="link" aria-label="Revoke @key.Name">Revoke</button>
+                                </form>
+                            }
+                        </td>
+                    </tr>
+                }
+                </tbody>
+            </table>
+        }
+    </section>
+}

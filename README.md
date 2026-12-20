@@ -1,24 +1,24 @@
-# AgentDock
+# Blabbo
 
-**Embed a Claude assistant in a website or run it behind your own application API.** AgentDock is a multi-tenant .NET 10 service that manages agent instructions, model access, tool execution, and streaming replies. Each agent runs on its owner's Anthropic account.
+**Embed a Claude assistant in a website or run it behind your own application API.** Blabbo is a multi-tenant .NET 10 service that manages agent instructions, model access, tool execution, and streaming replies. Each agent runs on its owner's Anthropic account.
 
-[Run locally](docs/operations.md) · [Integrate your backend](docs/hosted-integrations.md) · [Explore the runtime](AgentDock.Core/Runtime) · [Read the tests](AgentDock.Tests)
+[Run locally](docs/operations.md) · [Integrate your backend](docs/hosted-integrations.md) · [Explore the runtime](Blabbo.Core/Runtime) · [Read the tests](Blabbo.Tests)
 
-## How AgentDock answers a question about the current page
+## How Blabbo answers a question about the current page
 
-Inventory is a private web application for tracking warehouse stock and purchase orders. It uses AgentDock behind its own chat interface. A buyer looking at a purchase order can ask a question without copying the order number into chat.
+Inventory is a private web application for tracking warehouse stock and purchase orders. It uses Blabbo behind its own chat interface. A buyer looking at a purchase order can ask a question without copying the order number into chat.
 
 > How many units are still outstanding on this order?
 
-The browser sends the question and a small snapshot of the selected order to Inventory’s API. The backend supplies the conversation history and a short-lived credential for the buyer’s active organization. AgentDock can then look up current quantities through the Model Context Protocol (MCP) and stream the answer back.
+The browser sends the question and a small snapshot of the selected order to Inventory’s API. The backend supplies the conversation history and a short-lived credential for the buyer’s active organization. Blabbo can then look up current quantities through the Model Context Protocol (MCP) and stream the answer back.
 
-**Inventory** authenticates the buyer and checks their organization membership. **AgentDock** decides which tools Claude can see on this turn. **The MCP server** authorizes each operation against the delegated credential. The order number tells Claude what “this order” means. It grants no access.
+**Inventory** authenticates the buyer and checks their organization membership. **Blabbo** decides which tools Claude can see on this turn. **The MCP server** authorizes each operation against the delegated credential. The order number tells Claude what “this order” means. It grants no access.
 
 ```mermaid
 sequenceDiagram
     participant B as Browser
     participant H as Inventory API
-    participant A as AgentDock
+    participant A as Blabbo
     participant C as Claude
     participant M as Inventory MCP
     B->>H: Question and selected order
@@ -41,8 +41,8 @@ sequenceDiagram
 
 | If you need… | Start with | Conversation history |
 | --- | --- | --- |
-| A public assistant on an allowed website | [Embedded widget](#embed-the-widget) | AgentDock, scoped to a visitor session |
-| A custom chat UI with signed-in users | [Hosted API with managed history](docs/hosted-integrations.md#agentdock-stores-history) | AgentDock, scoped to integration, user, and workspace |
+| A public assistant on an allowed website | [Embedded widget](#embed-the-widget) | Blabbo, scoped to a visitor session |
+| A custom chat UI with signed-in users | [Hosted API with managed history](docs/hosted-integrations.md#blabbo-stores-history) | Blabbo, scoped to integration, user, and workspace |
 | Chat inside an application with its own retention and access rules | [Hosted API with host history](docs/hosted-integrations.md#host-application-stores-history) | Your application supplies the relevant messages on each turn |
 
 All three paths use the same agent editor. Set instructions, attach reusable Markdown skills, select models available to your account, and configure usage limits. Test the agent in **Preview** before enabling it.
@@ -52,7 +52,7 @@ All three paths use the same agent editor. Set instructions, attach reusable Mar
 For a public agent, add the exact origin of the host page, and copy the script from **Embed**. Replace the example values below with your deployment and agent ID.
 
 ```html
-<script src="https://agents.example.com/widget/v1/agentdock.js"
+<script src="https://agents.example.com/widget/v1/blabbo.js"
         data-agent-id="c922eb28-c6db-49eb-8be8-1989dcfa5a40" async></script>
 ```
 
@@ -64,7 +64,7 @@ The loader opens an iframe with a per-agent `frame-ancestors` policy. Allowed or
 
 ### Connect your backend
 
-Create a **Hosted integration**, choose the history owner, and store its server key in your backend. Start with a read-only tool such as `get_order`. When you configure a workspace argument, AgentDock removes that field from the model's tool schema and injects the trusted value at execution time.
+Create a **Hosted integration**, choose the history owner, and store its server key in your backend. Start with a read-only tool such as `get_order`. When you configure a workspace argument, Blabbo removes that field from the model's tool schema and injects the trusted value at execution time.
 
 Hosted writes require an explicit `write:tool_name` entry. That entry authorizes execution **without a widget confirmation prompt**. A turn with page context or attachments restricts hosted MCP access to read-only tools, even when writes are enabled.
 
@@ -79,7 +79,7 @@ A single hosted agent can serve several screens in the same conversation. For ex
 }
 ```
 
-Use the exact tool names from the MCP server. AgentDock shows the model only tools allowed by both the integration and the current turn, and checks each call against that same list. Send `[]` to disable MCP for a turn. Omitting the field or sending `null` uses the integration defaults.
+Use the exact tool names from the MCP server. Blabbo shows the model only tools allowed by both the integration and the current turn, and checks each call against that same list. Send `[]` to disable MCP for a turn. Omitting the field or sending `null` uses the integration defaults.
 
 Compute the list on the host server. A browser can report which screen is open, so keep user, workspace, record and write authorization in your application and MCP service. When retrying a message, preserve its restrictions and check current permissions again.
 
@@ -89,34 +89,34 @@ Both history modes support this field. See the [hosted request examples and auth
 
 Enable **Chat attachments** per agent. A host can further restrict uploads for a particular page when overrides are enabled. Answers can cite a PDF page, spreadsheet range, or image. The widget renders clickable references. Custom clients [resolve references against authorized files](docs/hosted-integrations.md#chat-attachments).
 
-| Input | How AgentDock uses it |
+| Input | How Blabbo uses it |
 | --- | --- |
 | PDF, JPEG, PNG, WebP, GIF | Supplies document or image content to Claude |
 | Markdown, plain text, DOCX | Extracts text for the assistant to read and search |
 | CSV, XLSX | Supports row selection and aggregation. Excel formulas use cached values |
 
-The history owner stores the originals and handles scanning. AgentDock-managed files require [private Blob Storage and malware scanning](docs/operations.md#managed-attachments). A host that owns history forwards only the authorized files needed for a turn. Claude receives the selected content, and answers may quote it even after the original expires.
+The history owner stores the originals and handles scanning. Blabbo-managed files require [private Blob Storage and malware scanning](docs/operations.md#managed-attachments). A host that owns history forwards only the authorized files needed for a turn. Claude receives the selected content, and answers may quote it even after the original expires.
 
 ## Engineering notes
 
-- **Bounded execution.** [Host-managed turns](AgentDock.Core/Runtime/HostedExecutionService.cs) allow up to ten tool calls. Independent reads can run four at a time. If a batch includes a write, the runtime executes that batch in order. A lost reply can still follow a successful write. Check the resulting state before retrying.
-- **Credential isolation.** [Envelope encryption](AgentDock.Core/Security/SecretCrypto.cs) uses a separate AES-256-GCM key per stored secret. Azure Key Vault wraps each key. Authenticated data binds the ciphertext to its account, secret ID, and purpose.
-- **Outbound requests.** MCP and HTTP connections use a [shared HTTP client policy](AgentDock.Core/Outbound) that checks destinations and blocks private and self-referencing addresses.
-- **Schema changes.** [Embedded SQL migrations](AgentDock.Core/Migrations) run at startup under a [SQL application lock](AgentDock.Core/Data/SchemaMigrator.cs) so concurrent workers serialize upgrades.
+- **Bounded execution.** [Host-managed turns](Blabbo.Core/Runtime/HostedExecutionService.cs) allow up to ten tool calls. Independent reads can run four at a time. If a batch includes a write, the runtime executes that batch in order. A lost reply can still follow a successful write. Check the resulting state before retrying.
+- **Credential isolation.** [Envelope encryption](Blabbo.Core/Security/SecretCrypto.cs) uses a separate AES-256-GCM key per stored secret. Azure Key Vault wraps each key. Authenticated data binds the ciphertext to its account, secret ID, and purpose.
+- **Outbound requests.** MCP and HTTP connections use a [shared HTTP client policy](Blabbo.Core/Outbound) that checks destinations and blocks private and self-referencing addresses.
+- **Schema changes.** [Embedded SQL migrations](Blabbo.Core/Migrations) run at startup under a [SQL application lock](Blabbo.Core/Data/SchemaMigrator.cs) so concurrent workers serialize upgrades.
 
 ## Develop and operate
 
 With the .NET 10 SDK, run these commands from the repository root.
 
 ```bash
-dotnet build AgentDock.slnx
-dotnet test AgentDock.Tests
+dotnet build Blabbo.slnx
+dotnet test Blabbo.Tests
 ```
 
 SQL-backed tests skip without a configured database. Running the full application also requires SQL Server or Azure SQL and access to a Key Vault key. The [operations guide](docs/operations.md) covers local sign-in, test prerequisites, configuration, and Azure deployment.
 
 | Where to start reading | What to look for |
 | --- | --- |
-| [AgentDock.Web](AgentDock.Web) | Razor Pages editor, [API endpoints](AgentDock.Web/Widget), and [browser widget](AgentDock.Web/wwwroot/widget/v1) |
-| [AgentDock.Core](AgentDock.Core) | [Managed conversations](AgentDock.Core/Runtime/ChatTurnService.cs), [workspace binding](AgentDock.Core/Mcp/HostedMcpTurn.cs), and [attachment policy](AgentDock.Core/Runtime/AttachmentPolicy.cs) |
-| [AgentDock.Tests](AgentDock.Tests) | [History isolation](AgentDock.Tests/Integration/HostedIntegrationTests.cs), [tool approvals](AgentDock.Tests/Integration/McpApprovalTests.cs), and [file handling](AgentDock.Tests/Unit/AttachmentTests.cs) |
+| [Blabbo.Web](Blabbo.Web) | Razor Pages editor, [API endpoints](Blabbo.Web/Widget), and [browser widget](Blabbo.Web/wwwroot/widget/v1) |
+| [Blabbo.Core](Blabbo.Core) | [Managed conversations](Blabbo.Core/Runtime/ChatTurnService.cs), [workspace binding](Blabbo.Core/Mcp/HostedMcpTurn.cs), and [attachment policy](Blabbo.Core/Runtime/AttachmentPolicy.cs) |
+| [Blabbo.Tests](Blabbo.Tests) | [History isolation](Blabbo.Tests/Integration/HostedIntegrationTests.cs), [tool approvals](Blabbo.Tests/Integration/McpApprovalTests.cs), and [file handling](Blabbo.Tests/Unit/AttachmentTests.cs) |

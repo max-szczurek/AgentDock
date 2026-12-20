@@ -1,5 +1,0 @@
-<Solution>
-  <Project Path="AgentDock.Core/AgentDock.Core.csproj" />
-  <Project Path="AgentDock.Tests/AgentDock.Tests.csproj" />
-  <Project Path="AgentDock.Web/AgentDock.Web.csproj" />
-</Solution>

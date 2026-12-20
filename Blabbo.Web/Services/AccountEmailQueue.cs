@@ -35,8 +35,7 @@ public sealed class AccountEmailQueue(IServiceScopeFactory scopes, ILogger<Accou
         var users = services.GetRequiredService<UserManager<IdentityUser>>();
         var sender = services.GetRequiredService<IAccountEmail>();
         var config = services.GetRequiredService<IConfiguration>();
-        var gate = services.GetRequiredService<AccessGate>();
-        if (!sender.Available || !gate.IsEmailAllowed(address)) return;
+        if (!sender.Available) return;
 
         var user = await users.FindByEmailAsync(address);
         var links = services.GetRequiredService<AccountLinks>();

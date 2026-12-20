@@ -117,7 +117,7 @@ public class AccountSignInTests
         var changed = TestDb.NewTestEmail();
         var identity = new GoogleBackchannel(address);
         var mail = new CapturedMail();
-        await using var app = Factory(address, mail, identity, changed);
+        await using var app = Factory(address, mail, identity);
         using var browser = Browser(app);
         try
         {
@@ -203,10 +203,11 @@ public class AccountSignInTests
         finally { await TestDb.DeleteUserAsync(address); }
     }
 
-    private static AppFactory Factory(string address, CapturedMail mail, GoogleBackchannel? google = null, string? address2 = null) =>
-        new("Staging", new()
+    private static AppFactory Factory(string address, CapturedMail mail, GoogleBackchannel? google = null) =>
+        new("Production", new()
         {
-            ["BLABBO_ALLOWED_EMAILS"] = address + "," + address2,
+            // A stale private-beta setting must not affect public enrollment.
+            ["BLABBO_ALLOWED_EMAILS"] = "former-beta-user@example.test",
             ["BLABBO_GOOGLE_CLIENT_ID"] = "test",
             ["BLABBO_GOOGLE_CLIENT_SECRET"] = "test"
         }, services =>
@@ -259,7 +260,9 @@ public class AccountSignInTests
         using var challenge = await Post(browser, "/Account/Login?handler=Google",
             intent == null ? new() : new() { ["intent"] = intent }, await browser.GetStringAsync(start));
         Assert.AreEqual(HttpStatusCode.Redirect, challenge.StatusCode);
-        var state = QueryHelpers.ParseQuery(challenge.Headers.Location!.Query)["state"].ToString();
+        var parameters = QueryHelpers.ParseQuery(challenge.Headers.Location!.Query);
+        CollectionAssert.AreEquivalent(new[] { "openid", "email" }, parameters["scope"].ToString().Split(' '));
+        var state = parameters["state"].ToString();
         using var external = await browser.GetAsync(QueryHelpers.AddQueryString("/signin-google", new Dictionary<string, string?>
         {
             ["state"] = state, ["code"] = "test-code"

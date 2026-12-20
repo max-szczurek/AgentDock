@@ -1,0 +1,12 @@
+@page "/welcome"
+@{ ViewData["Title"] = "Build AI agents"; }
+<section class="card">
+    <img class="welcome-logo" src="~/images/blabbo.png" asp-append-version="true" width="96" height="96" alt="" />
+    <h1>Build AI agents for your web applications</h1>
+    <p>Blabbo is an open-source workspace for configuring Claude agents, connecting them to your tools, and testing a private draft before publishing.</p>
+    <p>Use your Anthropic API key to run an agent, then embed it on your site or connect it to your application through the Blabbo API.</p>
+    <div class="welcome-actions">
+        <a class="btn" asp-page="/Account/Login">Sign in</a>
+        <a class="btn secondary" asp-page="/Account/Email">Create an account</a>
+    </div>
+</section>

@@ -33,6 +33,10 @@ h2 { font-size: 1.2rem; letter-spacing: -.02em; }
 .sidebar { position: sticky; top: 0; height: 100dvh; display: flex; flex-direction: column; gap: 30px; padding: 24px 14px; background: var(--nav); border-right: 1px solid var(--line); }
 .brand { display: flex; align-items: center; gap: 10px; padding-inline: 6px; color: var(--fg); text-decoration: none; font-size: 19px; letter-spacing: -.035em; font-weight: 750; }
 .brand-icon, .agent-icon { display: inline-grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 9px; background: var(--accent); color: var(--bg); font-weight: 800; }
+.brand-icon { object-fit: cover; }
+.welcome-logo { display: block; margin-bottom: 1rem; border-radius: 18px; }
+.welcome-actions, .site-footer { display: flex; flex-wrap: wrap; gap: .65rem 1rem; }
+.site-footer { margin-top: 1.5rem; font-size: .875rem; }
 .sidebar-toggle { display: none; }
 .sidebar nav { display: grid; gap: 4px; }
 .navlink { padding: 9px 10px; display: flex; gap: 10px; align-items: center; color: var(--muted); border-radius: 8px; text-decoration: none; font-size: 14px; font-weight: 600; }

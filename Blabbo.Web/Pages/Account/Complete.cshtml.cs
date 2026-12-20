@@ -16,7 +16,6 @@ public class CompleteModel(
     AccountCredentials credentials,
     UserManager<IdentityUser> users,
     SignInManager<IdentityUser> signIn,
-    AccessGate gate,
     IAccountEmail sender,
     IConfiguration configuration) : PageModel
 {
@@ -111,7 +110,7 @@ public class CompleteModel(
         if (purpose is AccountLinks.AddPassword or AccountLinks.Register && !AccountCredentials.EnrollmentEnabled(configuration))
             return null;
         var link = await links.FindAsync(purpose, token, ct);
-        if (link == null || !gate.IsEmailAllowed(link.Email)) return null;
+        if (link == null) return null;
         if (purpose is AccountLinks.VerifyGoogle or AccountLinks.AddPassword && await GetGoogleAsync(link) == null)
             return null;
         return link;

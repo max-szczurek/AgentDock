@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using AgentDock.Core.Data;
 using AgentDock.Core.Mcp;
 using AgentDock.Web.Services;
@@ -6,7 +7,7 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 
 namespace AgentDock.Web.Pages.Connections;
 
-public class EditModel(IConnectionService connections, ICurrentAccountAccessor accounts) : PageModel
+public class EditModel(IConnectionService connections, AgentDock.Core.Data.AgentDockDbContext db, ICurrentAccountAccessor accounts) : PageModel
 {
     public const string GitHubUrl = "https://api.githubcopilot.com/mcp/";
 
@@ -19,6 +20,7 @@ public class EditModel(IConnectionService connections, ICurrentAccountAccessor a
     public int UsedBy { get; private set; }
     public IReadOnlyList<McpToolSnapshot> Tools { get; private set; } = [];
     public IReadOnlyList<string> Errors { get; private set; } = [];
+    public IReadOnlyList<string> LiveAgents { get; private set; } = [];
     [TempData] public string? Message { get; set; }
 
     public async Task<IActionResult> OnGetAsync(Guid? id, CancellationToken ct)
@@ -112,6 +114,11 @@ public class EditModel(IConnectionService connections, ICurrentAccountAccessor a
     {
         var c = await connections.GetAsync(accountId, id, ct);
         if (c == null) return false;
+        LiveAgents = await db.Agents.AsNoTracking()
+            .Where(a => a.AccountId == accountId && a.Status == "Enabled" && a.DeletedUtc == null && (db.AgentConnections.Any(link => link.AgentId == a.Id && link.ConnectionId == id && link.Enabled)
+                || db.AgentHttpTools.Any(link => link.AgentId == a.Id && link.Enabled && db.HttpTools.Any(t => t.Id == link.HttpToolId && t.ConnectionId == id && t.DeletedUtc == null))
+                || db.HostedIntegrations.Any(link => link.AgentId == a.Id && link.ConnectionId == id && link.Enabled)))
+            .OrderBy(a => a.Name).Select(a => a.Name).ToListAsync(ct);
         ConnectionId = id; Status = c.Status; LastError = c.LastError;
         var summary = (await connections.ListAsync(accountId, ct)).FirstOrDefault(s => s.Connection.Id == id);
         SecretHint = summary?.SecretHint; UsedBy = summary?.UsedByAgents ?? 0;

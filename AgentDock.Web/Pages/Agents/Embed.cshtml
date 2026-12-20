@@ -9,6 +9,7 @@
 <div class="card wide">
     <h2>Checklist</h2>
     <ul class="checklist" id="checklist">
+        <li class="@(Model.HasPublished ? "ok" : "todo")">@(Model.HasPublished ? "Agent is published" : "Publish the draft from the editor")</li>
         <li class="@(Model.HasOrigins ? "ok" : "todo")">@(Model.HasOrigins ? "Allowed origins configured (" + Model.OriginCount + ")" : "Add at least one allowed origin on the Edit page") </li>
         <li class="@(Model.KeyValid ? "ok" : "todo")">@(Model.KeyValid ? "Anthropic key is valid" : "Add a valid Anthropic API key in Settings")</li>
         <li class="@(Model.Enabled ? "ok" : "todo")">@(Model.Enabled ? "Agent is enabled" : "Enable the agent so visitors can chat")</li>
@@ -18,10 +19,12 @@
 <div class="card wide">
     <h2>Docked chat</h2>
     <p class="muted">Paste before the closing <code>&lt;/body&gt;</code> tag of any page on an allowed origin. The snippet contains no secrets.</p>
+    <button type="button" class="secondary" data-copy="snippet">Copy snippet</button>
     <pre id="snippet"><code>@Model.Snippet</code></pre>
     <h2>Full-screen chat</h2>
     <p class="muted">Use this on a dedicated page. Chat opens immediately and fills the viewport.</p>
-    <pre><code>@Model.Snippet.Replace(" async", " data-mode=\"fullscreen\" async")</code></pre>
+    <button type="button" class="secondary" data-copy="fullscreen-snippet">Copy full-screen snippet</button>
+    <pre id="fullscreen-snippet"><code>@Model.Snippet.Replace(" async", " data-mode=\"fullscreen\" async")</code></pre>
     @if (Model.AllowSessionId)
     {
         <h3>Optional: your own session id</h3>

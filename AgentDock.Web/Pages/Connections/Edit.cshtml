@@ -5,6 +5,8 @@
     <h1>@(Model.ConnectionId == null ? "New connection" : Model.Input.Name)</h1>
     <a href="/Connections">Back to connections</a>
 </div>
+<partial name="_SharedResourceImpact" model="Model.LiveAgents" />
+
 @if (!string.IsNullOrEmpty(Model.Message)) { <p class="notice" id="connection-message">@Model.Message</p> }
 @foreach (var e in Model.Errors) { <p class="error">@e</p> }
 

@@ -1,4 +1,7 @@
 using System.Net;
+using System.Net.Http.Headers;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using AgentDock.Tests.Infrastructure;
 
 namespace AgentDock.Tests.Integration;
@@ -6,9 +9,9 @@ namespace AgentDock.Tests.Integration;
 [TestClass]
 public class AgentPagesTests
 {
-    private static Dictionary<string, string> Form(string name, string origins = "") => new()
+    internal static Dictionary<string, string> Form(string name, string origins = "") => new()
     {
-        ["Input.Name"] = name, ["Input.Description"] = "desc", ["Input.Enabled"] = "true",
+        ["Input.Name"] = name, ["Input.Description"] = "desc",
         ["Input.SystemPrompt"] = "Be brief.", ["Input.DefaultFamily"] = "Sonnet", ["Input.MaxOutputTokens"] = "4096",
         ["Input.AllowHaiku"] = "true", ["Input.AllowSonnet"] = "true", ["Input.AllowOpus"] = "true",
         ["Input.Title"] = "Ask us", ["Input.PrimaryColor"] = "#4F46E5", ["Input.TextOnPrimary"] = "#FFFFFF", ["Input.PanelBackground"] = "#FFFFFF",
@@ -41,7 +44,7 @@ public class AgentPagesTests
             var edit = await c.GetStringAsync(editUrl);
             StringAssert.Contains(edit, "Page bot");
             StringAssert.Contains(edit, "https://a.example.com");
-            StringAssert.Contains(edit, "Saved.");
+            StringAssert.Contains(edit, "Draft saved.");
 
             var changed = Form("Renamed bot", "https://b.example.com");
             changed["Input.ConcurrencyStamp"] = System.Text.RegularExpressions.Regex.Match(edit, "name=\"Input.ConcurrencyStamp\"[^>]*value=\"([^\"]*)\"").Groups[1].Value;
@@ -69,6 +72,70 @@ public class AgentPagesTests
         }
         finally { await TestDb.DeleteUserAsync(email); }
     }
+
+    [TestMethod]
+    public async Task PublishKeepsExistingEmbedAndIsolatesDraftSettings()
+    {
+        TestDb.RequireSql();
+        var email = TestDb.NewTestEmail();
+        var secret = WebHelpers.NewSecret();
+        try
+        {
+            await using var factory = WebHelpers.Factory(secret, email);
+            var owner = factory.NewClient();
+            var visitor = factory.NewClient();
+            await WebHelpers.LoginAsync(owner, email, secret);
+            var create = await WebHelpers.PostAsync(owner, "/Agents/Edit",
+                WebHelpers.Token(await owner.GetStringAsync("/Agents/Edit")), Form("Published name", "https://example.com"));
+            var id = Regex.Match(create.Headers.Location!.ToString(), "[0-9a-f-]{36}").Value;
+            var url = $"/Agents/Edit/{id}";
+            var browserConfig = $"/api/widget/v1/agents/{id}/config";
+            Assert.AreEqual(HttpStatusCode.NotFound, (await visitor.GetAsync(browserConfig)).StatusCode);
+
+            var editor = await owner.GetStringAsync(url);
+            await Publish(editor);
+            var home = await owner.GetStringAsync("/");
+            var enable = await WebHelpers.PostAsync(owner, $"/?handler=Toggle&id={id}&enable=true", WebHelpers.Token(home));
+            Assert.AreEqual(HttpStatusCode.Redirect, enable.StatusCode);
+            StringAssert.Contains(await visitor.GetStringAsync(browserConfig), "Published name");
+
+            editor = await owner.GetStringAsync(url);
+            var revisions = Form("Private name", "https://new.example.com");
+            revisions["Input.ConcurrencyStamp"] = Revision(editor);
+            var saved = await WebHelpers.PostAsync(owner, url, WebHelpers.Token(editor), revisions);
+            Assert.AreEqual(HttpStatusCode.Redirect, saved.StatusCode);
+            StringAssert.Contains(await visitor.GetStringAsync(browserConfig), "Published name");
+            var stale = await WebHelpers.PostAsync(owner, url, WebHelpers.Token(editor), revisions);
+            StringAssert.Contains(await stale.Content.ReadAsStringAsync(), "changed elsewhere");
+
+            var preview = await owner.GetStringAsync($"/Agents/Preview/{id}");
+            var mint = await WebHelpers.PostAsync(owner, $"/Agents/Preview/{id}?handler=Session", WebHelpers.Token(preview));
+            using var json = JsonDocument.Parse(await mint.Content.ReadAsStringAsync());
+            var draftId = json.RootElement.GetProperty("agentId").GetGuid();
+            Assert.AreNotEqual(Guid.Parse(id), draftId);
+            var draftConfig = $"/api/widget/v1/agents/{draftId}/config";
+            Assert.AreEqual(HttpStatusCode.NotFound, (await visitor.GetAsync(draftConfig)).StatusCode);
+            using var request = new HttpRequestMessage(HttpMethod.Get, draftConfig);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", json.RootElement.GetProperty("token").GetString());
+            StringAssert.Contains(await (await owner.SendAsync(request)).Content.ReadAsStringAsync(), "Private name");
+
+            await Publish(await owner.GetStringAsync(url));
+            StringAssert.Contains(await visitor.GetStringAsync(browserConfig), "Private name");
+            Assert.AreEqual(HttpStatusCode.NotFound, (await visitor.GetAsync(draftConfig)).StatusCode);
+
+            async Task Publish(string page)
+            {
+                var response = await WebHelpers.PostAsync(owner, url + "?handler=Publish", WebHelpers.Token(page),
+                    new() { ["Input.ConcurrencyStamp"] = Revision(page) });
+                Assert.AreEqual(HttpStatusCode.Redirect, response.StatusCode);
+                StringAssert.Contains(await owner.GetStringAsync(url), "Changes published.");
+            }
+        }
+        finally { await TestDb.DeleteUserAsync(email); }
+    }
+
+    internal static string Revision(string page) =>
+        System.Net.WebUtility.HtmlDecode(Regex.Match(page, "name=\"Input.ConcurrencyStamp\"[^>]*value=\"([^\"]*)\"").Groups[1].Value);
 
     [TestMethod]
     public async Task InvalidForm_ShowsErrorsAndKeepsInput()

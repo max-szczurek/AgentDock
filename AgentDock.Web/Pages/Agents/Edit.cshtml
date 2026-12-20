@@ -2,36 +2,86 @@
 @model AgentDock.Web.Pages.Agents.EditModel
 @using AgentDock.Core.Services
 @{ ViewData["Title"] = Model.AgentId == null ? "New agent" : "Edit agent"; }
-<div class="row-between">
-    <h1>@(Model.AgentId == null ? "New agent" : "Edit agent")</h1>
-    <span>
-        @if (Model.AgentId != null) { <text><a href="/Agents/Preview/@Model.AgentId">Preview</a> &middot; <a href="/Agents/Embed/@Model.AgentId">Embed</a> &middot; </text> }
-        <a href="/">Back to agents</a>
-    </span>
-</div>
+<header class="page-heading">
+    <p><a href="/">Agents</a></p>
+    <h1>@(Model.AgentId == null ? "New agent" : Model.Input.Name)</h1>
+    @if (Model.AgentId == null)
+    {
+        <p class="muted">Name your agent, choose a model and write its instructions. Save to open a private preview.</p>
+    }
+</header>
 @if (!string.IsNullOrEmpty(Model.Message)) { <p class="notice" id="saved">@Model.Message</p> }
 @if (Model.Errors.Count > 0)
 {
     <div class="card wide error-box" id="errors"><ul>@foreach (var e in Model.Errors) { <li>@e</li> }</ul></div>
 }
-<form method="post" class="stack">
+@if (!Model.HasKey)
+{
+    <p class="callout">An Anthropic API key is required for chat.
+        <a asp-page="/Settings/Index" asp-route-draftAgentId="@Model.AgentId">Open settings</a>
+    </p>
+}
+<div class="editor-toolbar row-between">
+    <div class="actions">
+        @if (Model.AgentId != null)
+        {
+            <span class="badge @(Model.IsLive ? "ok" : "")">@(Model.IsLive ? (Model.HasDraft ? "Live with changes" : "Live") : Model.HasDraft ? "Draft" : "Disabled")</span>
+        }
+        <span id="draft-state" class="muted" role="status"></span>
+    </div>
+    <div class="actions">
+        @if (Model.AgentId != null)
+        {
+            <button type="button" class="secondary" id="toggle-preview" aria-expanded="false" aria-controls="editor-preview">Show preview</button>
+            <a class="btn secondary" href="/Agents/Embed/@Model.AgentId">Embed</a>
+        }
+        <button type="submit" id="save" form="agent-settings">Save draft</button>
+    </div>
+</div>
+@if (Model.AgentId != null && Model.HasDraft)
+{
+    <details class="card wide publish-box" id="publish-box">
+        <summary>Review and publish</summary>
+        <p>Publish the saved instructions, settings, and assignments. @(Model.IsLive ? "Visitors will use these settings on their next turn." : "Enable visitor access from the dashboard when you are ready.")</p>
+        <p class="muted">Saved draft · @Model.Input.DefaultFamily · @Model.AssignedSkillIds.Count assigned skills</p>
+        <form method="post" asp-page-handler="Publish" asp-route-id="@Model.AgentId" data-saved-only>
+            <input type="hidden" name="Input.ConcurrencyStamp" value="@Model.Input.ConcurrencyStamp" />
+            <button type="submit">Publish draft</button>
+        </form>
+    </details>
+}
+<div class="editor-layout" id="editor-layout">
+<div>
+    @if (Model.AgentId != null)
+    {
+        <nav class="editor-nav" aria-label="Configuration sections">
+            <a href="#general">General</a><a href="#instructions">Instructions</a><a href="#model">Model</a>
+            <a href="#skills">Skills</a><a href="/Agents/Tools/@Model.AgentId">Tools</a><a href="#web-search">Web search</a>
+            <a href="#appearance">Appearance</a><a href="#embed-security">Embed and limits</a>
+            <a href="#attachments">Attachments</a><a href="#session-ids">Session IDs</a>
+        </nav>
+    }
+<form method="post" class="stack" id="agent-settings">
+    <div asp-validation-summary="ModelOnly" class="error"></div>
+    <input type="hidden" name="preview" id="preview-on-save" value="@Request.Query["preview"]" />
+    <input type="hidden" name="section" id="section-on-save" value="@Request.Query["section"]" />
+
     <input type="hidden" asp-for="Input.ConcurrencyStamp" />
 
-    <fieldset class="card wide"><legend>General</legend>
+    <fieldset class="card wide" id="general"><legend>General</legend>
         <label asp-for="Input.Name">Name</label>
         <input asp-for="Input.Name" maxlength="200" />
         <label asp-for="Input.Description">Description</label>
         <input asp-for="Input.Description" maxlength="1000" />
-        <label class="check"><input type="checkbox" asp-for="Input.Enabled" /> Enabled (visitors can chat)</label>
     </fieldset>
 
-    <fieldset class="card wide"><legend>Instructions</legend>
+    <fieldset class="card wide" id="instructions"><legend>Instructions</legend>
         <label asp-for="Input.SystemPrompt">System prompt</label>
         <textarea asp-for="Input.SystemPrompt" rows="10" maxlength="20000" oninput="document.getElementById('prompt-count').textContent=this.value.length.toLocaleString()"></textarea>
         <p class="muted"><span id="prompt-count">@Model.Input.SystemPrompt.Length.ToString("N0")</span> / 20,000 characters</p>
     </fieldset>
 
-    <fieldset class="card wide"><legend>Model</legend>
+    <fieldset class="card wide" id="model"><legend>Model</legend>
         <label asp-for="Input.DefaultFamily">Default model family</label>
         <select asp-for="Input.DefaultFamily">
             <option value="Haiku">Haiku (fastest)</option>
@@ -43,6 +93,8 @@
             <p class="muted">Currently resolves to:
                 @string.Join(", ", cat.Families.OrderBy(f => f.Key).Select(f => $"{f.Key}: {f.Value.DisplayName}"))</p>
         }
+        <details class="model-options" open="@(Model.AgentId != null || Model.Errors.Count > 0)">
+            <summary>Model options</summary>
         <label asp-for="Input.PinnedModelId">Pin to a specific model id (optional)</label>
         <input asp-for="Input.PinnedModelId" maxlength="100" placeholder="Leave empty to follow the newest model in the family" />
         <label class="check"><input type="checkbox" asp-for="Input.ShowModelSelector" /> Let visitors choose a model</label>
@@ -52,8 +104,11 @@
             <label class="check inline"><input type="checkbox" asp-for="Input.AllowOpus" /> Opus</label></p>
         <label asp-for="Input.MaxOutputTokens">Max output tokens</label>
         <input asp-for="Input.MaxOutputTokens" type="number" min="256" max="128000" />
+        </details>
     </fieldset>
 
+    <details class="card wide quick-advanced" open="@(Model.AgentId != null || Model.Errors.Count > 0)">
+        <summary>Advanced settings</summary>
     <fieldset class="card wide" id="session-ids"><legend>Developer session IDs</legend>
         <label class="check"><input type="checkbox" asp-for="Input.AllowExternalSessionId" /> Allow <code>data-session-id</code> in the embed code</label>
         <p class="muted">Lets your site tie a chat to your own record by passing a random GUID. Anyone holding the GUID can open that chat, so only render it on pages behind your own login.</p>
@@ -80,7 +135,7 @@
         <textarea asp-for="Input.WebSearchDomainsText" rows="3" placeholder="docs.example.com"></textarea>
     </fieldset>
 
-    <fieldset class="card wide"><legend>Appearance</legend>
+    <fieldset class="card wide" id="appearance"><legend>Appearance</legend>
         <label asp-for="Input.Title">Title</label><input asp-for="Input.Title" maxlength="60" />
         <div class="cols">
             <div><label asp-for="Input.PrimaryColor">Primary color</label><input asp-for="Input.PrimaryColor" /></div>
@@ -99,7 +154,7 @@
         <label asp-for="Input.Placeholder">Input placeholder</label><input asp-for="Input.Placeholder" maxlength="100" />
     </fieldset>
 
-    <fieldset class="card wide"><legend>Embed &amp; security</legend>
+    <fieldset class="card wide" id="embed-security"><legend>Embed &amp; security</legend>
         <label asp-for="Input.OriginsText">Allowed origins (one per line, e.g. https://app.example.com)</label>
         <textarea asp-for="Input.OriginsText" rows="4" placeholder="https://app.example.com"></textarea>
         <p class="muted">Only these sites can embed the agent. No wildcards or paths; http is allowed for localhost only.</p>
@@ -111,7 +166,7 @@
         </div>
     </fieldset>
 
-<fieldset>
+<fieldset class="card wide" id="attachments">
         <legend>Chat attachments</legend>
         <div><label><input asp-for="Input.AttachmentsEnabled" /> Allow users to attach files</label></div>
         <div><label asp-for="Input.AttachmentTypes">Allowed extensions, separated by commas</label><input asp-for="Input.AttachmentTypes" /></div>
@@ -121,11 +176,12 @@
         <div><label asp-for="Input.AttachmentRetentionDays">Retention in days</label><input asp-for="Input.AttachmentRetentionDays" min="1" max="90" /></div>
         <div><label><input asp-for="Input.AttachmentPageOverrides" /> Allow hosts to narrow the policy per page</label></div>
     </fieldset>
-    <div><button type="submit" id="save">Save agent</button></div>
+
+    </details>
 </form>
 @if (Model.AgentId != null)
 {
-    <form method="post" asp-page-handler="TestSearch" asp-route-id="@Model.AgentId" class="stack">
+    <form method="post" asp-page-handler="TestSearch" asp-route-id="@Model.AgentId" class="stack" id="search-test-form">
         <div><button type="submit" id="test-search" class="secondary">Test web search with my key</button></div>
         @if (!string.IsNullOrEmpty(Model.SearchTestMessage)) { <p class="notice @(Model.SearchTestOk ? "" : "warn")" id="search-test-result">@Model.SearchTestMessage</p> }
     </form>
@@ -135,6 +191,7 @@
     var promptPct = Math.Min(100, Model.PromptChars * 100 / AgentService.MaxSystemPromptChars);
     var skillPct = Math.Min(100, Model.SkillChars * 100 / SkillRules.MaxSkillChars);
     <form method="post" asp-page-handler="SaveSkills" asp-route-id="@Model.AgentId" class="stack" id="skills-form">
+        <input type="hidden" name="Input.ConcurrencyStamp" value="@Model.Input.ConcurrencyStamp" />
         <fieldset class="card wide" id="skills"><legend>Skills (instruction files)</legend>
             @foreach (var e in Model.SkillErrors) { <p class="error">@e</p> }
             @if (Model.AllSkills.Count == 0) { <p class="muted">No skills yet. <a href="/Skills">Upload some</a>.</p> }
@@ -164,11 +221,28 @@
             <div class="budget"><span style="width:@promptPct%"></span></div>
             <p class="muted" id="skills-budget">Skills: @Model.SkillChars.ToString("N0") / @SkillRules.MaxSkillChars.ToString("N0") characters (instructions + skills max @SkillRules.MaxPromptPlusSkillsChars.ToString("N0"))</p>
             <div class="budget @(Model.SkillChars > SkillRules.MaxSkillChars ? "over" : "")"><span style="width:@skillPct%"></span></div>
-            <div><button type="submit" id="save-skills">Save skills</button></div>
+            <div><button type="submit" id="save-skills">Save skills to draft</button></div>
         </fieldset>
     </form>
     <details class="card wide" id="assembled">
         <summary>Assembled prompt preview (owner only) &middot; about @((Model.AssembledPrompt.Length / 4).ToString("N0")) tokens</summary>
         <pre id="assembled-text" style="white-space:pre-wrap">@Model.AssembledPrompt</pre>
     </details>
+}
+
+</div>
+@if (Model.AgentId != null)
+{
+    <aside id="editor-preview" class="card wide editor-preview" hidden>
+        <div class="row-between"><h2>Preview</h2><button type="button" class="link" id="restart-preview">New chat</button></div>
+        <p class="muted" id="preview-source">Uses saved settings. Chats count toward usage and may call real tools.</p>
+        <form method="post" id="preview-form" asp-page="/Agents/Preview" asp-page-handler="Session" asp-route-id="@Model.AgentId"></form>
+        <div class="preview-frame" id="preview-host" data-agent-id="@Model.AgentId" aria-label="Chat preview">
+            <p class="muted" id="preview-status" role="status">Starting preview…</p>
+        </div>
+    </aside>
+}
+</div>
+@section Scripts {
+    <script src="~/js/preview.js" asp-append-version="true" defer></script>
 }

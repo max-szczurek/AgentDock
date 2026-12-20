@@ -1,7 +1,13 @@
 @page
 @model AgentDock.Web.Pages.Settings.IndexModel
 @{ ViewData["Title"] = "Settings"; }
-<h1>Settings</h1>
+<header class="page-heading row-between">
+    <h1>Settings</h1>
+    @if (Model.DraftAgentId is Guid id)
+    {
+        <a asp-page="/Agents/Edit" asp-route-id="@id" asp-route-preview="open">Back to agent preview</a>
+    }
+</header>
 <div class="card wide">
     <h2>Anthropic API key</h2>
     <p class="muted">Agents run on your own key. It is encrypted before it is stored and is never shown again.</p>
@@ -23,7 +29,7 @@
     {
         <p><span class="badge" id="key-status">Not set</span></p>
     }
-    <form method="post" asp-page-handler="Save">
+    <form method="post" asp-page-handler="Save" asp-route-draftAgentId="@Model.DraftAgentId">
         <label for="apiKey">@(Model.Credential == null ? "Add key" : "Replace key")</label>
         <input id="apiKey" name="apiKey" type="password" autocomplete="off" placeholder="sk-ant-..." />
         <button type="submit">Verify and save</button>

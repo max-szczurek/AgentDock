@@ -4,6 +4,8 @@ public class Agent
 {
     public Guid Id { get; set; } = Guid.CreateVersion7();
     public Guid AccountId { get; set; }
+    public Guid? DraftOfId { get; set; }
+    public bool HasPublished { get; set; } = true;
     public string Name { get; set; } = "";
     public string? Description { get; set; }
     public string SystemPrompt { get; set; } = "";

@@ -483,10 +483,13 @@ public partial class McpToolTests
 
         var save = await WebHelpers.PostAsync(env.Owner, $"/Agents/Tools/{env.Agent.Id}", WebHelpers.Token(page), new()
         {
+            ["Revision"] = WebHelpers.FieldValue(page, "Revision"),
             ["HttpRows[0].HttpToolId"] = get.Id.ToString(), ["HttpRows[0].Assigned"] = "true", ["HttpRows[0].Enabled"] = "true",
             ["HttpRows[1].HttpToolId"] = post.Id.ToString(), ["HttpRows[1].Assigned"] = "true", ["HttpRows[1].Enabled"] = "true", ["HttpRows[1].Confirm"] = "true",
         });
         Assert.AreEqual(HttpStatusCode.Redirect, save.StatusCode, await save.Content.ReadAsStringAsync());
+
+        await WebHelpers.PublishAgentDraftAsync(env.Owner, env.Agent.Id);
 
         using var scope = env.Factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AgentDockDbContext>();

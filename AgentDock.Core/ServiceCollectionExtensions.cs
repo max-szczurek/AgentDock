@@ -25,6 +25,7 @@ public static class ServiceCollectionExtensions
         });
         services.AddScoped<IAnthropicCredentialService, AnthropicCredentialService>();
         services.AddScoped<IAgentService, AgentService>();
+        services.AddScoped<AgentDraftService>();
         services.AddScoped<ISkillService, SkillService>();
         services.AddHttpClient<IClaudeGateway, ClaudeGateway>(c =>
         {

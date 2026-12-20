@@ -102,7 +102,9 @@ public sealed class SkillService(AgentDockDbContext db, TimeProvider time) : ISk
             .Select(s => new
             {
                 s.Id, s.FileName, s.DisplayName, s.Description, s.SizeBytes, s.Version, s.UpdatedUtc,
-                Used = db.AgentSkills.Count(a => a.SkillFileId == s.Id && db.Agents.Any(g => g.Id == a.AgentId && g.DeletedUtc == null)),
+                Used = db.AgentSkills.Where(a => a.SkillFileId == s.Id)
+                    .Join(db.Agents.Where(g => g.DeletedUtc == null), a => a.AgentId, g => g.Id, (a, g) => g.DraftOfId ?? g.Id)
+                    .Distinct().Count(),
             }).ToListAsync(ct);
         return rows.Select(r => new SkillSummary(r.Id, r.FileName, r.DisplayName, r.Description, r.SizeBytes, r.Version, r.UpdatedUtc, r.Used)).ToList();
     }
@@ -168,7 +170,9 @@ public sealed class SkillService(AgentDockDbContext db, TimeProvider time) : ISk
     public async Task<IReadOnlyList<SkillUsage>> UsedByAsync(Guid accountId, Guid skillId, CancellationToken ct = default) =>
         await db.AgentSkills.AsNoTracking()
             .Where(a => a.AccountId == accountId && a.SkillFileId == skillId)
-            .Join(db.Agents.Where(g => g.DeletedUtc == null), a => a.AgentId, g => g.Id, (a, g) => new { g.Id, g.Name })
+            .Join(db.Agents.Where(g => g.DeletedUtc == null), a => a.AgentId, g => g.Id, (a, g) => g.DraftOfId ?? g.Id)
+            .Distinct()
+            .Join(db.Agents.Where(g => g.AccountId == accountId && g.DeletedUtc == null), id => id, g => g.Id, (id, g) => new { g.Id, g.Name })
             .OrderBy(u => u.Name).Select(u => new SkillUsage(u.Id, u.Name)).ToListAsync(ct);
 
     public async Task<SkillDeleteResult> DeleteAsync(Guid accountId, Guid skillId, bool removeFromAll, CancellationToken ct = default)

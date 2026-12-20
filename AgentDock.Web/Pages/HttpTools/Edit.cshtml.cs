@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using AgentDock.Core.Data;
 using AgentDock.Core.HttpTools;
 using AgentDock.Core.Mcp;
@@ -7,7 +8,7 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 
 namespace AgentDock.Web.Pages.HttpTools;
 
-public class EditModel(IHttpToolService tools, IConnectionService connections, ICurrentAccountAccessor accounts) : PageModel
+public class EditModel(IHttpToolService tools, AgentDock.Core.Data.AgentDockDbContext db, IConnectionService connections, ICurrentAccountAccessor accounts) : PageModel
 {
     public const int BlankRows = 4;
 
@@ -23,6 +24,7 @@ public class EditModel(IHttpToolService tools, IConnectionService connections, I
     public IReadOnlyList<Connection> HttpConnections { get; private set; } = [];
     public IReadOnlyList<string> Errors { get; private set; } = [];
     public HttpToolTestResult? Test { get; private set; }
+    public IReadOnlyList<string> LiveAgents { get; private set; } = [];
     [TempData] public string? Message { get; set; }
 
     public async Task<IActionResult> OnGetAsync(Guid? id, CancellationToken ct)
@@ -110,7 +112,7 @@ public class EditModel(IHttpToolService tools, IConnectionService connections, I
         if (id != null)
         {
             var t = await tools.GetAsync(accountId, id.Value, ct);
-            if (t != null) { ToolId = t.Id; Version = t.Version; }
+            if (t != null) { ToolId = t.Id; Version = t.Version; await LoadImpactAsync(accountId, id.Value, ct); }
         }
     }
 
@@ -121,7 +123,7 @@ public class EditModel(IHttpToolService tools, IConnectionService connections, I
     {
         var t = await tools.GetAsync(accountId, id, ct);
         if (t == null) return false;
-        ToolId = t.Id; Version = t.Version;
+        await LoadImpactAsync(accountId, id, ct);        ToolId = t.Id; Version = t.Version;
         UsedBy = (await tools.ListAsync(accountId, ct)).FirstOrDefault(s => s.Tool.Id == id)?.UsedByAgents ?? 0;
         if (!HttpToolRules.TryParseExecution(t.ExecutionConfigJson, out var exec)) exec = new HttpToolExecution();
         Input = HttpToolRules.ToForm(t.Name, t.DisplayName, t.Description, t.ConnectionId, t.InputSchemaJson, exec);
@@ -131,6 +133,13 @@ public class EditModel(IHttpToolService tools, IConnectionService connections, I
         if (!keepSample) SampleInput = HttpToolRules.SampleInput(t.InputSchemaJson);
         ModelState.Clear();
         return true;
+    }
+
+    private async Task LoadImpactAsync(Guid accountId, Guid id, CancellationToken ct)
+    {
+        LiveAgents = await db.Agents.AsNoTracking()
+            .Where(a => a.AccountId == accountId && a.Status == "Enabled" && a.DeletedUtc == null && (db.AgentHttpTools.Any(link => link.AgentId == a.Id && link.HttpToolId == id && link.Enabled)))
+            .OrderBy(a => a.Name).Select(a => a.Name).ToListAsync(ct);
     }
 
     private static Dictionary<string, string> ParsePairs(string? text)

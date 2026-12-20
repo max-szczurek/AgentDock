@@ -6,7 +6,7 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 
 namespace AgentDock.Web.Pages.Agents;
 
-public class PreviewModel(IAgentService agents, IVisitorSessionService sessions, ICurrentAccountAccessor accounts) : PageModel
+public class PreviewModel(IAgentService agents, AgentDraftService drafts, IVisitorSessionService sessions, ICurrentAccountAccessor accounts) : PageModel
 {
     public Guid AgentId { get; private set; }
     public string AgentName { get; private set; } = "";
@@ -19,8 +19,9 @@ public class PreviewModel(IAgentService agents, IVisitorSessionService sessions,
         var account = await accounts.GetAsync(ct);
         if (account == null) return Forbid();
         var agent = await agents.GetAsync(account.Id, id, ct);
-        if (agent == null) return NotFound();
-        AgentId = agent.Id; AgentName = agent.Name; Enabled = agent.Status == "Enabled";
+        if (agent == null || agent.DraftOfId != null) return NotFound();
+        agent = await drafts.FindAsync(account.Id, id, ct) ?? agent;
+        AgentId = id; AgentName = agent.Name; Enabled = agent.Status == "Enabled";
         var a = AppearanceSettings.FromJson(agent.AppearanceJson);
         Width = a.PanelWidth; Height = a.PanelHeight;
         return Page();
@@ -31,8 +32,9 @@ public class PreviewModel(IAgentService agents, IVisitorSessionService sessions,
         var account = await accounts.GetAsync(ct);
         if (account == null) return Forbid();
         var agent = await agents.GetAsync(account.Id, id, ct);
-        if (agent == null) return NotFound();
+        if (agent == null || agent.DraftOfId != null) return NotFound();
+        agent = await drafts.FindAsync(account.Id, id, ct) ?? agent;
         var issued = await sessions.CreateAsync(agent, "Preview", $"{Request.Scheme}://{Request.Host}", HttpContext.Connection.RemoteIpAddress?.ToString(), ct: ct);
-        return new JsonResult(new { token = issued.Token });
+        return new JsonResult(new { token = issued.Token, agentId = agent.Id });
     }
 }

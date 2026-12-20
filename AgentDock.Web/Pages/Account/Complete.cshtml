@@ -1,0 +1,34 @@
+@page
+@model CompleteModel
+@{ ViewData["Title"] = Model.NeedsPassword ? "Set your password" : "Verify your email"; }
+<div class="card auth-card">
+    @if (Model.Done)
+    {
+        <h1>Password saved</h1>
+        <p>You can now sign in with your email and password.</p>
+        <a asp-page="/Account/Login">Sign in</a>
+    }
+    else if (!Model.Valid)
+    {
+        <h1>Verification link unavailable</h1>
+        <p>This link may have expired or already been used. For Google verification, use the browser where you started.</p>
+        <a asp-page="/Account/Login">Back to sign in</a>
+    }
+    else
+    {
+        <h1>@ViewData["Title"]</h1>
+        <div asp-validation-summary="ModelOnly" class="error" role="alert"></div>
+        <form method="post" asp-page="/Account/Complete">
+            <input type="hidden" name="purpose" value="@Model.Purpose">
+            <input type="hidden" name="token" value="@Model.Token">
+            @if (Model.NeedsPassword)
+            {
+                <label for="password">New password</label>
+                <input id="password" name="password" type="password" autocomplete="new-password" aria-describedby="password-help"
+                    minlength="15" maxlength="1024" required>
+                <p id="password-help" class="muted">Use at least 15 characters.</p>
+            }
+            <button type="submit">@(Model.NeedsPassword ? "Save password" : "Verify email")</button>
+        </form>
+    }
+</div>

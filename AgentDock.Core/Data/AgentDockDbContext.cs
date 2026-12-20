@@ -8,6 +8,7 @@ namespace AgentDock.Core.Data;
 public class AgentDockDbContext(DbContextOptions<AgentDockDbContext> options)
     : IdentityDbContext<IdentityUser>(options), IDataProtectionKeyContext
 {
+    public DbSet<AccountLink> AccountLinks => Set<AccountLink>();
     public DbSet<Account> Accounts => Set<Account>();
     public DbSet<Agent> Agents => Set<Agent>();
     public DbSet<AgentAllowedOrigin> AgentAllowedOrigins => Set<AgentAllowedOrigin>();
@@ -35,6 +36,21 @@ public class AgentDockDbContext(DbContextOptions<AgentDockDbContext> options)
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
+
+        builder.Entity<IdentityUser>().HasIndex(x => x.NormalizedEmail)
+            .HasDatabaseName("EmailIndex").IsUnique().HasFilter("[NormalizedEmail] IS NOT NULL");
+        builder.Entity<AccountLink>(e =>
+        {
+            e.ToTable("AccountLink");
+            e.HasKey(x => new { x.Purpose, x.NormalizedEmail });
+            e.Property(x => x.Purpose).HasMaxLength(32);
+            e.Property(x => x.NormalizedEmail).HasMaxLength(256);
+            e.Property(x => x.Email).HasMaxLength(256);
+            e.Property(x => x.TokenDigest).HasColumnType("char(64)");
+            e.Property(x => x.Binding).HasMaxLength(450);
+            e.HasIndex(x => x.TokenDigest).IsUnique();
+            e.HasIndex(x => x.ExpiresAt);
+        });
 
         builder.Entity<Account>(e =>
         {

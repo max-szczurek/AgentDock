@@ -1,15 +1,62 @@
 @page
 @model LoginModel
 @{ ViewData["Title"] = "Sign in"; }
-<div class="card">
-    <h1>Sign in</h1>
-    @if (!string.IsNullOrEmpty(Model.ErrorMessage)) { <p class="error">@Model.ErrorMessage</p> }
-    @if (Model.GoogleEnabled)
+<div class="card auth-card">
+    @if (Model.GoogleStep == "link")
     {
-        <form method="post"><button type="submit">Sign in with Google</button></form>
+        <h1>Connect Google</h1>
+        <p>Confirm your AgentDock password once. You can then sign in with either method.</p>
+    }
+    else if (Model.GoogleStep is not null)
+    {
+        <h1>Verify your email</h1>
+        <p>We'll send a link to the email address you used with Google.</p>
     }
     else
     {
-        <p class="muted">Google sign-in isn't configured.</p>
+        <h1>Sign in</h1>
+    }
+    @if (!string.IsNullOrEmpty(Model.ErrorMessage)) { <p class="error" role="alert">@Model.ErrorMessage</p> }
+    @if (!string.IsNullOrEmpty(Model.StatusMessage)) { <p role="status">@Model.StatusMessage</p> }
+    @if (Model.GoogleStep == "link")
+    {
+        <form method="post" asp-page-handler="Link">
+            <label for="password">Existing password</label>
+            <input id="password" name="password" type="password" autocomplete="current-password" maxlength="1024" required>
+            <button type="submit">Confirm and connect</button>
+        </form>
+        <a asp-page="/Account/Email" asp-route-mode="reset">Forgot password?</a>
+    }
+    else if (Model.GoogleStep is not null)
+    {
+        <form method="post" asp-page-handler="Send">
+            <button type="submit">@(Model.StatusMessage == null ? "Send verification email" : "Send again")</button>
+        </form>
+        <a asp-page="/Account/Login">Back to sign in</a>
+    }
+    else
+    {
+        <form method="post" asp-page-handler="Password">
+            <input type="hidden" name="returnUrl" value="@Model.ReturnUrl">
+            <label for="email">Email</label>
+            <input id="email" name="email" type="email" autocomplete="username" maxlength="200" required>
+            <label for="password">Password</label>
+            <input id="password" name="password" type="password" autocomplete="current-password" maxlength="1024" required>
+            <button type="submit">Sign in</button>
+        </form>
+        @if (Model.Enrollment || Model.EmailAvailable)
+        {
+            <div class="auth-links">
+                @if (Model.Enrollment) { <a asp-page="/Account/Email">Create an account</a> }
+                @if (Model.EmailAvailable) { <a asp-page="/Account/Email" asp-route-mode="reset">Forgot password?</a> }
+            </div>
+        }
+        @if (Model.GoogleEnabled)
+        {
+            <form method="post" asp-page-handler="Google">
+                <input type="hidden" name="returnUrl" value="@Model.ReturnUrl">
+                <button type="submit" class="secondary">Continue with Google</button>
+            </form>
+        }
     }
 </div>

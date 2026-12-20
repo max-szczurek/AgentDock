@@ -65,6 +65,10 @@ Settings use flat names and can be supplied as environment variables, App Servic
 | `AGENTDOCK_KEYVAULT_KEY_ID` | For stored secrets | URL of the Key Vault key that wraps stored secrets, for example `https://<vault>.vault.azure.net/keys/<key-name>`. A versionless URL uses the current version. |
 | `AGENTDOCK_GOOGLE_CLIENT_ID` | For sign-in | Google OAuth client ID. Without it and the secret below, the sign-in page reports that Google is not configured. |
 | `AGENTDOCK_GOOGLE_CLIENT_SECRET` | For sign-in | Google OAuth client secret. |
+| `AGENTDOCK_SENDGRID_API_KEY` | For account email | SendGrid key restricted to Mail Send. Store it as a secret. |
+| `AGENTDOCK_SENDGRID_FROM_NAME` | For account email | Sender display name, such as AgentDock. |
+| `AGENTDOCK_SENDGRID_FROM_EMAIL` | For account email | Verified sender address. Authenticate the sender domain before production use. |
+| `AGENTDOCK_EMAIL_ENROLLMENT_ENABLED` | Optional | Set to `false` to pause password signup, adding passwords and linking new Google identities to existing password accounts. Existing sign-in, Google mailbox verification and password recovery continue. |
 | `AGENTDOCK_ALLOWED_EMAILS` | Outside Development | Comma-separated list of emails allowed to sign in. It is checked on every request, so removing an address locks that user out. If it is empty, everyone is denied except in the `Development` environment. |
 | `AGENTDOCK_DATAPROTECTION_KEY_ID` | No | URL of a Key Vault key that protects the Data Protection key ring at rest. The key ring is stored in SQL either way, which keeps sign-in cookies valid across restarts and instances. |
 | `AGENTDOCK_PUBLIC_BASE_URL` | Recommended | Public base URL of your deployment, used when building the embed snippet. |
@@ -87,6 +91,14 @@ Widget and AgentDock-managed hosted conversations use the private Blob container
 For host-owned history, configure storage and scanning in the host and use the [multipart turn endpoint](hosted-integrations.md#host-managed-files).
 
 ## Deployment and readiness
+
+### Validate sign-in before rollout
+
+Set a trusted HTTPS `AGENTDOCK_PUBLIC_BASE_URL` and a verified SendGrid sender. Use controlled addresses on the private beta allowlist to test password-first linking, Google-first enrollment, third-party email verification, recovery and sign-out. Test expired and used links. Confirm that each pair of sign-in methods opens the same workspace.
+
+Migration 0017 stops if existing rows share a normalized email. Review those identities and their workspace ownership before retrying. Pause enrollment if sign-in checks fail. Keep a compatible build with the secured Google callback available for rollback.
+
+The bundled password screening list uses entries of at least 15 characters from the [NCSC common password dataset](https://github.com/danielmiessler/SecLists/blob/master/Passwords/Common-Credentials/100k-most-used-passwords-NCSC.txt). It is checked locally. The list covers common passwords from the dataset.
 
 The [staging workflow](../.github/workflows/main_agentdock-staging.yml) runs on pushes to `main` that touch the Web, Core, or Tests projects or the workflow itself. It also supports manual dispatch. The deploy job targets `main`. It runs after packaging and verifies that `/health` reports the expected Git revision. Documentation-only changes do not trigger deployment.
 

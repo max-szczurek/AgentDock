@@ -1,0 +1,23 @@
+@page
+@model SecurityModel
+@{ ViewData["Title"] = "Account security"; }
+<div class="card auth-card">
+    <h1>Account security</h1>
+    <dl>
+        <dt>Google</dt>
+        <dd>@(Model.HasGoogle ? "Connected" : "Not connected")</dd>
+        <dt>Password</dt>
+        <dd>@(Model.HasPassword ? "Set" : "Not set")</dd>
+    </dl>
+    @if (!Model.HasPassword && Model.HasGoogle && Model.CanAddPassword)
+    {
+        <form method="post" asp-page="/Account/Login" asp-page-handler="Google">
+            <input type="hidden" name="intent" value="password">
+            <button type="submit">Add password</button>
+        </form>
+    }
+    @if (Model.HasPassword && Model.EmailAvailable)
+    {
+        <a asp-page="/Account/Email" asp-route-mode="reset">Reset password</a>
+    }
+</div>

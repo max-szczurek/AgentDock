@@ -1,0 +1,32 @@
+@page
+@model EmailModel
+@{ ViewData["Title"] = Model.Reset ? "Forgot password" : "Create an account"; }
+<div class="card auth-card">
+    <h1>@ViewData["Title"]</h1>
+    @if (Model.Sent)
+    {
+        <p role="status">@(Model.Reset ? "If an account exists for this email address, we'll send you instructions." : "If this address can be used, we'll send you instructions.") Check your inbox and spam folder.</p>
+    }
+    else if (Model.Available)
+    {
+        <div asp-validation-summary="ModelOnly" class="error" role="alert"></div>
+        <form method="post">
+            <input type="hidden" name="mode" value="@(Model.Reset ? "reset" : "register")">
+            <label for="email">Email</label>
+            <input id="email" name="email" type="email" autocomplete="email" maxlength="200" required>
+            <button type="submit">@(Model.Reset ? "Send instructions" : "Send verification email")</button>
+        </form>
+    }
+    else
+    {
+        <p>Email requests are currently unavailable.</p>
+    }
+    @if (!Model.Reset && Model.Available)
+    {
+        <form method="post" asp-page="/Account/Login" asp-page-handler="Google">
+            <input type="hidden" name="intent" value="password">
+            <button type="submit" class="secondary">Use Google to add a password</button>
+        </form>
+    }
+    <a asp-page="/Account/Login">Back to sign in</a>
+</div>

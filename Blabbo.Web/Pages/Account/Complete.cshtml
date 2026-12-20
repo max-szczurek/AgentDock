@@ -23,7 +23,10 @@
             <input type="hidden" name="token" value="@Model.Token">
             @if (Model.NeedsPassword)
             {
-                <label for="password">New password</label>
+                <div class="password-heading">
+                    <label for="password">New password</label>
+                    <button type="button" class="link" data-toggle-password aria-controls="password" hidden>Show password</button>
+                </div>
                 <input id="password" name="password" type="password" autocomplete="new-password" aria-describedby="password-help"
                     minlength="15" maxlength="1024" required>
                 <p id="password-help" class="muted">Use at least 15 characters.</p>

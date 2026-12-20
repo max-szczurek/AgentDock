@@ -18,6 +18,19 @@
     menu.querySelector('summary').focus();
   });
 
+  document.querySelectorAll('[data-toggle-password]').forEach(function (button) {
+    var input = document.getElementById(button.getAttribute('aria-controls'));
+    function setVisible(visible) {
+      input.type = visible ? 'text' : 'password';
+      button.textContent = visible ? 'Hide password' : 'Show password';
+    }
+    button.addEventListener('click', function () {
+      setVisible(input.type === 'password');
+    });
+    window.addEventListener('pagehide', function () { setVisible(false); });
+    button.hidden = false;
+  });
+
   document.querySelectorAll('[data-copy]').forEach(function (button) {
     button.addEventListener('click', async function () {
       var snippet = document.getElementById(button.dataset.copy);

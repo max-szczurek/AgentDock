@@ -174,3 +174,10 @@ textarea.mono { font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
     .agent-list .agent-card .actions { justify-content: start; }
     .editor-toolbar { position: static; }
 }
+
+.auth-card { max-width: 30rem; margin-inline: auto; }
+.auth-card form { display: grid; gap: .65rem; margin-block: 1rem; }
+.auth-card form button { margin-top: .25rem; }
+.auth-links { display: flex; flex-wrap: wrap; gap: .5rem 1rem; }
+.auth-card dt { font-weight: 600; }
+.auth-card dd { margin: 0 0 .8rem; }

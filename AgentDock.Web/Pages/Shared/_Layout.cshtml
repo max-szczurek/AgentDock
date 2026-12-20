@@ -39,6 +39,10 @@
             </nav>
             <div class="sidebar-account">
                 <span class="who" title="@User.Identity?.Name">@User.Identity?.Name</span>
+                @if (!User.HasClaim(System.Security.Claims.ClaimTypes.AuthenticationMethod, AgentDock.Web.Services.AccessGate.DevLoginAuthMethod))
+                {
+                    <a asp-page="/Account/Security" class="navlink">Security</a>
+                }
                 <form method="post" asp-page="/Account/Logout"><button type="submit" class="link">Sign out</button></form>
             </div>
         }

@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Security.Claims;
 using AgentDock.Core;
 using AgentDock.Core.Data;
 using AgentDock.Core.Runtime;
@@ -7,6 +8,8 @@ using AgentDock.Web.Services;
 using AgentDock.Web.Widget;
 using Azure.Extensions.AspNetCore.DataProtection.Keys;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
@@ -15,6 +18,8 @@ using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
 var config = builder.Configuration;
+// The framework's request-start event includes query strings, including emailed account tokens.
+builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
 
 var connectionString = config["AGENTDOCK_SQL_CONNECTION_STRING"]
     ?? throw new InvalidOperationException("AGENTDOCK_SQL_CONNECTION_STRING is not configured.");
@@ -27,6 +32,8 @@ builder.Services.AddRazorPages(o =>
 {
     o.Conventions.AllowAnonymousToPage("/Account/Login");
     o.Conventions.AllowAnonymousToPage("/Account/Denied");
+    o.Conventions.AllowAnonymousToPage("/Account/Email");
+    o.Conventions.AllowAnonymousToPage("/Account/Complete");
     o.Conventions.AllowAnonymousToPage("/Error");
     o.Conventions.AllowAnonymousToPage("/Dev/Login");
 });
@@ -39,16 +46,60 @@ builder.Services.AddAuthorization(o =>
 builder.Services.AddDbContext<AgentDockDbContext>(o => o.UseSqlServer(connectionString));
 builder.Services.AddSingleton(sp => new SchemaMigrator(connectionString, sp.GetRequiredService<ILogger<SchemaMigrator>>()));
 
-builder.Services.AddIdentity<IdentityUser, IdentityRole>(o => o.SignIn.RequireConfirmedAccount = false)
+builder.Services.AddIdentity<IdentityUser, IdentityRole>(o =>
+{
+    o.User.RequireUniqueEmail = true;
+    o.Password.RequiredLength = 15;
+    o.Password.RequireDigit = false;
+    o.Password.RequireLowercase = false;
+    o.Password.RequireUppercase = false;
+    o.Password.RequireNonAlphanumeric = false;
+    o.Password.RequiredUniqueChars = 1;
+})
     .AddEntityFrameworkStores<AgentDockDbContext>()
-    .AddDefaultTokenProviders();
+    .AddDefaultTokenProviders()
+    .AddPasswordValidator<BlockedPasswordValidator>();
+
+builder.Services.ConfigureExternalCookie(o => o.ExpireTimeSpan = TimeSpan.FromMinutes(20));
+builder.Services.Configure<SecurityStampValidatorOptions>(o =>
+{
+    o.ValidationInterval = TimeSpan.Zero;
+    o.OnRefreshingPrincipal = context =>
+    {
+        if (context.CurrentPrincipal?.FindFirst(ClaimTypes.AuthenticationMethod) is { } method
+            && context.NewPrincipal?.Identity is ClaimsIdentity identity)
+            identity.AddClaim(method);
+        return Task.CompletedTask;
+    };
+});
+builder.Services.AddHttpClient<IAccountEmail, SendGridAccountEmail>(client => client.Timeout = TimeSpan.FromSeconds(10));
+builder.Services.AddScoped<AccountLinks>();
+builder.Services.AddScoped<AccountCredentials>();
+builder.Services.AddSingleton<AccountEmailThrottle>();
+builder.Services.AddSingleton<AccountEmailQueue>();
+builder.Services.AddHostedService(services => services.GetRequiredService<AccountEmailQueue>());
 
 var auth = builder.Services.AddAuthentication();
 auth.AddScheme<Microsoft.AspNetCore.Authentication.AuthenticationSchemeOptions, VisitorTokenHandler>(VisitorAuth.Scheme, null);
 var googleId = config["AGENTDOCK_GOOGLE_CLIENT_ID"];
 var googleSecret = config["AGENTDOCK_GOOGLE_CLIENT_SECRET"];
 if (!string.IsNullOrWhiteSpace(googleId) && !string.IsNullOrWhiteSpace(googleSecret))
-    auth.AddGoogle(o => { o.ClientId = googleId; o.ClientSecret = googleSecret; });
+    auth.AddGoogle(o =>
+    {
+        o.ClientId = googleId;
+        o.ClientSecret = googleSecret;
+        o.ClaimActions.MapJsonKey(GoogleAccount.VerifiedClaim, "verified_email");
+        o.ClaimActions.MapJsonKey(GoogleAccount.VerifiedClaim, "email_verified");
+        o.ClaimActions.MapJsonKey(GoogleAccount.HostedDomainClaim, "hd");
+        o.Events.OnRedirectToAuthorizationEndpoint = context =>
+        {
+            var url = context.Properties.Items.ContainsKey(GoogleAccount.IntentKey)
+                ? QueryHelpers.AddQueryString(context.RedirectUri, "prompt", "select_account")
+                : context.RedirectUri;
+            context.Response.Redirect(url);
+            return Task.CompletedTask;
+        };
+    });
 
 builder.Services.ConfigureApplicationCookie(o =>
 {

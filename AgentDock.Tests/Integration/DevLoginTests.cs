@@ -1,6 +1,9 @@
 using System.Net;
 using System.Text.RegularExpressions;
+using AgentDock.Core.Security;
 using AgentDock.Tests.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace AgentDock.Tests.Integration;
 
@@ -17,7 +20,11 @@ public class DevLoginTests
             ["AGENTDOCK_DEV_LOGIN_EMAILS"] = email,
         };
         foreach (var (k, v) in extra) s[k] = v;
-        return new AppFactory("Staging", s);
+        return new AppFactory("Staging", s, services =>
+        {
+            services.RemoveAll<IKeyWrapper>();
+            services.AddSingleton<IKeyWrapper, LocalKeyWrapper>();
+        });
     }
 
     private static HttpRequestMessage Post(string email, string? headerSecret, string url = "/dev/login")

@@ -77,12 +77,12 @@ public static class WidgetEndpoints
 
         var agent = await LoadAgentAsync(db, agentId, ct);
         if (agent == null) return Results.NotFound();
-        if (agent.Status != "Enabled")
+        if (agent.Status != "Enabled" || agent.DraftOfId != null || !agent.HasPublished)
         {
             var bearer = ctx.Request.Headers.Authorization.ToString();
             var s = bearer.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
                 ? await sessions.AuthenticateAsync(bearer[7..].Trim(), ct) : null;
-            if (s == null || s.AgentId != agent.Id || s.Mode != "Preview") return Results.NotFound();
+            if (s == null || s.AgentId != agent.Id || s.AccountId != agent.AccountId || s.Mode != "Preview") return Results.NotFound();
         }
 
         var a = AppearanceSettings.FromJson(agent.AppearanceJson);

@@ -12,25 +12,42 @@
 {
     <div class="dev-banner">DEV LOGIN ACTIVE</div>
 }
-<header class="topbar">
-    <a class="brand" href="/">AgentDock</a>
-    <nav>
-        @if (User.Identity?.IsAuthenticated == true)
+@{
+    var signedIn = User.Identity?.IsAuthenticated == true;
+    var path = Context.Request.Path;
+    var links = new (string Label, string Url, string Icon)[]
+    {
+        ("Agents", "/", "▦"), ("Skills", "/Skills", "▤"), ("Connections", "/Connections", "⇄"),
+        ("HTTP tools", "/HttpTools", "⌘"), ("Hosted integrations", "/HostedIntegrations", "◇"), ("Settings", "/Settings", "⚙")
+    };
+}
+<a class="skip-link" href="#main">Skip to content</a>
+<div class="app-shell @(signedIn ? "" : "signed-out")">
+    <aside class="sidebar">
+        <a class="brand" href="/"><span class="brand-icon" aria-hidden="true">A</span> AgentDock</a>
+        @if (signedIn)
         {
-            <a href="/" class="navlink">Agents</a>
-            <a href="/Skills" class="navlink">Skills</a>
-            <a href="/Connections" class="navlink">Connections</a>
-            <a href="/HostedIntegrations" class="navlink">Hosted integrations</a>
-            <a href="/HttpTools" class="navlink">HTTP Tools</a>
-            <a href="/Settings" class="navlink">Settings</a>
-            <span class="who">@User.Identity.Name</span>
-            <form method="post" asp-page="/Account/Logout" class="inline"><button type="submit" class="link">Sign out</button></form>
+            <button type="button" class="secondary sidebar-toggle" aria-expanded="false" aria-controls="workspace-nav">Menu</button>
+            <nav aria-label="Workspace" id="workspace-nav">
+                @foreach (var (label, url, icon) in links)
+                {
+                    var active = url == "/" ? path == "/" || path.StartsWithSegments("/Agents") : path.StartsWithSegments(url);
+                    <a href="@url" aria-current="@(active ? "page" : null)" class="navlink">
+                        <span class="nav-icon" aria-hidden="true">@icon</span>@label
+                    </a>
+                }
+            </nav>
+            <div class="sidebar-account">
+                <span class="who" title="@User.Identity?.Name">@User.Identity?.Name</span>
+                <form method="post" asp-page="/Account/Logout"><button type="submit" class="link">Sign out</button></form>
+            </div>
         }
-    </nav>
-</header>
-<main class="container">
-    @RenderBody()
-</main>
+    </aside>
+    <main id="main" class="container">
+        @RenderBody()
+    </main>
+</div>
+<script src="~/js/console.js" asp-append-version="true" defer></script>
 @await RenderSectionAsync("Scripts", required: false)
 </body>
 </html>

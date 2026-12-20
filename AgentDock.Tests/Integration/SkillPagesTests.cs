@@ -105,12 +105,13 @@ public class SkillPagesTests
             var agentId = Regex.Match(editUrl, "[0-9a-f-]{36}").Value;
             var save = await WebHelpers.PostAsync(c, $"/Agents/Edit/{agentId}?handler=SaveSkills", WebHelpers.Token(edit), new()
             {
+                ["Input.ConcurrencyStamp"] = WebUtility.HtmlDecode(Regex.Match(edit, "name=\"Input.ConcurrencyStamp\"[^>]*value=\"([^\"]*)\"").Groups[1].Value),
                 ["SkillPicks[0].Id"] = ids[0], ["SkillPicks[0].Selected"] = "true", ["SkillPicks[0].Order"] = "2",
                 ["SkillPicks[1].Id"] = ids[1], ["SkillPicks[1].Selected"] = "true", ["SkillPicks[1].Order"] = "1",
             });
             Assert.AreEqual(HttpStatusCode.Redirect, save.StatusCode);
             edit = await c.GetStringAsync(editUrl);
-            StringAssert.Contains(edit, "Skills saved.");
+            StringAssert.Contains(edit, "Skills saved to draft.");
             var assembled = Regex.Match(edit, "id=\"assembled-text\"[^>]*>(.*?)</pre>", RegexOptions.Singleline).Groups[1].Value;
             Assert.IsTrue(assembled.IndexOf("Be brief.") > 0 && assembled.IndexOf("Be brief.") < assembled.IndexOf("ONE-BODY") && assembled.IndexOf("TWO-BODY") < assembled.IndexOf("ONE-BODY"), assembled);
 

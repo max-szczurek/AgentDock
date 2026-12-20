@@ -548,10 +548,13 @@ public partial class McpToolTests
         StringAssert.Contains(page, "<code>echo</code>");
         var save = await WebHelpers.PostAsync(env.Owner, $"/Agents/Tools/{env.Agent.Id}", WebHelpers.Token(page), new()
         {
+            ["Revision"] = WebHelpers.FieldValue(page, "Revision"),
             ["Rows[0].ConnectionId"] = env.Connection.Id.ToString(), ["Rows[0].Assigned"] = "true", ["Rows[0].Enabled"] = "true", ["Rows[0].Alias"] = "gh",
             ["Rows[0].Tools[0].Name"] = "echo", ["Rows[0].Tools[0].Allowed"] = "true",
         });
         Assert.AreEqual(HttpStatusCode.Redirect, save.StatusCode, await save.Content.ReadAsStringAsync());
+
+        await WebHelpers.PublishAgentDraftAsync(env.Owner, env.Agent.Id);
 
         env.Claude.Script = CallThenAnswer("gh__echo", """{"text":"hi"}""");
         var events = await TurnAsync(await env.SessionAsync(), "go");

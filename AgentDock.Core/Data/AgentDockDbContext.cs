@@ -141,6 +141,7 @@ public class AgentDockDbContext(DbContextOptions<AgentDockDbContext> options)
         {
             e.ToTable("AgentMcpTool");
             e.HasKey(x => new { x.AgentConnectionId, x.ToolName });
+            e.HasOne<AgentConnection>().WithMany().HasForeignKey(x => x.AgentConnectionId);
             e.Property(x => x.ToolName).HasMaxLength(128);
             e.Property(x => x.ApprovedSchemaHash).HasColumnType("binary(32)");
         });

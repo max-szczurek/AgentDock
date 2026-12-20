@@ -9,6 +9,8 @@
     <h1>@(Model.ToolId == null ? "New HTTP tool" : Model.Input.DisplayName) @if (Model.ToolId != null) { <span class="muted">v@(Model.Version)</span> }</h1>
     <a href="/HttpTools">Back to HTTP tools</a>
 </div>
+<partial name="_SharedResourceImpact" model="Model.LiveAgents" />
+
 @if (!string.IsNullOrEmpty(Model.Message)) { <p class="notice" id="http-tool-message">@Model.Message</p> }
 @foreach (var e in Model.Errors) { <p class="error">@e</p> }
 @if (Model.HttpConnections.Count == 0)

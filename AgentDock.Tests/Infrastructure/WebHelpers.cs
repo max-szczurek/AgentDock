@@ -37,6 +37,23 @@ public static class WebHelpers
         return m.Groups[1].Value;
     }
 
+    public static string FieldValue(string html, string field)
+    {
+        var match = Regex.Match(html, $"name=\"{Regex.Escape(field)}\"[^>]*value=\"([^\"]+)\"");
+        Assert.IsTrue(match.Success, $"Missing field: {field}");
+        return System.Net.WebUtility.HtmlDecode(match.Groups[1].Value);
+    }
+
+    public static async Task PublishAgentDraftAsync(HttpClient owner, Guid agentId)
+    {
+        var url = $"/Agents/Edit/{agentId}";
+        var editor = await owner.GetStringAsync(url);
+        using var response = await PostAsync(owner, url + "?handler=Publish", Token(editor),
+            new() { ["Input.ConcurrencyStamp"] = FieldValue(editor, "Input.ConcurrencyStamp") });
+        Assert.AreEqual(System.Net.HttpStatusCode.Redirect, response.StatusCode, await response.Content.ReadAsStringAsync());
+        StringAssert.Contains(await owner.GetStringAsync(url), "Changes published.");
+    }
+
     public static Task<HttpResponseMessage> PostAsync(HttpClient c, string url, string token, Dictionary<string, string>? fields = null)
     {
         var f = new Dictionary<string, string>(fields ?? []) { ["__RequestVerificationToken"] = token };

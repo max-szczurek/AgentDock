@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using AgentDock.Core.Services;
 using AgentDock.Web.Services;
 using Microsoft.AspNetCore.Mvc;
@@ -5,7 +6,7 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 
 namespace AgentDock.Web.Pages.Skills;
 
-public class EditModel(ISkillService skills, ICurrentAccountAccessor accounts) : PageModel
+public class EditModel(ISkillService skills, AgentDock.Core.Data.AgentDockDbContext db, ICurrentAccountAccessor accounts) : PageModel
 {
     public Guid SkillId { get; private set; }
     public string FileName { get; private set; } = "";
@@ -15,6 +16,7 @@ public class EditModel(ISkillService skills, ICurrentAccountAccessor accounts) :
     public IReadOnlyList<string> Errors { get; private set; } = [];
     public string PreviewHtml { get; private set; } = "";
     [BindProperty] public string Content { get; set; } = "";
+    public IReadOnlyList<string> LiveAgents { get; private set; } = [];
     [TempData] public string? Message { get; set; }
 
     public async Task<IActionResult> OnGetAsync(Guid id, CancellationToken ct)
@@ -67,6 +69,9 @@ public class EditModel(ISkillService skills, ICurrentAccountAccessor accounts) :
     private async Task FillAsync(Guid accountId, Guid id, string fileName, string displayName, int version, CancellationToken ct)
     {
         SkillId = id; FileName = fileName; DisplayName = displayName; Version = version;
+        LiveAgents = await db.Agents.AsNoTracking()
+            .Where(a => a.AccountId == accountId && a.Status == "Enabled" && a.DeletedUtc == null && (db.AgentSkills.Any(link => link.AgentId == a.Id && link.SkillFileId == id)))
+            .OrderBy(a => a.Name).Select(a => a.Name).ToListAsync(ct);
         UsedBy = await skills.UsedByAsync(accountId, id, ct);
         PreviewHtml = SkillMarkdown.Render(Content ?? "");
     }

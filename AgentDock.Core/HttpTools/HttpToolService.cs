@@ -40,7 +40,9 @@ public sealed class HttpToolService(AgentDockDbContext db, IConnectionService co
                           select new
                           {
                               Tool = t, ConnName = c.Name,
-                              Used = db.AgentHttpTools.Count(a => a.HttpToolId == t.Id && db.Agents.Any(g => g.Id == a.AgentId && g.DeletedUtc == null)),
+                              Used = db.AgentHttpTools.Where(a => a.HttpToolId == t.Id)
+                    .Join(db.Agents.Where(g => g.DeletedUtc == null), a => a.AgentId, g => g.Id, (a, g) => g.DraftOfId ?? g.Id)
+                    .Distinct().Count(),
                           }).ToListAsync(ct);
         return rows.Select(r => new HttpToolSummary(r.Tool, r.ConnName,
             HttpToolRules.TryParseExecution(r.Tool.ExecutionConfigJson, out var x) ? x.Method : "?", r.Used)).ToList();

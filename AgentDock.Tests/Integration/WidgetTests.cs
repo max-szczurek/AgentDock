@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using AgentDock.Core.Data;
+using AgentDock.Core.HttpTools;
 using AgentDock.Core.Models;
 using AgentDock.Core.Runtime;
 using AgentDock.Core.Services;
@@ -74,9 +75,12 @@ public class WidgetTests
             return c;
         }
 
-        public Task<HttpResponseMessage> RawSessionAsync(HttpClient c, string host, bool sameOrigin = true)
+        public Task<HttpResponseMessage> RawSessionAsync(HttpClient c, string host, bool sameOrigin = true) =>
+            RawSessionAsync(c, Agent.Id, host, sameOrigin);
+
+        public Task<HttpResponseMessage> RawSessionAsync(HttpClient c, Guid agentId, string host, bool sameOrigin = true)
         {
-            var req = new HttpRequestMessage(HttpMethod.Post, $"/api/widget/v1/agents/{Agent.Id}/sessions")
+            var req = new HttpRequestMessage(HttpMethod.Post, $"/api/widget/v1/agents/{agentId}/sessions")
             { Content = JsonContent.Create(new { hostOrigin = host }) };
             if (sameOrigin) req.Headers.Add("Sec-Fetch-Site", "same-origin");
             return c.SendAsync(req);
@@ -452,6 +456,106 @@ public class WidgetTests
         var conv = await NewConversationAsync(v);
         var events = await ReadAllAsync(await TurnAsync(v, conv, "hello"));
         Assert.IsTrue(events.Any(e => e.Name == "text.delta"));
+    }
+
+    [TestMethod]
+    public async Task DraftPreviewStreamsPrivateInstructionsUntilPublish()
+    {
+        await using var env = await Env.StartAsync();
+        var agentId = env.Agent.Id;
+        var editUrl = $"/Agents/Edit/{agentId}";
+        var editor = await env.Owner.GetStringAsync(editUrl);
+        var live = await env.SessionAsync();
+        var removedOrigin = await env.SessionAsync("http://localhost:3000");
+        var liveConversation = await NewConversationAsync(live);
+
+        const string privatePrompt = "Ask for the customer’s order number before answering.";
+        var form = AgentPagesTests.Form("Widget bot", Host);
+        form["Input.SystemPrompt"] = privatePrompt;
+        form["Input.ConcurrencyStamp"] = AgentPagesTests.Revision(editor);
+        var saved = await WebHelpers.PostAsync(env.Owner, editUrl, WebHelpers.Token(editor), form);
+        Assert.AreEqual(HttpStatusCode.Redirect, saved.StatusCode, await saved.Content.ReadAsStringAsync());
+
+        const string skillText = "Always read the shipping policy.";
+        Guid skillId;
+        Guid toolId;
+        using (var scope = env.Factory.Services.CreateScope())
+        {
+            var skills = scope.ServiceProvider.GetRequiredService<ISkillService>();
+            var skill = (await skills.UploadAsync(env.AccountId, [new("shipping.md", System.Text.Encoding.UTF8.GetBytes(skillText))])).Single();
+            Assert.IsTrue(skill.Success, skill.Error);
+            skillId = skill.Id!.Value;
+
+            var db = scope.ServiceProvider.GetRequiredService<AgentDockDbContext>();
+            var connection = new Connection
+            {
+                AccountId = env.AccountId, Kind = "Http", Name = "Order API", BaseUrl = "https://orders.example.test/"
+            };
+            db.Connections.Add(connection);
+            await db.SaveChangesAsync();
+            var input = new HttpToolInput
+            {
+                Name = "status", DisplayName = "Order status", Description = "Inspect order status.",
+                Method = "GET", ConnectionId = connection.Id, UrlTemplate = "/status"
+            };
+            var tool = await scope.ServiceProvider.GetRequiredService<IHttpToolService>()
+                .SaveAsync(env.AccountId, null, HttpToolRules.FromForm(input));
+            Assert.IsTrue(tool.Success, string.Join(", ", tool.Errors));
+            toolId = tool.Tool!.Id;
+        }
+
+        editor = await env.Owner.GetStringAsync(editUrl);
+        var assignedSkill = await WebHelpers.PostAsync(env.Owner, editUrl + "?handler=SaveSkills", WebHelpers.Token(editor), new()
+        {
+            ["Input.ConcurrencyStamp"] = AgentPagesTests.Revision(editor), ["SkillPicks[0].Id"] = skillId.ToString(),
+            ["SkillPicks[0].Selected"] = "true", ["SkillPicks[0].Order"] = "1"
+        });
+        Assert.AreEqual(HttpStatusCode.Redirect, assignedSkill.StatusCode);
+
+        var toolsUrl = $"/Agents/Tools/{agentId}";
+        var toolsPage = await env.Owner.GetStringAsync(toolsUrl);
+        var assignedTool = await WebHelpers.PostAsync(env.Owner, toolsUrl, WebHelpers.Token(toolsPage), new()
+        {
+            ["Revision"] = WebHelpers.FieldValue(toolsPage, "Revision"),
+            ["HttpRows[0].HttpToolId"] = toolId.ToString(), ["HttpRows[0].Assigned"] = "true",
+            ["HttpRows[0].Enabled"] = "true", ["HttpRows[0].Confirm"] = "true"
+        });
+        Assert.AreEqual(HttpStatusCode.Redirect, assignedTool.StatusCode);
+
+        var previewUrl = $"/Agents/Preview/{agentId}";
+        var previewPage = await env.Owner.GetStringAsync(previewUrl);
+        var minted = await WebHelpers.PostAsync(env.Owner, previewUrl + "?handler=Session", WebHelpers.Token(previewPage));
+        Assert.AreEqual(HttpStatusCode.OK, minted.StatusCode);
+        var previewSession = (await minted.Content.ReadFromJsonAsync<JsonObject>())!;
+        var draftId = previewSession["agentId"]!.GetValue<Guid>();
+        Assert.AreNotEqual(agentId, draftId);
+        using var preview = env.Visitor();
+        preview.DefaultRequestHeaders.Authorization = new("Bearer", previewSession["token"]!.GetValue<string>());
+        var previewConversation = await NewConversationAsync(preview);
+
+        await ExpectPromptAsync(live, liveConversation, "Be brief.", false);
+        await ExpectPromptAsync(preview, previewConversation, privatePrompt, true);
+        Assert.AreEqual(HttpStatusCode.NotFound, (await env.RawSessionAsync(env.Visitor(), draftId, Host)).StatusCode);
+
+        await WebHelpers.PublishAgentDraftAsync(env.Owner, agentId);
+
+        await ExpectPromptAsync(live, liveConversation, privatePrompt, true);
+        Assert.HasCount(4, await MessageTextsAsync(live, liveConversation));
+        Assert.AreEqual(HttpStatusCode.Unauthorized, (await TurnAsync(removedOrigin, Guid.NewGuid(), "hello")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, (await TurnAsync(preview, previewConversation, "hello")).StatusCode);
+
+        async Task ExpectPromptAsync(HttpClient client, Guid conversation, string expected, bool hasAssignments)
+        {
+            using var response = await TurnAsync(client, conversation, "Where is my order?");
+            var events = await ReadAllAsync(response);
+            Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+            Assert.IsTrue(events.Any(e => e.Name == "text.delta"), string.Join(", ", events.Select(e => e.Name)));
+            var request = env.Claude.Requests.Last();
+            var prompt = string.Join("\n", request.System.Select(b => b["text"]!.GetValue<string>()));
+            StringAssert.Contains(prompt, expected);
+            Assert.AreEqual(hasAssignments, prompt.Contains(skillText));
+            Assert.AreEqual(hasAssignments, request.Tools?.Any(tool => tool["name"]?.GetValue<string>() == "http__status") == true);
+        }
     }
 
     private static async IAsyncEnumerable<JsonObject> SearchStream(string stopReason = "end_turn", string url = "https://example.com/a", bool failed = false)

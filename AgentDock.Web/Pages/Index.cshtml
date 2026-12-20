@@ -1,51 +1,67 @@
 @page
 @model IndexModel
 @{ ViewData["Title"] = "Agents"; }
-<div class="row-between">
-    <h1>Agents</h1>
-    <a class="btn" href="/Agents/Edit" id="new-agent">New agent</a>
-</div>
-@if (!string.IsNullOrEmpty(Model.Message)) { <p class="notice">@Model.Message</p> }
-
+<header class="page-heading row-between">
+    <div><h1>Agents</h1><p class="muted">Build, test and publish agents for your applications.</p></div>
+    <a class="btn" href="/Agents/Edit" id="new-agent">+ New agent</a>
+</header>
+@if (!string.IsNullOrEmpty(Model.Message)) { <p class="notice" role="status">@Model.Message</p> }
+@if (!Model.HasKey)
+{
+    <p class="callout"><strong>Connect Anthropic to test your agents.</strong> <a href="/Settings">Add an API key</a></p>
+}
 @if (Model.Agents.Count == 0)
 {
-    <div class="card wide" id="empty-state">
-        <h2>Get started</h2>
-        <ol class="checklist">
-            <li class="@(Model.HasKey ? "done" : "")">Add your Anthropic API key in <a href="/Settings">Settings</a>.</li>
-            <li>Create an agent and write its instructions.</li>
-            <li>Add the sites allowed to embed it, then copy the embed snippet.</li>
-        </ol>
-    </div>
+    <section class="card wide empty-state" id="empty-state">
+        <span class="brand-icon" aria-hidden="true">A</span>
+        <h2>Create your first agent</h2>
+        <p class="muted">Give it a purpose and test a private draft before publishing.</p>
+        <a class="btn" href="/Agents/Edit">Create agent</a>
+    </section>
 }
 else
 {
-    @if (!Model.HasKey) { <p class="error">No Anthropic API key yet. Add one in <a href="/Settings">Settings</a> before agents can answer.</p> }
-    <div class="grid">
+    <div class="dashboard-toolbar row-between">
+        <p class="muted">@Model.Agents.Count @(Model.Agents.Count == 1 ? "agent" : "agents")</p>
+        <form method="post" asp-page-handler="View" class="view-toggle" aria-label="Dashboard view">
+            <button name="list" value="false" aria-pressed="@((!Model.PreferList).ToString().ToLowerInvariant())">▦ Cards</button>
+            <button name="list" value="true" aria-pressed="@(Model.PreferList.ToString().ToLowerInvariant())">☰ List</button>
+        </form>
+    </div>
+    <div class="agent-collection @(Model.PreferList ? "agent-list" : "grid")">
     @foreach (var a in Model.Agents)
     {
-        <div class="card agent-card" data-agent-id="@a.Id">
-            <div class="row-between">
-                <h3><a href="/Agents/Edit/@a.Id">@a.Name</a></h3>
-                <span class="badge @(a.Status == "Enabled" ? "ok" : "")">@a.Status</span>
+        var live = a.Status == "Enabled";
+        var changed = Model.DraftIds.Contains(a.Id);
+        var state = live ? (changed ? "Live with changes" : "Live") : a.HasPublished ? (changed ? "Disabled with changes" : "Disabled") : "Draft";
+        <article class="card agent-card" data-agent-id="@a.Id">
+            <div class="agent-card-state"><span class="agent-icon" aria-hidden="true">@(string.IsNullOrWhiteSpace(a.Name) ? "A" : a.Name[..1].ToUpperInvariant())</span>
+                <span class="badge @(live ? "ok" : "") @(!a.HasPublished || changed ? "warn" : "")">@state</span>
             </div>
-            <p class="muted">@(string.IsNullOrEmpty(a.Description) ? "No description" : a.Description)</p>
-            <p class="muted">Model: @a.DefaultModelFamily &middot; Origins: @a.Origins.Count &middot; Updated @a.UpdatedUtc.ToString("yyyy-MM-dd HH:mm") UTC</p>
+            <div class="agent-card-name">
+                <h2><a href="/Agents/Edit/@a.Id">@a.Name</a></h2>
+                @if (!string.IsNullOrEmpty(a.Description)) { <p class="muted agent-description">@a.Description</p> }
+            </div>
+            <p class="muted agent-meta"><span class="model-name">@a.DefaultModelFamily</span> · @a.Origins.Count @(a.Origins.Count == 1 ? "site" : "sites") · <time datetime="@a.UpdatedUtc.ToString("O")" title="@a.UpdatedUtc.ToString("u")">@a.UpdatedUtc.ToString("MMM d, yyyy")</time></p>
             <div class="actions">
-                <a href="/Agents/Edit/@a.Id">Edit</a>
-                <a href="/Agents/Preview/@a.Id">Preview</a>
-                <a href="/Agents/Tools/@a.Id">Tools</a>
-                <a href="/Agents/Transcripts/@a.Id">Transcripts</a>
-                <a href="/Agents/Embed/@a.Id">Embed</a>
-                <form method="post" asp-page-handler="Duplicate" asp-route-id="@a.Id" class="inline"><button class="link" type="submit">Duplicate</button></form>
-                <form method="post" asp-page-handler="Toggle" asp-route-id="@a.Id" asp-route-enable="@(a.Status != "Enabled")" class="inline">
-                    <button class="link" type="submit">@(a.Status == "Enabled" ? "Disable" : "Enable")</button>
-                </form>
-                <form method="post" asp-page-handler="Delete" asp-route-id="@a.Id" class="inline" onsubmit="return confirm('Delete this agent?');">
-                    <button class="link danger" type="submit">Delete</button>
-                </form>
+                <a class="btn secondary" href="/Agents/Edit/@a.Id">Edit</a>
+                <a class="quiet-action" href="/Agents/Edit/@a.Id?preview=open">Preview</a>
+                <details class="action-menu">
+                    <summary aria-label="More actions for @a.Name">•••</summary>
+                    <div class="action-dropdown">
+                        <a href="/Agents/Tools/@a.Id">Tools</a>
+                        <a href="/Agents/Transcripts/@a.Id">Transcripts</a>
+                        <a href="/Agents/Embed/@a.Id">Embed</a>
+                        <form method="post" asp-page-handler="Duplicate" asp-route-id="@a.Id"><button class="link" type="submit">Duplicate</button></form>
+                        @if (a.HasPublished)
+                        {
+                            <form method="post" asp-page-handler="Toggle" asp-route-id="@a.Id" asp-route-enable="@(!live)"><button class="link" type="submit">@(live ? "Disable" : "Enable")</button></form>
+                        }
+                        <form method="post" asp-page-handler="Delete" asp-route-id="@a.Id" data-confirm="Delete this agent?"><button class="link danger" type="submit">Delete</button></form>
+                    </div>
+                </details>
             </div>
-        </div>
+        </article>
     }
     </div>
 }

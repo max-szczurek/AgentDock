@@ -65,7 +65,7 @@ public sealed class HostedIntegrationService(AgentDockDbContext db, IConnectionS
         if (toolNames.Length > 100 || toolNames.Any(t => (t.StartsWith("write:", StringComparison.Ordinal) ? t[6..] : t)
             is { Length: < 1 or > 128 } || t.Any(char.IsControl)))
             errors.Add("Enter up to 100 MCP tool names of up to 128 characters each.");
-        if (existing is null && !await db.Agents.AnyAsync(a => a.Id == agentId && a.AccountId == account && a.DeletedUtc == null, ct))
+        if (existing is null && !await db.Agents.AnyAsync(a => a.Id == agentId && a.AccountId == account && a.DeletedUtc == null && a.DraftOfId == null, ct))
             errors.Add("Select one of your agents.");
         if (input.ConnectionId is Guid connectionId)
         {

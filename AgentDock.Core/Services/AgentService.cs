@@ -66,12 +66,12 @@ public sealed partial class AgentService(AgentDockDbContext db, TimeProvider tim
 
     public async Task<IReadOnlyList<Agent>> ListAsync(Guid accountId, CancellationToken ct = default) =>
         await db.Agents.AsNoTracking().Include(a => a.Origins)
-            .Where(a => a.AccountId == accountId && a.DeletedUtc == null)
+            .Where(a => a.AccountId == accountId && a.DeletedUtc == null && a.DraftOfId == null)
             .OrderByDescending(a => a.UpdatedUtc).ToListAsync(ct);
 
     public Task<Agent?> GetAsync(Guid accountId, Guid agentId, CancellationToken ct = default) =>
-        db.Agents.Include(a => a.Origins)
-            .FirstOrDefaultAsync(a => a.Id == agentId && a.AccountId == accountId && a.DeletedUtc == null, ct);
+        db.Agents.AsNoTracking().Include(a => a.Origins)
+            .FirstOrDefaultAsync(a => a.Id == agentId && a.AccountId == accountId && a.DeletedUtc == null && a.DraftOfId == null, ct);
 
     public async Task<AgentResult> CreateAsync(Guid accountId, AgentInput input, CancellationToken ct = default)
     {
@@ -88,7 +88,8 @@ public sealed partial class AgentService(AgentDockDbContext db, TimeProvider tim
 
     public async Task<AgentResult> UpdateAsync(Guid accountId, Guid agentId, AgentInput input, CancellationToken ct = default)
     {
-        var agent = await GetAsync(accountId, agentId, ct);
+        var agent = await db.Agents.Include(a => a.Origins)
+            .FirstOrDefaultAsync(a => a.Id == agentId && a.AccountId == accountId && a.DeletedUtc == null, ct);
         if (agent == null) return AgentResult.Fail("Agent not found.");
         var errors = Validate(input, out var origins, out var allowed);
         if (errors.Count == 0)
@@ -127,7 +128,7 @@ public sealed partial class AgentService(AgentDockDbContext db, TimeProvider tim
     public async Task<Agent?> DuplicateAsync(Guid accountId, Guid agentId, CancellationToken ct = default)
     {
         var src = await db.Agents.AsNoTracking().Include(a => a.Origins)
-            .FirstOrDefaultAsync(a => a.Id == agentId && a.AccountId == accountId && a.DeletedUtc == null, ct);
+            .FirstOrDefaultAsync(a => a.Id == agentId && a.AccountId == accountId && a.DeletedUtc == null && a.DraftOfId == null, ct);
         if (src == null) return null;
 
         var name = "Copy of " + src.Name;
@@ -164,22 +165,30 @@ public sealed partial class AgentService(AgentDockDbContext db, TimeProvider tim
 
     public async Task<bool> SetEnabledAsync(Guid accountId, Guid agentId, bool enabled, CancellationToken ct = default)
     {
-        var a = await db.Agents.FirstOrDefaultAsync(x => x.Id == agentId && x.AccountId == accountId && x.DeletedUtc == null, ct);
-        if (a == null) return false;
-        a.Status = enabled ? "Enabled" : "Disabled";
-        a.UpdatedUtc = time.GetUtcNow().UtcDateTime;
-        await db.SaveChangesAsync(ct);
-        return true;
+        var now = time.GetUtcNow().UtcDateTime;
+        var status = enabled ? "Enabled" : "Disabled";
+        return await db.Agents.Where(a => a.Id == agentId && a.AccountId == accountId
+                && a.DeletedUtc == null && a.DraftOfId == null && (!enabled || a.HasPublished))
+            .ExecuteUpdateAsync(update => update.SetProperty(a => a.Status, status)
+                .SetProperty(a => a.UpdatedUtc, now), ct) == 1;
     }
 
     public async Task<bool> DeleteAsync(Guid accountId, Guid agentId, CancellationToken ct = default)
     {
-        var a = await db.Agents.FirstOrDefaultAsync(x => x.Id == agentId && x.AccountId == accountId && x.DeletedUtc == null, ct);
-        if (a == null) return false;
-        a.DeletedUtc = time.GetUtcNow().UtcDateTime;
-        a.Status = "Disabled";
-        a.UpdatedUtc = a.DeletedUtc.Value;
-        await db.SaveChangesAsync(ct);
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        var now = time.GetUtcNow().UtcDateTime;
+        var deleted = await db.Agents.Where(a => a.Id == agentId && a.AccountId == accountId
+                && a.DeletedUtc == null && a.DraftOfId == null)
+            .ExecuteUpdateAsync(update => update.SetProperty(a => a.Status, "Disabled")
+                .SetProperty(a => a.DeletedUtc, now).SetProperty(a => a.UpdatedUtc, now), ct);
+        if (deleted == 0) return false;
+
+        await db.Agents.Where(a => a.DraftOfId == agentId && a.AccountId == accountId && a.DeletedUtc == null)
+            .ExecuteUpdateAsync(update => update.SetProperty(a => a.DeletedUtc, now), ct);
+        await db.VisitorSessions.Where(s => s.AccountId == accountId && s.RevokedUtc == null
+                && (s.AgentId == agentId || db.Agents.Any(a => a.Id == s.AgentId && a.DraftOfId == agentId)))
+            .ExecuteUpdateAsync(update => update.SetProperty(s => s.RevokedUtc, now), ct);
+        await transaction.CommitAsync(ct);
         return true;
     }
 

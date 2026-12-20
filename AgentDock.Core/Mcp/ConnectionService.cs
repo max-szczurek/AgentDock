@@ -91,7 +91,9 @@ public sealed class ConnectionService(AgentDockDbContext db, ISecretStore secret
                 Conn = c,
                 Hint = db.Secrets.Where(s => s.Id == c.SecretId).Select(s => s.Hint).FirstOrDefault(),
                 Tools = c.Kind == "Http" ? db.HttpTools.Count(t => t.ConnectionId == c.Id && t.DeletedUtc == null) : db.McpToolSnapshots.Count(t => t.ConnectionId == c.Id && t.IsPresent),
-                Used = db.AgentConnections.Count(a => a.ConnectionId == c.Id && db.Agents.Any(g => g.Id == a.AgentId && g.DeletedUtc == null)),
+                Used = db.AgentConnections.Where(a => a.ConnectionId == c.Id)
+                    .Join(db.Agents.Where(g => g.DeletedUtc == null), a => a.AgentId, g => g.Id, (a, g) => g.DraftOfId ?? g.Id)
+                    .Distinct().Count(),
             }).ToListAsync(ct);
         return rows.Select(r => new ConnectionSummary(r.Conn, r.Hint, r.Tools, r.Used)).ToList();
     }

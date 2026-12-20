@@ -7,6 +7,7 @@ namespace AgentDock.Web.Pages.Settings;
 
 public class IndexModel(IAnthropicCredentialService credentials, ICurrentAccountAccessor accounts) : PageModel
 {
+    [BindProperty(SupportsGet = true)] public Guid? DraftAgentId { get; set; }
     public CredentialView? Credential { get; private set; }
     public CatalogView? Catalog { get; private set; }
     [TempData] public string? Message { get; set; }
@@ -26,7 +27,7 @@ public class IndexModel(IAnthropicCredentialService credentials, ICurrentAccount
         if (account == null) return Forbid();
         var result = await credentials.SaveKeyAsync(account.Id, apiKey ?? "", ct);
         if (result.Success) Message = "Key saved."; else Error = result.Error;
-        return RedirectToPage();
+        return RedirectToPage(new { draftAgentId = DraftAgentId });
     }
 
     public async Task<IActionResult> OnPostRemoveAsync(CancellationToken ct)
@@ -35,7 +36,7 @@ public class IndexModel(IAnthropicCredentialService credentials, ICurrentAccount
         if (account == null) return Forbid();
         await credentials.RemoveAsync(account.Id, ct);
         Message = "Key removed.";
-        return RedirectToPage();
+        return RedirectToPage(new { draftAgentId = DraftAgentId });
     }
 
     public async Task<IActionResult> OnPostRefreshAsync(CancellationToken ct)
@@ -44,7 +45,7 @@ public class IndexModel(IAnthropicCredentialService credentials, ICurrentAccount
         if (account == null) return Forbid();
         await credentials.GetCatalogAsync(account.Id, forceRefresh: true, ct);
         Message = "Models refreshed.";
-        return RedirectToPage();
+        return RedirectToPage(new { draftAgentId = DraftAgentId });
     }
 
     private async Task LoadAsync(Guid accountId, bool refresh, CancellationToken ct)

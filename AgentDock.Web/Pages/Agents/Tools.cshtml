@@ -13,6 +13,7 @@ When the agent wants to use a tool that requires confirmation, the visitor sees 
 @foreach (var e in Model.Errors) { <p class="error">@e</p> }
 @if (Model.Items.Count == 0 && Model.HttpItems.Count == 0) { <p class="muted" id="no-connections">No connections or HTTP tools yet. <a href="/Connections/Edit">Create a connection</a> or an <a href="/HttpTools/Edit">HTTP tool</a>.</p> }
 <form method="post" id="tools-form">
+<input type="hidden" name="Revision" value="@Model.Revision" />
 @for (var i = 0; i < Model.Items.Count; i++)
 {
     var c = Model.Items[i];
@@ -73,5 +74,5 @@ When the agent wants to use a tool that requires confirmation, the visitor sees 
         </table>
     </div>
 }
-@if (Model.Items.Count > 0 || Model.HttpItems.Count > 0) { <button type="submit" id="save-tools">Save tools</button> }
+@if (Model.Items.Count > 0 || Model.HttpItems.Count > 0) { <button type="submit" id="save-tools">Save tools to draft</button> }
 </form>

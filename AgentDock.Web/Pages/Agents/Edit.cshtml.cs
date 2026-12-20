@@ -8,7 +8,7 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 
 namespace AgentDock.Web.Pages.Agents;
 
-public class EditModel(IAgentService agents, IAnthropicCredentialService credentials, ICurrentAccountAccessor accounts, IWebSearchProbe searchProbe, ISkillService skillService) : PageModel
+public class EditModel(IAgentService agents, AgentDraftService drafts, IAnthropicCredentialService credentials, ICurrentAccountAccessor accounts, IWebSearchProbe searchProbe, ISkillService skillService) : PageModel
 {
     public class Form
     {
@@ -68,6 +68,9 @@ public class EditModel(IAgentService agents, IAnthropicCredentialService credent
     public int PromptChars { get; private set; }
     public int SkillChars { get; private set; }
     public IReadOnlyList<string> SkillErrors { get; private set; } = [];
+    public bool HasDraft { get; private set; }
+    public bool IsLive { get; private set; }
+    public bool HasKey { get; private set; }
     public Guid? AgentId { get; private set; }
     public IReadOnlyList<string> Errors { get; private set; } = [];
     public CatalogView? Catalog { get; private set; }
@@ -83,8 +86,8 @@ public class EditModel(IAgentService agents, IAnthropicCredentialService credent
         if (id != null)
         {
             var agent = await agents.GetAsync(account.Id, id.Value, ct);
-            if (agent == null) return NotFound();
-            Input = FromInput(AgentService.ToInput(agent), agent.ConcurrencyStamp);
+            if (agent == null || agent.DraftOfId != null) return NotFound();
+            await LoadDraftAsync(agent, ct);
         }
         else
         {
@@ -99,13 +102,14 @@ public class EditModel(IAgentService agents, IAnthropicCredentialService credent
     {
         var account = await accounts.GetAsync(ct);
         if (account == null) return Forbid();
-        if (await agents.GetAsync(account.Id, id, ct) == null) return NotFound();
-        var ordered = SkillPicks.Where(p => p.Selected).OrderBy(p => p.Order).Select(p => p.Id).ToList();
-        var errors = await skillService.SetForAgentAsync(account.Id, id, ordered, ct);
-        if (errors.Count == 0) { Message = "Skills saved."; return RedirectToPage(new { id }); }
-        AgentId = id;
         var agent = await agents.GetAsync(account.Id, id, ct);
-        Input = FromInput(AgentService.ToInput(agent!), agent!.ConcurrencyStamp);
+        if (agent == null || agent.DraftOfId != null) return NotFound();
+        var ordered = SkillPicks.Where(p => p.Selected).OrderBy(p => p.Order).Select(p => p.Id).ToList();
+        var errors = await drafts.SaveAssignmentsAsync(account.Id, id, ToInput(Input).ConcurrencyStamp,
+            draftId => skillService.SetForAgentAsync(account.Id, draftId, ordered, ct), ct);
+        if (errors.Count == 0) { Message = "Skills saved to draft."; return RedirectToPage(new { id, section = "skills" }); }
+        AgentId = id;
+        await LoadDraftAsync(agent, ct);
         await LoadCatalogAsync(account.Id, ct);
         await LoadSkillsAsync(account.Id, id, ct);
         SkillErrors = errors;
@@ -118,25 +122,51 @@ public class EditModel(IAgentService agents, IAnthropicCredentialService credent
         if (account == null) return Forbid();
         AgentId = id;
 
+        if (id != null && await agents.GetAsync(account.Id, id.Value, ct) is not { DraftOfId: null })
+            return NotFound();
+
         var input = ToInput(Input);
         AgentResult result;
-        if (id == null) result = await agents.CreateAsync(account.Id, input, ct);
+        if (ModelState.Values.Any(v => v.Errors.Any(e => e.Exception != null)))
+            result = AgentResult.Fail("Check the settings and correct any invalid values.");
+        else if (id == null)
+            result = await drafts.CreateAsync(account.Id, input, ct);
         else
-        {
-            if (await agents.GetAsync(account.Id, id.Value, ct) == null) return NotFound();
-            result = await agents.UpdateAsync(account.Id, id.Value, input, ct);
-        }
+            result = await drafts.SaveAsync(account.Id, id.Value, input, ct);
 
         if (result.Success)
         {
-            Message = "Saved.";
-            return RedirectToPage(new { id = result.Agent!.Id });
+            Message = "Draft saved.";
+            return RedirectToPage(new { id = result.Agent!.Id, preview = id == null ? "open" : Request.Form["preview"].ToString(), section = Request.Form["section"].ToString() });
         }
 
+        if (id != null && await agents.GetAsync(account.Id, id.Value, ct) is { DraftOfId: null } root)
+        {
+            HasDraft = !root.HasPublished || await drafts.FindAsync(account.Id, root.Id, ct) != null;
+            IsLive = root.Status == "Enabled";
+        }
         Errors = result.Errors;
         await LoadCatalogAsync(account.Id, ct);
         await LoadSkillsAsync(account.Id, id, ct);
         return Page();
+    }
+
+    public async Task<IActionResult> OnPostPublishAsync(Guid id, CancellationToken ct)
+    {
+        var account = await accounts.GetAsync(ct);
+        if (account == null) return Forbid();
+        var result = await drafts.PublishAsync(account.Id, id, ToInput(Input).ConcurrencyStamp, ct);
+        Message = result.Success ? "Changes published." : string.Join(" ", result.Errors);
+        return RedirectToPage(new { id });
+    }
+
+    private async Task LoadDraftAsync(Agent root, CancellationToken ct)
+    {
+        var draft = await drafts.FindAsync(root.AccountId, root.Id, ct);
+        var working = draft ?? root;
+        HasDraft = draft != null || !root.HasPublished;
+        IsLive = root.Status == "Enabled";
+        Input = FromInput(AgentService.ToInput(working), working.ConcurrencyStamp);
     }
 
     public async Task<IActionResult> OnPostTestSearchAsync(Guid id, CancellationToken ct)
@@ -154,9 +184,9 @@ public class EditModel(IAgentService agents, IAnthropicCredentialService credent
     {
         AllSkills = await skillService.ListAsync(accountId, ct);
         if (agentId == null) return;
-        var assigned = await skillService.ForAgentAsync(accountId, agentId.Value, ct);
+        var agent = await drafts.FindAsync(accountId, agentId.Value, ct) ?? await agents.GetAsync(accountId, agentId.Value, ct);
+        var assigned = await skillService.ForAgentAsync(accountId, agent?.Id ?? agentId.Value, ct);
         AssignedSkillIds = assigned.Select(a => a.Id).ToList();
-        var agent = await agents.GetAsync(accountId, agentId.Value, ct);
         var prompt = agent?.SystemPrompt ?? "";
         PromptChars = prompt.Length;
         SkillChars = assigned.Sum(a => a.Content.Length);
@@ -166,6 +196,7 @@ public class EditModel(IAgentService agents, IAnthropicCredentialService credent
 
     private async Task LoadCatalogAsync(Guid accountId, CancellationToken ct)
     {
+        HasKey = await credentials.HasActiveKeyAsync(accountId, ct);
         try { Catalog = await credentials.GetCatalogAsync(accountId, false, ct); }
         catch { Catalog = null; }
     }

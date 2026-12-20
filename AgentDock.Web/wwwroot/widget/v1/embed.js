@@ -286,12 +286,23 @@
     if (following) els.msgs.scrollTop = els.msgs.scrollHeight;
   }
 
+  function panelText(background) {
+    if (!/^#[0-9a-f]{6}$/i.test(background)) return '#111827';
+    var values = background.slice(1).match(/../g).map(function (hex) {
+      var component = parseInt(hex, 16) / 255;
+      return component <= 0.04045 ? component / 12.92 : Math.pow((component + 0.055) / 1.055, 2.4);
+    });
+    var luminance = values[0] * 0.2126 + values[1] * 0.7152 + values[2] * 0.0722;
+    return luminance < 0.179 ? '#ffffff' : '#000000';
+  }
+
   function buildUi(cfg) {
     var a = cfg.appearance;
     var root = document.documentElement.style;
     root.setProperty('--primary', a.primaryColor);
     root.setProperty('--on-primary', a.textOnPrimary);
     root.setProperty('--bg', a.panelBackground);
+    root.setProperty('--fg', panelText(a.panelBackground));
     document.title = a.title;
 
     var hd = el('div', 'hd');

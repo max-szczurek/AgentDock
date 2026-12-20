@@ -23,6 +23,14 @@ The app listens on `https://localhost:7294` and `http://localhost:5294`. In `Dev
 
 Once signed in, add an Anthropic API key under **Settings**, create an agent, choose a model, and send a message in **Preview**. Verify the reply before adding tools. The preview uses the owner's Anthropic account.
 
+## Roll out draft and publish
+
+Migration `0016_agent_drafts` adds private draft storage and keeps existing agent IDs and enablement. Existing embeds and hosted integrations continue to read the published agent record.
+
+Rehearse the migration on a copy of the database and check an existing embed and a hosted integration. Before releasing to a shared database, drain old console instances so no earlier version can save agent changes directly. Verify that a draft opens in preview and that a public client keeps using the published configuration until publication.
+
+For rollback, pause console writes and keep the additive schema. Retain draft data and serve the last published configuration. Do not reopen console writes on a build that predates draft isolation.
+
 ## Tests
 
 ```bash

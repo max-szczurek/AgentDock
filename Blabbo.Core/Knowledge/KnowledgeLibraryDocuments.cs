@@ -10,8 +10,49 @@ public sealed partial class KnowledgeLibraries
     public async Task UploadDocumentAsync(Guid accountId, Guid libraryId, Guid? replaces, string fileName,
         Stream content, bool permission, CancellationToken ct)
     {
+        var (library, source) = await DocumentTargetAsync(accountId, libraryId, replaces, permission, ct);
+        if (source.PublicDocumentUrl is not null || source.IsPastedText)
+            throw new KeyNotFoundException();
+        var upload = await KnowledgeDocuments.ReadAsync(fileName, content, options.DocumentScannerPath, ct);
+        await StoreDocumentAsync(library, source, upload, replaces is null, ct);
+    }
+
+    public async Task ImportPublicDocumentAsync(Guid accountId, Guid libraryId, Guid? sourceId, string? url,
+        bool permission, CancellationToken ct)
+    {
+        var (library, source) = await DocumentTargetAsync(accountId, libraryId, sourceId, permission, ct);
+        if (sourceId != null && source.PublicDocumentUrl is null) throw new KeyNotFoundException();
+        var link = KnowledgeWebsite.ParsePublicUrl(source.PublicDocumentUrl ?? url)
+            ?? throw new KnowledgeInputException("Enter a public HTTPS document link without a query or fragment.");
+        if (sourceId is null && library.Sources.Any(s => s.PublicDocumentUrl == link.AbsoluteUri))
+            throw new KnowledgeInputException("This document link is already in the library. Refresh the existing source.");
+        var document = await PublicSources.ReadDocumentAsync(link, options.DocumentScannerPath, ct);
+        source.PublicDocumentUrl = link.AbsoluteUri;
+        await StoreDocumentAsync(library, source, document, sourceId is null, ct);
+    }
+
+    public async Task SavePastedTextAsync(Guid accountId, Guid libraryId, Guid? sourceId, string? title,
+        string? text, bool permission, CancellationToken ct)
+    {
+        var (library, source) = await DocumentTargetAsync(accountId, libraryId, sourceId, permission, ct);
+        if (sourceId != null && !source.IsPastedText) throw new KeyNotFoundException();
+        title = title?.Trim();
+        if (title is not { Length: > 0 and <= 200 } || title.Any(c =>
+            char.IsControl(c) || char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format))
+            throw new KnowledgeInputException("Enter a title of up to 200 characters.");
+        if (text is not { Length: > 0 and <= 100_000 } || string.IsNullOrWhiteSpace(text))
+            throw new KnowledgeInputException("Enter up to 100,000 characters of text.");
+        using var bytes = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text), writable: false);
+        var document = await KnowledgeDocuments.ReadAsync("pasted.txt", bytes, options.DocumentScannerPath, ct);
+        source.IsPastedText = true;
+        await StoreDocumentAsync(library, source, document with { Name = title }, sourceId is null, ct);
+    }
+
+    private async Task<(KnowledgeLibrary Library, KnowledgeSource Source)> DocumentTargetAsync(Guid accountId,
+        Guid libraryId, Guid? replaces, bool permission, CancellationToken ct)
+    {
         RequireUploadAccess(accountId);
-        if (!permission) throw new KnowledgeInputException("Confirm you have permission to index the document.");
+        if (!permission) throw new KnowledgeInputException("Confirm you have permission to index this content.");
         var library = await EditableDocumentLibraryAsync(accountId, libraryId, ct);
         var source = replaces is { } id ? FindDocument(library, id) : new KnowledgeSource
         {
@@ -20,8 +61,12 @@ public sealed partial class KnowledgeLibraries
         if (source.DocumentState == "Removing") throw new KnowledgeInputException("This document is being removed.");
         if (replaces is null && library.Sources.Count >= MaxSourcesPerLibrary)
             throw new KnowledgeInputException("This pilot supports up to five sources per library.");
+        return (library, source);
+    }
 
-        var upload = await KnowledgeDocuments.ReadAsync(fileName, content, options.DocumentScannerPath, ct);
+    private async Task StoreDocumentAsync(KnowledgeLibrary library, KnowledgeSource source, ValidatedKnowledgeDocument upload,
+        bool isNew, CancellationToken ct)
+    {
         if (source.DocumentState == "Uploading")
         {
             if (Path.GetExtension(source.DocumentKey) != upload.Extension)
@@ -36,7 +81,7 @@ public sealed partial class KnowledgeLibraries
         source.DocumentState = "Uploading";
         source.PermissionConfirmedUtc = Now;
         source.LastSuccessfulSyncUtc = null;
-        if (replaces is null) library.Sources.Add(source);
+        if (isNew) library.Sources.Add(source);
 
         await BeginDocumentChangeAsync(library, ct);
         try
@@ -165,6 +210,9 @@ public sealed partial class KnowledgeLibraries
         RequirePilot(accountId);
         _ = DocumentStore;
     }
+
+    private KnowledgePublicSources PublicSources => publicSources
+        ?? throw new KnowledgeInputException("Public source import is unavailable.");
 
     private IKnowledgeDocumentStore DocumentStore => options.DocumentsConfigured && documents is not null
         ? documents : throw new KnowledgeInputException("Document storage is unavailable.");

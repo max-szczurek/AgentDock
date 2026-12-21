@@ -199,6 +199,7 @@ builder.Services.AddScoped<Blabbo.Core.Knowledge.IKnowledgeProvider>(sp => new B
     sp.GetRequiredService<Blabbo.Core.Knowledge.KnowledgeOptions>(),
     () => sp.GetRequiredService<Amazon.BedrockAgent.IAmazonBedrockAgent>(),
     () => sp.GetRequiredService<Amazon.SecurityToken.IAmazonSecurityTokenService>()));
+builder.Services.AddScoped<Blabbo.Core.Knowledge.KnowledgePublicSources>();
 builder.Services.AddScoped<Blabbo.Core.Knowledge.KnowledgeLibraries>();
 builder.Services.AddScoped<Blabbo.Core.Knowledge.KnowledgeAssignments>();
 builder.Services.AddScoped<Blabbo.Core.Knowledge.KnowledgeRetrieval>();

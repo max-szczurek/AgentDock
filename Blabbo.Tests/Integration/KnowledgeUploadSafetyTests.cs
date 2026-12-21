@@ -2,6 +2,7 @@ using System.Text;
 using Amazon.Runtime;
 using Blabbo.Core.Data;
 using Blabbo.Core.Knowledge;
+using Blabbo.Core.Outbound;
 using Blabbo.Tests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -68,6 +69,74 @@ public sealed class KnowledgeUploadSafetyTests
         finally
         {
             await owner.Db.KnowledgeLibraries.Where(x => x.AccountId == owner.AccountId).ExecuteDeleteAsync();
+        }
+    }
+
+    [TestMethod]
+    public async Task PublicDocumentRefreshKeepsTheOriginalUrlAndChecksTheDownload()
+    {
+        TestDb.RequireSql();
+        await using var owner = await AccountHarness.StartAsync();
+        var options = new KnowledgeOptions
+        {
+            AwsAccountId = "123456789012", ServiceRoleArn = "arn:aws:iam::123456789012:role/service",
+            RetrievalRoleArn = "arn:aws:iam::123456789012:role/retrieve",
+            DocumentBucket = "blabbo-knowledge-123456789012-us-east-1-an", PilotAccounts = [owner.AccountId]
+        };
+        var store = new DocumentStore();
+        var remote = new PublicDocumentClient();
+        var imports = new KnowledgePublicSources(remote, new SystemDnsResolver(), new DefaultIpPolicy(), new OutboundOptions());
+        var libraries = new KnowledgeLibraries(owner.Db, options, null!, null!, TimeProvider.System,
+            NullLogger<KnowledgeLibraries>.Instance, store, imports);
+        var id = await libraries.CreateDocumentLibraryAsync(owner.AccountId, "Public documents", default);
+        var url = "https://example.blob.core.windows.net/docs/guide.txt";
+        try
+        {
+            await Assert.ThrowsExactlyAsync<KnowledgeInputException>(() =>
+                libraries.ImportPublicDocumentAsync(owner.AccountId, id, null, url + "?token=fixture", true, default));
+            Assert.AreEqual(0, remote.Requests);
+            remote.ContentType = "text/html; charset=utf-8";
+            await Assert.ThrowsExactlyAsync<KnowledgeInputException>(() =>
+                libraries.ImportPublicDocumentAsync(owner.AccountId, id, null, url, true, default));
+            Assert.HasCount(0, store.Objects);
+
+            remote.ContentType = "text/plain";
+            await libraries.ImportPublicDocumentAsync(owner.AccountId, id, null, url, true, default);
+            var first = await owner.Db.KnowledgeSources.AsNoTracking().SingleAsync(x => x.LibraryId == id);
+            Assert.AreEqual(url, first.PublicDocumentUrl);
+            remote.Text = "Second version of public notes.";
+            await libraries.ImportPublicDocumentAsync(owner.AccountId, id, first.Id, url + "?ignored=fixture", true, default);
+            var updated = await owner.Db.KnowledgeSources.AsNoTracking().SingleAsync(x => x.LibraryId == id);
+            Assert.AreEqual(url, updated.PublicDocumentUrl);
+            Assert.AreEqual(url, remote.LastRequestedUrl);
+            Assert.AreNotEqual(first.DocumentKey, updated.DocumentKey);
+            Assert.HasCount(1, store.Objects);
+            Assert.AreEqual(remote.Text, store.Objects[updated.DocumentKey!]);
+        }
+        finally
+        {
+            await owner.Db.KnowledgeLibraries.Where(x => x.AccountId == owner.AccountId).ExecuteDeleteAsync();
+        }
+    }
+
+    private sealed class PublicDocumentClient : IOutboundHttpClientFactory, IOutboundClient
+    {
+        public string ContentType { get; set; } = "text/plain";
+        public string Text { get; set; } = "Initial public notes.";
+        public string? LastRequestedUrl { get; private set; }
+        public int Requests { get; private set; }
+        public IOutboundClient Create() => this;
+        public HttpClient CreateHttpClient(OutboundHttpClientOptions options, TimeSpan timeout) => throw new NotSupportedException();
+
+        public Task<OutboundResponse> SendAsync(OutboundRequest request, OutboundCallOptions? options = null, CancellationToken ct = default)
+        {
+            Requests++;
+            LastRequestedUrl = request.Url.AbsoluteUri;
+            Assert.IsNull(request.Credential);
+            Assert.AreEqual(0, options?.MaxRedirects);
+            Assert.AreEqual(10 * 1024 * 1024, options?.MaxBytes);
+            return Task.FromResult(new OutboundResponse(200, new Dictionary<string, string> { ["Content-Type"] = ContentType },
+                Encoding.UTF8.GetBytes(Text), request.Url, 0));
         }
     }
 

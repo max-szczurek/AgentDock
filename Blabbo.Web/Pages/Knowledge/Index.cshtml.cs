@@ -23,6 +23,7 @@ public sealed class IndexModel(ICurrentAccountAccessor accounts, KnowledgeOption
     public bool RichFilesEnabled => Path.IsPathFullyQualified(options.DocumentScannerPath);
     public string AcceptedFiles => RichFilesEnabled ? ".pdf,.docx,.md,.txt,.html" : ".md,.txt";
     public string AcceptedFileDescription => RichFilesEnabled ? "PDF, Word, Markdown, text, or HTML up to 10 MB." : "UTF-8 text or Markdown up to 10 MB.";
+    public bool AllowPublicWebsites => options.AllowPublicWebsites;
     public string[] AllowedHosts => options.AllowedHosts;
     public string? Error { get; private set; }
 
@@ -34,15 +35,30 @@ public sealed class IndexModel(ICurrentAccountAccessor accounts, KnowledgeOption
         return Page();
     }
 
-    public Task<IActionResult> OnPostCreateAsync(string? name, string? seedUrl, int depth, bool permission, CancellationToken ct) =>
+    public Task<IActionResult> OnPostCreateAsync(string? name, string? seedUrl, int depth, bool permission,
+        string? scope, CancellationToken ct) =>
         ChangeAsync(async (account, token) =>
         {
-            await libraries.CreateAsync(account, name, seedUrl, depth, permission, token);
+            var crawl = CrawlScope(scope, depth);
+            await libraries.CreateAsync(account, name, seedUrl, crawl.Depth, permission, token, crawl.Host);
         }, ct);
 
     public Task<IActionResult> OnPostAddWebsiteAsync(Guid libraryId, string? seedUrl, int depth, bool permission,
-        CancellationToken ct) =>
-        ChangeAsync((account, token) => libraries.AddWebsiteAsync(account, libraryId, seedUrl, depth, permission, token), ct);
+        string? scope, CancellationToken ct) =>
+        ChangeAsync((account, token) =>
+        {
+            var crawl = CrawlScope(scope, depth);
+            return libraries.AddWebsiteAsync(account, libraryId, seedUrl, crawl.Depth, permission, token, crawl.Host);
+        }, ct);
+
+    private static (int Depth, bool Host) CrawlScope(string? scope, int depth) => scope switch
+    {
+        null => (depth, false),
+        "page" => (0, false),
+        "section" => (2, false),
+        "host" => (2, true),
+        _ => throw new KnowledgeInputException("Choose a website crawl scope.")
+    };
 
     public Task<IActionResult> OnPostCreateDocumentLibraryAsync(string? name, CancellationToken ct) =>
         ChangeAsync(async (account, token) => { await libraries.CreateDocumentLibraryAsync(account, name, token); }, ct);
@@ -56,6 +72,16 @@ public sealed class IndexModel(ICurrentAccountAccessor accounts, KnowledgeOption
             await using var content = file.OpenReadStream();
             await libraries.UploadDocumentAsync(account, libraryId, sourceId, file.FileName, content, permission, token);
         }, ct);
+
+    public Task<IActionResult> OnPostImportDocumentAsync(Guid libraryId, Guid? sourceId,
+        string? documentUrl, bool permission, CancellationToken ct) =>
+        ChangeAsync((account, token) => libraries.ImportPublicDocumentAsync(account, libraryId, sourceId,
+            documentUrl, permission, token), ct);
+
+    public Task<IActionResult> OnPostSavePastedTextAsync(Guid libraryId, Guid? sourceId,
+        string? title, string? text, bool permission, CancellationToken ct) =>
+        ChangeAsync((account, token) => libraries.SavePastedTextAsync(account, libraryId, sourceId,
+            title, text, permission, token), ct);
 
     public Task<IActionResult> OnPostDeleteDocumentAsync(Guid libraryId, Guid sourceId, bool confirm, CancellationToken ct) =>
         ChangeAsync((account, token) => confirm

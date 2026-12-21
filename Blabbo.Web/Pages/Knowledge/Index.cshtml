@@ -24,7 +24,14 @@
                 <p>@hit.Text</p>
                 @if (hit.DocumentId is not null)
                 {
-                    <p class="muted">@hit.DocumentName</p>
+                    if (hit.SourceUrl.Length != 0)
+                    {
+                        <p><a href="@hit.SourceUrl" rel="noreferrer">@hit.DocumentName</a></p>
+                    }
+                    else
+                    {
+                        <p class="muted">@hit.DocumentName</p>
+                    }
                 }
                 else
                 {
@@ -42,12 +49,17 @@
         <input id="name" name="name" maxlength="140" required />
         <label for="seed-url">Public documentation URL</label>
         <input id="seed-url" name="seedUrl" type="url" placeholder="https://docs.example.com/guide" maxlength="1024" required />
-        <p class="muted">Approved pilot hosts are @string.Join(", ", Model.AllowedHosts).</p>
-        <label for="depth">Crawl scope</label>
-        <select id="depth" name="depth">
-            <option value="0">Only the starting page</option>
-            <option value="1">Starting page and up to four linked paths</option>
+        @if (!Model.AllowPublicWebsites)
+        {
+            <p class="muted">Approved pilot hosts are @string.Join(", ", Model.AllowedHosts).</p>
+        }
+        <label for="scope">Crawl scope</label>
+        <select id="scope" name="scope">
+            <option value="page">This page only</option>
+            <option value="section" selected>This page and its section</option>
+            <option value="host">Whole site on this host</option>
         </select>
+        <p class="muted">For the whole site, enter its home page. Section and site crawls follow links up to two levels deep.</p>
         <label><input type="checkbox" name="permission" value="true" required /> I have permission to index this public content.</label>
         <button type="submit">Create library</button>
     </form>
@@ -56,7 +68,7 @@
 @if (Model.CanUpload)
 {
     <details class="card">
-        <summary>Create a library for documents</summary>
+        <summary>Create an empty library</summary>
         <form method="post" asp-page-handler="CreateDocumentLibrary">
             <label for="document-library-name">Library name</label>
             <input id="document-library-name" name="name" maxlength="140" required />
@@ -81,7 +93,19 @@
                 <li>
                     @if (source.Kind == KnowledgeSource.Document)
                     {
-                        <strong>@source.DocumentName</strong>
+                        @if (source.PublicDocumentUrl is { } publicUrl)
+                        {
+                            <a href="@publicUrl" rel="noreferrer">@source.DocumentName</a>
+                            <span class="muted">Document link</span>
+                        }
+                        else
+                        {
+                            <strong>@source.DocumentName</strong>
+                            @if (source.IsPastedText)
+                            {
+                                <span class="muted">Pasted text</span>
+                            }
+                        }
                         @if (source.DocumentState == "Removing")
                         {
                             <span class="muted">Removal pending sync</span>
@@ -92,17 +116,45 @@
                         }
                         @if (Model.CanUpload && editable && source.DocumentState != "Removing")
                         {
-                            <details>
-                                <summary>@(source.DocumentState == "Uploading" ? "Retry upload" : "Replace document")</summary>
-                                <form method="post" asp-page-handler="UploadDocument" enctype="multipart/form-data">
+                            @if (source.PublicDocumentUrl is not null)
+                            {
+                                <form method="post" asp-page-handler="ImportDocument">
                                     <input type="hidden" name="libraryId" value="@library.Id" />
                                     <input type="hidden" name="sourceId" value="@source.Id" />
-                                    <label for="replace-@source.Id">Replacement file</label>
-                                    <input id="replace-@source.Id" name="file" type="file" accept="@Model.AcceptedFiles" required />
-                                    <label><input type="checkbox" name="permission" value="true" required /> I have permission to index this document.</label>
-                                    <button type="submit" class="secondary">Upload replacement</button>
+                                    <input type="hidden" name="permission" value="true" />
+                                    <button type="submit" class="secondary">Refresh document link</button>
                                 </form>
-                            </details>
+                            }
+                            else if (source.IsPastedText)
+                            {
+                                <details>
+                                    <summary>Replace text</summary>
+                                    <form method="post" asp-page-handler="SavePastedText">
+                                        <input type="hidden" name="libraryId" value="@library.Id" />
+                                        <input type="hidden" name="sourceId" value="@source.Id" />
+                                        <label for="title-@source.Id">Title</label>
+                                        <input id="title-@source.Id" name="title" value="@source.DocumentName" maxlength="200" required />
+                                        <label for="text-@source.Id">Replacement text</label>
+                                        <textarea id="text-@source.Id" name="text" rows="7" maxlength="100000" required></textarea>
+                                        <label><input type="checkbox" name="permission" value="true" required /> I have permission to index this text.</label>
+                                        <button type="submit" class="secondary">Save replacement</button>
+                                    </form>
+                                </details>
+                            }
+                            else
+                            {
+                                <details>
+                                    <summary>@(source.DocumentState == "Uploading" ? "Retry upload" : "Replace document")</summary>
+                                    <form method="post" asp-page-handler="UploadDocument" enctype="multipart/form-data">
+                                        <input type="hidden" name="libraryId" value="@library.Id" />
+                                        <input type="hidden" name="sourceId" value="@source.Id" />
+                                        <label for="replace-@source.Id">Replacement file</label>
+                                        <input id="replace-@source.Id" name="file" type="file" accept="@Model.AcceptedFiles" required />
+                                        <label><input type="checkbox" name="permission" value="true" required /> I have permission to index this document.</label>
+                                        <button type="submit" class="secondary">Upload replacement</button>
+                                    </form>
+                                </details>
+                            }
                             <details>
                                 <summary>Remove document</summary>
                                 <form method="post" asp-page-handler="DeleteDocument">
@@ -117,6 +169,7 @@
                     else
                     {
                         <a href="@source.SeedUrl" rel="noreferrer">@source.SeedUrl</a>
+                        <span class="muted">@(source.CrawlDepth == 0 ? "This page only" : source.CrawlHost ? "Whole site" : "This section")</span>
                     }
                     @if (source.DocumentState is not ("Uploading" or "Removing"))
                     {
@@ -134,11 +187,13 @@
                     <input type="hidden" name="libraryId" value="@library.Id" />
                     <label for="seed-@library.Id">Public documentation URL</label>
                     <input id="seed-@library.Id" name="seedUrl" type="url" maxlength="1024" required />
-                    <label for="depth-@library.Id">Crawl scope</label>
-                    <select id="depth-@library.Id" name="depth">
-                        <option value="0">Only the starting page</option>
-                        <option value="1">Starting page and up to four linked paths</option>
+                    <label for="scope-@library.Id">Crawl scope</label>
+                    <select id="scope-@library.Id" name="scope">
+                        <option value="page">This page only</option>
+                        <option value="section" selected>This page and its section</option>
+                        <option value="host">Whole site on this host</option>
                     </select>
+                    <p class="muted">For the whole site, enter its home page.</p>
                     <label><input type="checkbox" name="permission" value="true" required /> I have permission to index this public content.</label>
                     <p class="muted">After adding a source, sync the library and approve it again on any published agent that shares it with visitors.</p>
                     <button type="submit" class="secondary">Add website</button>
@@ -156,6 +211,33 @@
                     <p class="muted">@Model.AcceptedFileDescription Documents stay private until you approve the updated library for a published agent.</p>
                     <label><input type="checkbox" name="permission" value="true" required /> I have permission to index this document.</label>
                     <button type="submit" class="secondary">Upload document</button>
+                </form>
+            </details>
+        }
+        @if (Model.CanUpload && editable)
+        {
+            <details>
+                <summary>Add a document link</summary>
+                <form method="post" asp-page-handler="ImportDocument">
+                    <input type="hidden" name="libraryId" value="@library.Id" />
+                    <label for="document-url-@library.Id">Public document URL</label>
+                    <input id="document-url-@library.Id" name="documentUrl" type="url" maxlength="1024"
+                           placeholder="https://account.blob.core.windows.net/docs/guide.txt" required />
+                    <p class="muted">@Model.AcceptedFileDescription Use a direct HTTPS link that opens without signing in.</p>
+                    <label><input type="checkbox" name="permission" value="true" required /> I have permission to index this document.</label>
+                    <button type="submit" class="secondary">Import document</button>
+                </form>
+            </details>
+            <details>
+                <summary>Paste text</summary>
+                <form method="post" asp-page-handler="SavePastedText">
+                    <input type="hidden" name="libraryId" value="@library.Id" />
+                    <label for="paste-title-@library.Id">Title</label>
+                    <input id="paste-title-@library.Id" name="title" maxlength="200" required />
+                    <label for="paste-text-@library.Id">Text</label>
+                    <textarea id="paste-text-@library.Id" name="text" rows="7" maxlength="100000" required></textarea>
+                    <label><input type="checkbox" name="permission" value="true" required /> I have permission to index this text.</label>
+                    <button type="submit" class="secondary">Save text</button>
                 </form>
             </details>
         }

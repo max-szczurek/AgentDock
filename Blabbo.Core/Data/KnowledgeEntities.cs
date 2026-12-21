@@ -30,6 +30,9 @@ public sealed class KnowledgeSource
     public string Kind { get; set; } = Website;
     public string SeedUrl { get; set; } = "";
     public int CrawlDepth { get; set; }
+    public bool CrawlHost { get; set; }
+    public string? PublicDocumentUrl { get; set; }
+    public bool IsPastedText { get; set; }
     public string? DocumentName { get; set; }
     public string? DocumentKey { get; set; }
     public string? PreviousDocumentKey { get; set; }

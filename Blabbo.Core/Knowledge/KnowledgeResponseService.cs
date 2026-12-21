@@ -98,7 +98,7 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
                     var isFile = hit.DocumentId is not null;
                     sources.Add(new CitationSource(index, hit.SourceUrl,
                         isFile ? hit.DocumentName ?? "Uploaded document" : new Uri(hit.SourceUrl).Host,
-                        hit.Text[..Math.Min(hit.Text.Length, 300)], isFile ? "knowledge-file" : "knowledge"));
+                        hit.Text[..Math.Min(hit.Text.Length, 300)], isFile && hit.SourceUrl.Length == 0 ? "knowledge-file" : "knowledge"));
                     sourceIndexes.Add(key, index);
                 }
                 if (blockMarkers.Add(index)) display.Append(CitationRegistry.Marker(index));

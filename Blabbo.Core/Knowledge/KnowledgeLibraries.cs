@@ -11,7 +11,7 @@ public sealed class KnowledgeInputException(string message) : Exception(message)
 
 public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOptions options,
     IKnowledgeProvider provider, KnowledgeAssignments assignments, TimeProvider time, ILogger<KnowledgeLibraries> log,
-    IKnowledgeDocumentStore? documents = null)
+    IKnowledgeDocumentStore? documents = null, KnowledgePublicSources? publicSources = null)
 {
     private const int MaxLibrariesPerAccount = 3;
     private const int MaxLibraries = 20;
@@ -33,10 +33,12 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
         return await Owned(accountId).AsNoTracking().Include(x => x.Sources).OrderBy(x => x.Name).ToListAsync(ct);
     }
 
-    public Task<Guid> CreateAsync(Guid accountId, string? name, string? url, int depth, bool permission, CancellationToken ct)
+    public async Task<Guid> CreateAsync(Guid accountId, string? name, string? url, int depth, bool permission,
+        CancellationToken ct, bool crawlHost = false)
     {
         RequirePilot(accountId);
-        return CreateLibraryAsync(accountId, name, WebsiteSource(url, depth, permission), ct);
+        var source = await WebsiteSourceAsync(url, depth, permission, crawlHost, ct);
+        return await CreateLibraryAsync(accountId, name, source, ct);
     }
 
     public Task<Guid> CreateDocumentLibraryAsync(Guid accountId, string? name, CancellationToken ct)
@@ -73,18 +75,19 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
     }
 
     public async Task AddWebsiteAsync(Guid accountId, Guid libraryId, string? url, int depth,
-        bool permission, CancellationToken ct)
+        bool permission, CancellationToken ct, bool crawlHost = false)
     {
         RequirePilot(accountId);
         var library = await Owned(accountId).Include(x => x.Sources).SingleOrDefaultAsync(x => x.Id == libraryId, ct)
             ?? throw new KeyNotFoundException();
         if (library.State is "Syncing" or "Deleting" || library.LeaseUntilUtc > Now)
             throw new KnowledgeInputException("Wait for the current library operation to finish.");
-        var source = WebsiteSource(url, depth, permission);
+        var source = await WebsiteSourceAsync(url, depth, permission, crawlHost, ct);
         if (library.Sources.Count >= MaxSourcesPerLibrary)
             throw new KnowledgeInputException("This pilot supports up to five sources per library.");
         var seedPath = source.SeedUrl.TrimEnd('/');
-        if (library.Sources.Any(x => x.Kind == KnowledgeSource.Website && x.SeedUrl.TrimEnd('/') == seedPath))
+        if (library.Sources.Any(x => x.Kind == KnowledgeSource.Website && x.SeedUrl.TrimEnd('/') == seedPath
+            && x.CrawlDepth == depth && x.CrawlHost == crawlHost))
             throw new KnowledgeInputException("This website is already in the library.");
 
         library.Sources.Add(source);
@@ -99,13 +102,18 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
         }
     }
 
-    private KnowledgeSource WebsiteSource(string? url, int depth, bool permission)
+    private async Task<KnowledgeSource> WebsiteSourceAsync(string? url, int depth, bool permission, bool crawlHost,
+        CancellationToken ct)
     {
         if (!permission) throw new KnowledgeInputException("Confirm that you have permission to index the website.");
-        var seed = KnowledgeWebsite.Parse(url, options.AllowedHosts)
-            ?? throw new KnowledgeInputException("Enter an HTTPS page on an approved host without a query or fragment.");
-        if (depth is < 0 or > 1) throw new KnowledgeInputException("Choose a supported crawl depth.");
-        return new() { SeedUrl = seed.AbsoluteUri, CrawlDepth = depth, PermissionConfirmedUtc = Now };
+        var seed = KnowledgeWebsite.Parse(url, options.AllowedHosts, options.AllowPublicWebsites)
+            ?? throw new KnowledgeInputException(options.AllowPublicWebsites
+                ? "Enter a public HTTPS page without a query or fragment."
+                : "Enter an HTTPS page on an approved host without a query or fragment.");
+        if (depth is < 0 or > 2 || (crawlHost && (depth == 0 || seed.AbsolutePath != "/")))
+            throw new KnowledgeInputException("For a whole-site crawl, use the host’s home page and a crawl depth above zero.");
+        if (options.AllowPublicWebsites) await PublicSources.VerifyHostAsync(seed, ct);
+        return new() { SeedUrl = seed.AbsoluteUri, CrawlDepth = depth, CrawlHost = crawlHost, PermissionConfirmedUtc = Now };
     }
 
     public async Task SetAssignmentAsync(Guid accountId, Guid libraryId, Guid agentId, bool attached, CancellationToken ct)
@@ -234,6 +242,8 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
 
     private async Task<bool> SynchronizeSourceAsync(KnowledgeLibrary library, KnowledgeSource source, CancellationToken ct)
     {
+        if (source.Kind == KnowledgeSource.Website && source.IngestionJobId is null && options.AllowPublicWebsites)
+            await PublicSources.VerifyHostAsync(new Uri(source.SeedUrl), ct);
         if (source.DataSourceId is null)
         {
             source.DataSourceId = await provider.CreateSourceAsync(library, source, ct);
@@ -354,7 +364,11 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
             {
                 if (options.DocumentsConfigured && library.Sources.FirstOrDefault(s => s.Id == id
                     && s.Kind == KnowledgeSource.Document && s.DocumentState == "Stored") is { } document)
-                    verified.Add(hit with { SourceUrl = "", DocumentName = document.DocumentName });
+                    verified.Add(hit with
+                    {
+                        SourceUrl = KnowledgeWebsite.ParsePublicUrl(document.PublicDocumentUrl)?.AbsoluteUri ?? "",
+                        DocumentName = document.DocumentName
+                    });
             }
             else if (library.Sources.Any(source => KnowledgeWebsite.IsInScope(source, hit.SourceUrl)))
                 verified.Add(hit with { DocumentName = null });

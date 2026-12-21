@@ -23,6 +23,7 @@ public sealed class KnowledgeOptions
     public int MaxDailyRetrievals { get; set; } = 100;
     public Guid[] PilotAccounts { get; set; } = [];
     public string[] AllowedHosts { get; set; } = [];
+    public bool AllowPublicWebsites { get; set; }
     public string DocumentBucket { get; set; } = "";
     public string DocumentScannerPath { get; set; } = "";
     public bool DocumentsConfigured => Configured && DocumentBucket == $"blabbo-knowledge-{AwsAccountId}-{Region}-an";
@@ -142,7 +143,8 @@ public sealed class BedrockKnowledge(KnowledgeOptions options, Func<IAmazonBedro
     private static Dictionary<string, Document> WebsiteConfiguration(KnowledgeSource source)
     {
         var seed = new Uri(source.SeedUrl);
-        var prefix = System.Text.RegularExpressions.Regex.Escape(seed.GetLeftPart(UriPartial.Path).TrimEnd('/'));
+        var scope = source.CrawlHost ? seed.GetLeftPart(UriPartial.Authority) : seed.GetLeftPart(UriPartial.Path).TrimEnd('/');
+        var prefix = System.Text.RegularExpressions.Regex.Escape(scope);
         var filter = source.CrawlDepth == 0 ? $"^{prefix}/?$" : $"^{prefix}(?:/[^?#]*)?$";
         return new()
         {
@@ -156,9 +158,9 @@ public sealed class BedrockKnowledge(KnowledgeOptions options, Func<IAmazonBedro
             ["crawlConfiguration"] = new Dictionary<string, Document>
             {
                 ["crawlDepth"] = source.CrawlDepth,
-                ["maxLinksPerUrl"] = 4,
-                ["maxCrawledUrlsPerMinute"] = 4,
-                ["syncScope"] = "PATH_SPECIFIC",
+                ["maxLinksPerUrl"] = 8,
+                ["maxCrawledUrlsPerMinute"] = 12,
+                ["syncScope"] = source.CrawlHost ? "DOMAINS_ONLY" : "PATH_SPECIFIC",
                 ["crawlAttachments"] = false
             },
             ["filterConfiguration"] = new Dictionary<string, Document>

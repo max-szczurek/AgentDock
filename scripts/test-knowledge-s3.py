@@ -319,8 +319,7 @@ def main(bucket, storage_only):
                         wait_for(lambda: read_job_state(job_keys), "TERMINAL", {"STARTING", "IN_PROGRESS", "STOPPING"})
                     if source["status"] != "DELETING":
                         aws(BEDROCK, "delete-data-source", *keys)
-                    wait_for(lambda: absent(lambda: aws(BEDROCK, "get-data-source", *keys)["dataSource"]["status"]),
-                             "ABSENT", {"DELETING", "AVAILABLE"}, seconds=600)
+                # Request the library deletion while Bedrock cleans up its managed sources.
                 aws(BEDROCK, "delete-knowledge-base", *kb_keys(kb))
             wait_for(lambda: absent(lambda: kb_state(kb)), "ABSENT",
                      {"ACTIVE", "DELETING", "FAILED"}, seconds=1200)

@@ -256,10 +256,10 @@ def main(bucket, storage_only):
                     if source["status"] != "DELETING":
                         aws(BEDROCK, "delete-data-source", *keys)
                     wait_for(lambda: absent(lambda: aws(BEDROCK, "get-data-source", *keys)["dataSource"]["status"]),
-                             "ABSENT", {"DELETING", "AVAILABLE"}, seconds=180)
+                             "ABSENT", {"DELETING", "AVAILABLE"}, seconds=600)
                 aws(BEDROCK, "delete-knowledge-base", *kb_keys(kb))
             wait_for(lambda: absent(lambda: kb_state(kb)), "ABSENT",
-                     {"ACTIVE", "DELETING", "FAILED"}, seconds=180)
+                     {"ACTIVE", "DELETING", "FAILED"}, seconds=1200)
         for kb in bases:
             cleanup(lambda: delete_base(kb))
         for key in objects:

@@ -79,3 +79,6 @@ body { font: 14px/1.55 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans
 @media (prefers-reduced-motion: reduce) {
     .m.streaming::after { animation: none; }
 }
+
+.knowledge-answer { white-space: pre-wrap; }
+.sources .knowledge-excerpt { margin: .35rem 0 .6rem; overflow-wrap: anywhere; }

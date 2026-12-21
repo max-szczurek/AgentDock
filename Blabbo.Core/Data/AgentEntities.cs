@@ -14,6 +14,9 @@ public class Agent
     public bool ShowModelSelector { get; set; }
     public string AllowedModelFamilies { get; set; } = "haiku,sonnet,opus";
     public int MaxOutputTokens { get; set; } = 4096;
+    public bool KnowledgeRequired { get; set; }
+    // Keeps transferred host history from replaying knowledge after consent has been removed.
+    public bool KnowledgeEverPublished { get; set; }
     public bool WebSearchEnabled { get; set; }
     public int WebSearchMaxUses { get; set; } = 5;
     public string WebSearchDomainMode { get; set; } = "None";

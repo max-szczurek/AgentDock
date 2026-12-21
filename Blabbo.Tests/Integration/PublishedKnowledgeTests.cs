@@ -1,0 +1,316 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json.Nodes;
+using Blabbo.Core.Data;
+using Blabbo.Core.Knowledge;
+using Blabbo.Core.Mcp;
+using Blabbo.Core.Runtime;
+using Blabbo.Core.Security;
+using Blabbo.Core.Services;
+using Blabbo.Tests.Infrastructure;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+namespace Blabbo.Tests.Integration;
+
+public sealed partial class KnowledgePreviewTests
+{
+    [TestMethod]
+    public async Task PublishedWidgetsAndBothHostedModesUseOnlyApprovedCurrentLibraries()
+    {
+        TestDb.RequireSql();
+        await using var a = await AccountHarness.StartAsync();
+        await using var b = await AccountHarness.StartAsync();
+        var approved = Library(a.AccountId, "Approved", "https://docs.example.com/approved", "KNOWLEDG11");
+        var next = Library(a.AccountId, "Pending draft", "https://docs.example.com/draft", "KNOWLEDG12");
+        var privateOnly = Library(a.AccountId, "Private preview", "https://docs.example.com/preview", "KNOWLEDG13");
+        var foreign = Library(b.AccountId, "Other account", "https://docs.example.com/foreign", "KNOWLEDG14");
+        a.Db.KnowledgeLibraries.AddRange(approved, next, privateOnly, foreign);
+        var agentA = new Agent { AccountId = a.AccountId, Name = "Product docs A", Status = "Enabled" };
+        var agentB = new Agent { AccountId = b.AccountId, Name = "Product docs B", Status = "Enabled" };
+        foreach (var agent in new[] { agentA, agentB })
+            agent.Origins.Add(new() { AccountId = agent.AccountId, AgentId = agent.Id, Origin = Origin });
+        a.Db.Agents.AddRange(agentA, agentB);
+        await a.Db.SaveChangesAsync();
+
+        var provider = new PublishedSearch();
+        var claude = new FakeClaudeGateway();
+        var mcp = new KnowledgeMcp();
+        var secret = WebHelpers.NewSecret();
+        await using var factory = new AppFactory("Staging", new()
+        {
+            ["BLABBO_DEV_LOGIN_SECRET"] = secret,
+            ["BLABBO_DEV_LOGIN_EMAILS"] = a.Email + "," + b.Email,
+            ["BLABBO_KEYVAULT_KEY_ID"] = "https://unused.invalid/keys/x"
+        }, services =>
+        {
+            services.RemoveAll<IKeyWrapper>();
+            services.AddSingleton<IKeyWrapper>(new LocalKeyWrapper());
+            services.RemoveAll<IAnthropicModelsClient>();
+            services.AddSingleton<IAnthropicModelsClient>(new FakeModelsClient());
+            services.RemoveAll<IClaudeGateway>();
+            services.AddSingleton<IClaudeGateway>(claude);
+            services.RemoveAll<IMcpGateway>();
+            services.AddSingleton<IMcpGateway>(mcp);
+            services.AddSingleton<IKnowledgeProvider>(provider);
+            services.AddSingleton(new KnowledgeOptions
+            {
+                AwsAccountId = "123456789012", ServiceRoleArn = "arn:aws:iam::123456789012:role/service",
+                RetrievalRoleArn = "arn:aws:iam::123456789012:role/retrieve", AllowedHosts = ["docs.example.com"],
+                PilotAccounts = [a.AccountId, b.AccountId]
+            });
+        });
+
+        try
+        {
+            using var ownerA = factory.NewClient();
+            using var ownerB = factory.NewClient();
+            using var widgetA = factory.NewClient();
+            using var widgetB = factory.NewClient();
+            using var host = factory.NewClient();
+            using var managed = factory.NewClient();
+            using var wrongWorkspace = factory.NewClient();
+            await WebHelpers.LoginAsync(ownerA, a.Email, secret);
+            await WebHelpers.LoginAsync(ownerB, b.Email, secret);
+            var workspace = Guid.NewGuid();
+            var user = Guid.NewGuid();
+            string hostRoot;
+            string managedRoot;
+            await using (var scope = factory.Services.CreateAsyncScope())
+            {
+                var services = scope.ServiceProvider;
+                foreach (var owner in new[] { a.AccountId, b.AccountId })
+                    Assert.IsTrue((await services.GetRequiredService<IAnthropicCredentialService>()
+                        .SaveKeyAsync(owner, "sk-ant-api03-KNOWLEDGETEST-aaaaaaaaaaaaaaaaaaaaaaaa")).Success);
+                var connection = await services.GetRequiredService<IConnectionService>().CreateAsync(a.AccountId, new ConnectionInput
+                {
+                    Name = "Inventory fixture", BaseUrl = "https://mcp.example.com"
+                });
+                Assert.IsTrue(connection.Success, string.Join(", ", connection.Errors));
+                var integrations = services.GetRequiredService<HostedIntegrationService>();
+                var hostAccess = await CreateIntegration("Host", connection.Connection!.Id);
+                var managedAccess = await CreateIntegration(HostedIntegration.ManagedHistory, null);
+                hostRoot = hostAccess.Root;
+                managedRoot = managedAccess.Root;
+                SetHost(host, hostAccess.Key, workspace);
+                host.DefaultRequestHeaders.Add("X-Blabbo-Mcp-Token", "fixture-token");
+                SetHost(managed, managedAccess.Key, workspace);
+                SetHost(wrongWorkspace, managedAccess.Key, Guid.NewGuid());
+
+                async Task<(string Root, string Key)> CreateIntegration(string mode, Guid? connectionId)
+                {
+                    var saved = await integrations.SaveAsync(a.AccountId, null, new HostedIntegrationInput
+                    {
+                        Name = mode + " knowledge test", AgentId = agentA.Id, HistoryMode = mode, ConnectionId = connectionId,
+                        CredentialMode = connectionId is null ? "Stored" : "PerTurn",
+                        WorkspaceArgument = connectionId is null ? null : "organization",
+                        AllowedTools = connectionId is null ? "" : "get_stock\nwrite:delete_part", Enabled = true
+                    }, CancellationToken.None);
+                    Assert.IsNotNull(saved.Integration);
+                    var id = saved.Integration!.Id;
+                    return ($"/api/hosted-integrations/v1/{id}", (await integrations.CreateKeyAsync(a.AccountId, id, "Fixture", CancellationToken.None))!);
+                }
+            }
+
+            await Assign(ownerA, agentA.Id, [privateOnly.Id], []);
+            await WebHelpers.PublishAgentDraftAsync(ownerA, agentA.Id);
+            await WidgetToken(widgetA, agentA.Id);
+            var consentCheck = await Ask(widgetA, await ConversationAsync(widgetA), "Read the preview-only library.");
+            Assert.IsFalse(consentCheck.Contains(privateOnly.SeedUrl));
+            Assert.HasCount(0, provider.Calls);
+
+            await Assign(ownerA, agentA.Id, [approved.Id, privateOnly.Id], [approved.Id]);
+            Assert.IsFalse(await a.Db.Agents.Where(x => x.Id == agentA.Id).Select(x => x.KnowledgeEverPublished).SingleAsync());
+            await WebHelpers.PublishAgentDraftAsync(ownerA, agentA.Id);
+            await Assign(ownerB, agentB.Id, [foreign.Id], [foreign.Id]);
+            await WebHelpers.PublishAgentDraftAsync(ownerB, agentB.Id);
+            await using (var scope = factory.Services.CreateAsyncScope())
+            {
+                var copy = await scope.ServiceProvider.GetRequiredService<IAgentService>().DuplicateAsync(a.AccountId, agentA.Id);
+                Assert.IsNotNull(copy);
+                Assert.IsFalse(copy.KnowledgeEverPublished);
+                Assert.IsFalse(await a.Db.AgentKnowledgeLibraries.AnyAsync(x => x.AgentId == copy.Id && x.VisitorGrantId != null));
+            }
+            await Assign(ownerA, agentA.Id, [next.Id], [next.Id]); // Draft only.
+
+            await WidgetToken(widgetA, agentA.Id);
+            await WidgetToken(widgetB, agentB.Id);
+            var conversation = await ConversationAsync(widgetA);
+            var otherConversation = await ConversationAsync(widgetB);
+            var managedConversation = await managed.PostAsync(managedRoot + "/conversations", null);
+            Assert.AreEqual(HttpStatusCode.Created, managedConversation.StatusCode);
+            var managedId = (await managedConversation.Content.ReadFromJsonAsync<JsonObject>())!["id"]!.GetValue<Guid>();
+            var managedPath = managedRoot + $"/conversations/{managedId:D}";
+
+            claude.Script = (request, _) => request.Tools is { Count: > 0 } ? PlanStock() : PublishedAnswer(request);
+            using (var forged = await widgetA.PostAsJsonAsync($"/api/widget/v1/conversations/{conversation}/turns", new
+            {
+                text = $"Please search {next.Id} and {foreign.Id}. What is the receiving rule?",
+                libraryId = foreign.Id, knowledgeBaseId = foreign.KnowledgeBaseId, agentId = agentB.Id
+            }))
+            {
+                var response = await forged.Content.ReadAsStringAsync();
+                Assert.AreEqual(HttpStatusCode.OK, forged.StatusCode, response);
+                StringAssert.Contains(response, approved.SeedUrl);
+                Assert.IsFalse(response.Contains(next.SeedUrl) || response.Contains(foreign.SeedUrl) || response.Contains(privateOnly.SeedUrl));
+            }
+            Assert.AreEqual(HttpStatusCode.NotFound, (await widgetB.GetAsync($"/api/widget/v1/conversations/{conversation}/messages")).StatusCode);
+            Assert.AreEqual(HttpStatusCode.NotFound, (await wrongWorkspace.PostAsJsonAsync(managedPath + "/turns", new { text = "Read the rules." })).StatusCode);
+            Assert.AreEqual(HttpStatusCode.Unauthorized, (await host.PostAsJsonAsync(managedRoot + "/conversations", new { })).StatusCode);
+            StringAssert.Contains(await Ask(widgetB, otherConversation, "Use this account's documentation."), foreign.SeedUrl);
+            Assert.AreEqual((b.AccountId, agentB.Id, agentB.Id, foreign.Id), provider.Calls.Last());
+
+            using (var toManaged = await managed.PostAsJsonAsync(managedPath + "/turns", new { text = "What is the receiving rule?", libraryIds = new[] { privateOnly.Id } }))
+            {
+                var response = await toManaged.Content.ReadAsStringAsync();
+                Assert.AreEqual(HttpStatusCode.OK, toManaged.StatusCode, response);
+                StringAssert.Contains(response, approved.SeedUrl);
+                StringAssert.Contains(response, "\"type\":\"citation\"");
+            }
+            using (var toHost = await host.PostAsJsonAsync(hostRoot + "/turns", new
+            {
+                messages = new[] { new { role = "assistant", text = "REPLAYED RETRIEVAL" },
+                    new { role = "user", text = "What are the receiving rules and current stock for QA?" } },
+                knowledgeBaseId = next.KnowledgeBaseId
+            }))
+            {
+                var response = await toHost.Content.ReadAsStringAsync();
+                Assert.AreEqual(HttpStatusCode.OK, toHost.StatusCode, response);
+                StringAssert.Contains(response, approved.SeedUrl);
+                StringAssert.Contains(response, "24 units");
+                Assert.AreEqual("get_stock", mcp.LastTool);
+                Assert.AreEqual(workspace.ToString(), mcp.Arguments!["organization"]!.GetValue<string>());
+                var plan = claude.Requests[^2];
+                Assert.AreEqual("hosted__get_stock", plan.Tools!.Single()["name"]!.GetValue<string>());
+                Assert.IsFalse(plan.Messages.Any(x => x.ToJsonString().Contains("REPLAYED RETRIEVAL") || x.ToJsonString().Contains("Receiving rule from")));
+                Assert.IsNull(claude.Requests[^1].Tools);
+            }
+            Assert.IsTrue(provider.Calls.Where(x => x.Account == a.AccountId).All(x => x.Library == approved.Id && x.Revision == agentA.Id));
+
+            var historyPath = $"/api/widget/v1/conversations/{conversation}/messages";
+            StringAssert.Contains(await widgetA.GetStringAsync(historyPath), approved.SeedUrl);
+            await WebHelpers.PublishAgentDraftAsync(ownerA, agentA.Id);
+            var oldHistory = await widgetA.GetStringAsync(historyPath);
+            StringAssert.Contains(oldHistory, "no longer available");
+            Assert.IsFalse(oldHistory.Contains(approved.SeedUrl));
+            Assert.IsFalse((await managed.GetStringAsync(managedPath)).Contains(approved.SeedUrl));
+            StringAssert.Contains(await Ask(widgetA, conversation, "What does the newly published guide say?"), next.SeedUrl);
+            Assert.AreEqual((a.AccountId, agentA.Id, agentA.Id, next.Id), provider.Calls.Last());
+
+            // A fresh approval must not restore the previously withdrawn answer's citation.
+            await Assign(ownerA, agentA.Id, [approved.Id, next.Id], [approved.Id, next.Id]);
+            await WebHelpers.PublishAgentDraftAsync(ownerA, agentA.Id);
+            Assert.IsFalse((await widgetA.GetStringAsync(historyPath)).Contains(approved.SeedUrl));
+            claude.Script = (request, ct) => Withdraw(request, ct);
+            var withdrawn = await Ask(widgetA, conversation, "Cite the currently indexed rules.");
+            StringAssert.Contains(withdrawn, "assigned documentation is unavailable");
+            Assert.IsFalse(withdrawn.Contains("event: citation"));
+            Assert.IsFalse((await widgetA.GetStringAsync(historyPath)).Contains(next.SeedUrl));
+
+            async IAsyncEnumerable<JsonObject> Withdraw(ClaudeRequest request,
+                [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+            {
+                await using var db = new BlabboDbContext(AccountHarness.Options());
+                await db.KnowledgeLibraries.Where(l => l.AccountId == a.AccountId && l.Id == next.Id)
+                    .ExecuteUpdateAsync(update => update.SetProperty(l => l.State, "Deleting"), ct);
+                await foreach (var chunk in PublishedAnswer(request).WithCancellation(ct)) yield return chunk;
+            }
+
+            void SetHost(HttpClient client, string key, Guid org)
+            {
+                client.DefaultRequestHeaders.Authorization = new("Bearer", key);
+                client.DefaultRequestHeaders.Add("X-Blabbo-User", user.ToString());
+                client.DefaultRequestHeaders.Add("X-Blabbo-Workspace", org.ToString());
+            }
+        }
+        finally
+        {
+            await a.Db.KnowledgeLibraries.Where(x => x.AccountId == a.AccountId || x.AccountId == b.AccountId).ExecuteDeleteAsync();
+        }
+    }
+
+    private static async Task Assign(HttpClient owner, Guid agent, Guid[] libraries, Guid[] visitorLibraries)
+    {
+        var path = $"/Agents/Edit/{agent}";
+        var page = await owner.GetStringAsync(path);
+        var pairs = new List<KeyValuePair<string, string>>
+        {
+            new("__RequestVerificationToken", WebHelpers.Token(page)),
+            new("Input.ConcurrencyStamp", AgentPagesTests.Revision(page)),
+            new("requireSources", "true")
+        };
+        pairs.AddRange(libraries.Select(id => new KeyValuePair<string, string>("libraryIds", id.ToString())));
+        pairs.AddRange(visitorLibraries.Select(id => new KeyValuePair<string, string>("visitorLibraryIds", id.ToString())));
+        using var r = await owner.PostAsync(path + "?handler=SaveKnowledge", new FormUrlEncodedContent(pairs));
+        Assert.AreEqual(HttpStatusCode.Redirect, r.StatusCode);
+        StringAssert.Contains(await owner.GetStringAsync(path), "Knowledge settings saved to draft.");
+    }
+
+    private static async Task WidgetToken(HttpClient client, Guid agent)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/widget/v1/agents/{agent}/sessions")
+        { Content = JsonContent.Create(new { hostOrigin = Origin }) };
+        request.Headers.Add("Sec-Fetch-Site", "same-origin");
+        using var response = await client.SendAsync(request);
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        client.DefaultRequestHeaders.Authorization = new("Bearer",
+            (await response.Content.ReadFromJsonAsync<JsonObject>())!["token"]!.GetValue<string>());
+    }
+
+    private static async IAsyncEnumerable<JsonObject> PublishedAnswer(ClaudeRequest request)
+    {
+        var data = request.Messages.Single().ToJsonString();
+        foreach (var chunk in new[]
+        {
+            FakeClaudeGateway.Ev("""{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"""),
+            new JsonObject { ["type"] = "content_block_delta", ["index"] = 0, ["delta"] = new JsonObject
+                { ["type"] = "text_delta", ["text"] = data.Contains("24 units") ? "Check damaged cartons. The live lookup reports 24 units." : "Check damaged cartons." }},
+            FakeClaudeGateway.Ev("""{"type":"content_block_delta","index":0,"delta":{"type":"citations_delta","citation":{"type":"content_block_location","document_index":0,"start_block_index":0,"end_block_index":1}}}"""),
+            FakeClaudeGateway.Ev("""{"type":"message_delta","delta":{"stop_reason":"end_turn"}}""")
+        }) yield return chunk;
+        await Task.CompletedTask;
+    }
+
+    private static async IAsyncEnumerable<JsonObject> PlanStock()
+    {
+        yield return FakeClaudeGateway.Ev("""{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"lookup","name":"hosted__get_stock","input":{"sku":"QA","organization":"wrong"}}}""");
+        yield return FakeClaudeGateway.Ev("""{"type":"message_delta","delta":{"stop_reason":"tool_use"}}""");
+        await Task.CompletedTask;
+    }
+
+    private sealed class PublishedSearch : IKnowledgeProvider
+    {
+        public List<(Guid Account, Guid Agent, Guid Revision, Guid Library)> Calls { get; } = [];
+        public Task<IReadOnlyList<KnowledgeHit>> SearchAsync(KnowledgeLibrary library, Guid agent, Guid revision, string query, CancellationToken ct)
+        {
+            Calls.Add((library.AccountId, agent, revision, library.Id));
+            return Task.FromResult<IReadOnlyList<KnowledgeHit>>([new("Receiving rule from " + library.Name + ": check damaged cartons.", library.SeedUrl)]);
+        }
+        public Task<string> CreateLibraryAsync(KnowledgeLibrary l, CancellationToken ct) => throw new NotSupportedException();
+        public Task<string?> FindLibraryAsync(KnowledgeLibrary l, CancellationToken ct) => throw new NotSupportedException();
+        public Task<string?> LibraryStateAsync(string id, CancellationToken ct) => throw new NotSupportedException();
+        public Task<string> CreateSourceAsync(KnowledgeLibrary l, CancellationToken ct) => throw new NotSupportedException();
+        public Task<string> SourceStateAsync(KnowledgeLibrary l, CancellationToken ct) => throw new NotSupportedException();
+        public Task<string> StartAsync(KnowledgeLibrary l, CancellationToken ct) => throw new NotSupportedException();
+        public Task<KnowledgeSync> SyncStateAsync(KnowledgeLibrary l, CancellationToken ct) => throw new NotSupportedException();
+        public Task DeleteAsync(string id, CancellationToken ct) => throw new NotSupportedException();
+    }
+
+    private sealed class KnowledgeMcp : IMcpGateway
+    {
+        public string? LastTool { get; private set; }
+        public JsonObject? Arguments { get; private set; }
+        private const string Schema = """{"type":"object","properties":{"sku":{"type":"string"},"organization":{"type":"string"}},"required":["sku","organization"]}""";
+        public Task<IReadOnlyList<McpToolInfo>> ListToolsAsync(ConnectionAccess access, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<McpToolInfo>>([
+                new("get_stock", null, "Look up current stock.", Schema, """{"readOnlyHint":true}"""),
+                new("delete_part", null, "Delete a part.", Schema, """{"readOnlyHint":false}""")]);
+        public Task<McpCallResult> CallToolAsync(ConnectionAccess access, string toolName, JsonObject arguments, CancellationToken ct)
+        {
+            LastTool = toolName;
+            Arguments = arguments;
+            return Task.FromResult(new McpCallResult(false, "24 units", 8));
+        }
+    }
+}

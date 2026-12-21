@@ -1,4 +1,4 @@
-name: Deploy Blabbo staging
+name: Deploy Blabbo
 
 on:
   push:
@@ -8,10 +8,17 @@ on:
       - 'Blabbo.Core/**'
       - 'Blabbo.Tests/**'
       - '.github/workflows/main_blabbo_staging.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'Blabbo.Web/**'
+      - 'Blabbo.Core/**'
+      - 'Blabbo.Tests/**'
+      - '.github/workflows/main_blabbo_staging.yml'
   workflow_dispatch:
 
 concurrency:
-  group: deploy-blabbo-web
+  group: deploy-blabbo-web-${{ github.ref }}
   cancel-in-progress: false
 
 env:
@@ -92,16 +99,16 @@ jobs:
               --startup-file "dotnet Blabbo.Web.dll" --output none
           fi
 
-      - name: Verify the staged build is ready
+      - name: Verify the public Blabbo revision
         run: |
           for attempt in {1..32}; do
             if response=$(curl --fail --silent --show-error --max-time 8 \
-              https://agentdock-staging-fzeccvfrddemc5fj.eastus-01.azurewebsites.net/health) &&
+              -H 'Cache-Control: no-cache' https://blabbo.dev/health) &&
               jq -e --arg sha "$GITHUB_SHA" '.status == "ok" and .revision == $sha' <<< "$response" >/dev/null; then
-              echo "Blabbo staging is ready for $GITHUB_SHA."
+              echo "blabbo.dev is ready for $GITHUB_SHA."
               exit 0
             fi
             sleep 12
           done
-          echo "::error::Staging did not become healthy on $GITHUB_SHA."
+          echo "::error::blabbo.dev did not become healthy on $GITHUB_SHA."
           exit 1

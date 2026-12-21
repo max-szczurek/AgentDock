@@ -137,13 +137,19 @@ public sealed partial class AgentService(BlabboDbContext db, TimeProvider time) 
             AccountId = accountId, Name = name.Length > 200 ? name[..200] : name, Description = src.Description,
             SystemPrompt = src.SystemPrompt, DefaultModelFamily = src.DefaultModelFamily, PinnedModelId = src.PinnedModelId,
             ShowModelSelector = src.ShowModelSelector, AllowedModelFamilies = src.AllowedModelFamilies,
-            MaxOutputTokens = src.MaxOutputTokens, WebSearchEnabled = src.WebSearchEnabled, WebSearchMaxUses = src.WebSearchMaxUses,
+            MaxOutputTokens = src.MaxOutputTokens, KnowledgeRequired = src.KnowledgeRequired, WebSearchEnabled = src.WebSearchEnabled, WebSearchMaxUses = src.WebSearchMaxUses,
             WebSearchDomainMode = src.WebSearchDomainMode, WebSearchDomainsJson = src.WebSearchDomainsJson,
             IdentityMode = src.IdentityMode, AllowExternalSessionId = src.AllowExternalSessionId, AppearanceJson = src.AppearanceJson, LimitsJson = src.LimitsJson,
             Status = "Disabled",
         };
         foreach (var o in src.Origins) copy.Origins.Add(new AgentAllowedOrigin { AccountId = accountId, AgentId = copy.Id, Origin = o.Origin });
         db.Agents.Add(copy);
+        var knowledge = await db.AgentKnowledgeLibraries.AsNoTracking()
+            .Where(a => a.AccountId == accountId && a.AgentId == src.Id).ToListAsync(ct);
+        db.AgentKnowledgeLibraries.AddRange(knowledge.Select(a => new AgentKnowledgeLibrary
+        {
+            AccountId = accountId, AgentId = copy.Id, LibraryId = a.LibraryId
+        }));
         var links = await db.AgentSkills.AsNoTracking().Where(a => a.AgentId == agentId).ToListAsync(ct);
         foreach (var l in links)
             db.AgentSkills.Add(new AgentSkill { AccountId = accountId, AgentId = copy.Id, SkillFileId = l.SkillFileId, SortOrder = l.SortOrder });
@@ -185,6 +191,9 @@ public sealed partial class AgentService(BlabboDbContext db, TimeProvider time) 
 
         await db.Agents.Where(a => a.DraftOfId == agentId && a.AccountId == accountId && a.DeletedUtc == null)
             .ExecuteUpdateAsync(update => update.SetProperty(a => a.DeletedUtc, now), ct);
+        await db.AgentKnowledgeLibraries.Where(a => a.AccountId == accountId
+                && (a.AgentId == agentId || db.Agents.Any(d => d.Id == a.AgentId && d.DraftOfId == agentId)))
+            .ExecuteDeleteAsync(ct);
         await db.VisitorSessions.Where(s => s.AccountId == accountId && s.RevokedUtc == null
                 && (s.AgentId == agentId || db.Agents.Any(a => a.Id == s.AgentId && a.DraftOfId == agentId)))
             .ExecuteUpdateAsync(update => update.SetProperty(s => s.RevokedUtc, now), ct);

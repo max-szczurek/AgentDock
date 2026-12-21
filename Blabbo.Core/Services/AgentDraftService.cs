@@ -109,12 +109,16 @@ public sealed class AgentDraftService(BlabboDbContext db, IAgentService agents, 
         var working = draft ?? root;
         if (!Current(working, revision)) return Stale();
 
+        if (await db.AgentKnowledgeLibraries.AnyAsync(a => a.AccountId == accountId && a.AgentId == working.Id
+            && a.VisitorGrantId != null && !db.KnowledgeLibraries.Any(l => l.AccountId == accountId
+                && l.Id == a.LibraryId && l.State == "Ready" && l.KnowledgeBaseId != null), ct))
+            return AgentResult.Fail("Sync the libraries approved for visitors before publishing.");
+
         if (await AssignmentsUnavailableAsync(working, ct))
-            return AgentResult.Fail("A selected skill, connection or tool is no longer available. Review the draft assignments.");
+            return AgentResult.Fail("A selected skill, connection, tool or knowledge library is no longer available. Review the draft assignments.");
 
         var input = AgentService.ToInput(working);
         input.Enabled = root.Status == "Enabled";
-        input.ConcurrencyStamp = root.ConcurrencyStamp;
         if (draft != null)
         {
             await ClearAssignmentsAsync(root.Id, ct);
@@ -122,6 +126,8 @@ public sealed class AgentDraftService(BlabboDbContext db, IAgentService agents, 
             await db.SaveChangesAsync(ct);
         }
 
+        // Copying revision-level settings can update the root row version within this transaction.
+        input.ConcurrencyStamp = root.ConcurrencyStamp;
         var result = await agents.UpdateAsync(accountId, root.Id, input, ct);
         if (!result.Success)
         {
@@ -131,6 +137,8 @@ public sealed class AgentDraftService(BlabboDbContext db, IAgentService agents, 
         }
 
         root.HasPublished = true;
+        root.KnowledgeEverPublished |= await db.AgentKnowledgeLibraries.AnyAsync(a =>
+            a.AccountId == accountId && a.AgentId == root.Id && a.VisitorGrantId != null, ct);
         if (draft != null)
         {
             await ClearAssignmentsAsync(draft.Id, ct);
@@ -146,6 +154,26 @@ public sealed class AgentDraftService(BlabboDbContext db, IAgentService agents, 
         await transaction.CommitAsync(ct);
         return result;
     }
+
+    public Task<AgentResult> DiscardAsync(Guid accountId, Guid id, byte[]? revision, CancellationToken ct) =>
+        RetryDeadlockAsync(async () =>
+        {
+            await using var transaction = await BeginAsync(IsolationLevel.ReadCommitted, ct);
+            var root = await LockRootAsync(accountId, id, ct);
+            if (root is null) return AgentResult.Fail("Agent not found.");
+            var draft = await DraftQuery(accountId, id).SingleOrDefaultAsync(ct);
+            if (draft is null) return AgentResult.Fail("There is no private draft to discard.");
+            if (!Current(draft, revision)) return Stale();
+
+            var now = time.GetUtcNow().UtcDateTime;
+            await ClearAssignmentsAsync(draft.Id, ct);
+            draft.DeletedUtc = now;
+            await db.VisitorSessions.Where(s => s.AccountId == accountId && s.AgentId == draft.Id && s.RevokedUtc == null)
+                .ExecuteUpdateAsync(u => u.SetProperty(s => s.RevokedUtc, now), ct);
+            await db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
+            return new AgentResult(true, [], root);
+        }, ct);
 
     private Task<IDbContextTransaction> BeginAsync(IsolationLevel isolation, CancellationToken ct) =>
         db.Database.BeginTransactionAsync(isolation, ct);
@@ -198,17 +226,28 @@ public sealed class AgentDraftService(BlabboDbContext db, IAgentService agents, 
             !db.Connections.Any(c => c.Id == a.ConnectionId && c.AccountId == agent.AccountId && c.DeletedUtc == null), ct)
         || await db.AgentHttpTools.AnyAsync(a => a.AgentId == agent.Id &&
             !db.HttpTools.Any(t => t.Id == a.HttpToolId && t.AccountId == agent.AccountId && t.DeletedUtc == null &&
-                db.Connections.Any(c => c.Id == t.ConnectionId && c.DeletedUtc == null)), ct);
+                db.Connections.Any(c => c.Id == t.ConnectionId && c.DeletedUtc == null)), ct)
+        || await db.AgentKnowledgeLibraries.AnyAsync(a => a.AccountId == agent.AccountId && a.AgentId == agent.Id
+            && !db.KnowledgeLibraries.Any(l => l.AccountId == agent.AccountId && l.Id == a.LibraryId && l.State != "Deleting"), ct);
 
     private async Task ClearAssignmentsAsync(Guid id, CancellationToken ct)
     {
         await db.AgentSkills.Where(s => s.AgentId == id).ExecuteDeleteAsync(ct);
         await db.AgentConnections.Where(c => c.AgentId == id).ExecuteDeleteAsync(ct);
         await db.AgentHttpTools.Where(t => t.AgentId == id).ExecuteDeleteAsync(ct);
+        await db.AgentKnowledgeLibraries.Where(a => a.AgentId == id).ExecuteDeleteAsync(ct);
     }
 
     private async Task CopyAssignmentsAsync(Agent source, Agent destination, CancellationToken ct)
     {
+        destination.KnowledgeRequired = source.KnowledgeRequired;
+        var knowledge = await db.AgentKnowledgeLibraries.AsNoTracking()
+            .Where(a => a.AccountId == source.AccountId && a.AgentId == source.Id).ToListAsync(ct);
+        db.AgentKnowledgeLibraries.AddRange(knowledge.Select(a => new AgentKnowledgeLibrary
+        {
+            AccountId = destination.AccountId, AgentId = destination.Id, LibraryId = a.LibraryId, VisitorGrantId = a.VisitorGrantId
+        }));
+
         var skills = await db.AgentSkills.AsNoTracking().Where(s => s.AgentId == source.Id).ToListAsync(ct);
         db.AgentSkills.AddRange(skills.Select(s => new AgentSkill
         {

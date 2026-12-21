@@ -1,5 +1,6 @@
 using Blabbo.Core.Data;
 using Blabbo.Core.Models;
+using Blabbo.Core.Knowledge;
 using Blabbo.Core.Runtime;
 using Blabbo.Core.Services;
 using Blabbo.Web.Services;
@@ -8,7 +9,8 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 
 namespace Blabbo.Web.Pages.Agents;
 
-public class EditModel(IAgentService agents, AgentDraftService drafts, IAnthropicCredentialService credentials, ICurrentAccountAccessor accounts, IWebSearchProbe searchProbe, ISkillService skillService) : PageModel
+public class EditModel(IAgentService agents, AgentDraftService drafts, IAnthropicCredentialService credentials, ICurrentAccountAccessor accounts, IWebSearchProbe searchProbe, ISkillService skillService,
+    KnowledgeOptions knowledgeOptions, KnowledgeLibraries libraries, KnowledgeAssignments knowledge) : PageModel
 {
     public class Form
     {
@@ -68,6 +70,10 @@ public class EditModel(IAgentService agents, AgentDraftService drafts, IAnthropi
     public int PromptChars { get; private set; }
     public int SkillChars { get; private set; }
     public IReadOnlyList<string> SkillErrors { get; private set; } = [];
+    public bool KnowledgeEnabled { get; private set; }
+    public bool CanDiscard { get; private set; }
+    public IReadOnlyList<KnowledgeLibrary> AvailableLibraries { get; private set; } = [];
+    public KnowledgeSelection SelectedKnowledge { get; private set; } = new([], false);
     public bool HasDraft { get; private set; }
     public bool IsLive { get; private set; }
     public bool HasKey { get; private set; }
@@ -151,6 +157,27 @@ public class EditModel(IAgentService agents, AgentDraftService drafts, IAnthropi
         return Page();
     }
 
+    public async Task<IActionResult> OnPostSaveKnowledgeAsync(Guid id, Guid[] libraryIds, Guid[] visitorLibraryIds, bool requireSources, CancellationToken ct)
+    {
+        var account = await accounts.GetAsync(ct);
+        if (account == null || !knowledgeOptions.Allows(account.Id)) return NotFound();
+        if (await agents.GetAsync(account.Id, id, ct) is not { DraftOfId: null }) return NotFound();
+        if (!ModelState.IsValid) return BadRequest();
+        var errors = await knowledge.SaveAsync(account.Id, id, ToInput(Input).ConcurrencyStamp, libraryIds, requireSources, ct, visitorLibraryIds);
+        Message = errors.Count == 0 ? "Knowledge settings saved to draft." : string.Join(" ", errors);
+        return RedirectToPage(new { id, section = "knowledge" });
+    }
+
+    public async Task<IActionResult> OnPostDiscardAsync(Guid id, CancellationToken ct)
+    {
+        var account = await accounts.GetAsync(ct);
+        if (account == null) return Forbid();
+        if (await agents.GetAsync(account.Id, id, ct) is not { DraftOfId: null }) return NotFound();
+        var result = await drafts.DiscardAsync(account.Id, id, ToInput(Input).ConcurrencyStamp, ct);
+        Message = result.Success ? "Draft discarded." : string.Join(" ", result.Errors);
+        return RedirectToPage(new { id });
+    }
+
     public async Task<IActionResult> OnPostPublishAsync(Guid id, CancellationToken ct)
     {
         var account = await accounts.GetAsync(ct);
@@ -165,6 +192,7 @@ public class EditModel(IAgentService agents, AgentDraftService drafts, IAnthropi
         var draft = await drafts.FindAsync(root.AccountId, root.Id, ct);
         var working = draft ?? root;
         HasDraft = draft != null || !root.HasPublished;
+        CanDiscard = draft != null;
         IsLive = root.Status == "Enabled";
         Input = FromInput(AgentService.ToInput(working), working.ConcurrencyStamp);
     }
@@ -185,6 +213,12 @@ public class EditModel(IAgentService agents, AgentDraftService drafts, IAnthropi
         AllSkills = await skillService.ListAsync(accountId, ct);
         if (agentId == null) return;
         var agent = await drafts.FindAsync(accountId, agentId.Value, ct) ?? await agents.GetAsync(accountId, agentId.Value, ct);
+        if (agent is not null && knowledgeOptions.Allows(accountId))
+        {
+            KnowledgeEnabled = true;
+            AvailableLibraries = await libraries.ListAsync(accountId, ct);
+            SelectedKnowledge = await knowledge.LoadAsync(agent, ct);
+        }
         var assigned = await skillService.ForAgentAsync(accountId, agent?.Id ?? agentId.Value, ct);
         AssignedSkillIds = assigned.Select(a => a.Id).ToList();
         var prompt = agent?.SystemPrompt ?? "";

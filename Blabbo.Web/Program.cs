@@ -157,6 +157,44 @@ builder.Services.AddSingleton(sp =>
     return o;
 });
 builder.Services.AddBlabboCore();
+var knowledge = config.GetSection("Blabbo:Knowledge").Get<Blabbo.Core.Knowledge.KnowledgeOptions>() ?? new();
+builder.Services.AddSingleton(knowledge);
+if (knowledge.UsesAzureFederation && knowledge.Configured)
+    builder.Services.AddSingleton<Amazon.Runtime.AWSCredentials>(sp =>
+        new Blabbo.Core.Knowledge.AzureBedrockCredentials(sp.GetRequiredService<Azure.Core.TokenCredential>(),
+            knowledge.AzureFederationScope, knowledge.WorkloadRoleArn, knowledge.Region));
+
+builder.Services.AddSingleton<Amazon.BedrockAgent.IAmazonBedrockAgent>(sp =>
+{
+    var aws = new Amazon.BedrockAgent.AmazonBedrockAgentConfig
+    {
+        RegionEndpoint = Amazon.RegionEndpoint.GetBySystemName(sp.GetRequiredService<Blabbo.Core.Knowledge.KnowledgeOptions>().Region), MaxErrorRetry = 1
+    };
+    var federated = sp.GetService<Amazon.Runtime.AWSCredentials>();
+    return federated is null
+        ? new Amazon.BedrockAgent.AmazonBedrockAgentClient(aws)
+        : new Amazon.BedrockAgent.AmazonBedrockAgentClient(federated, aws);
+});
+builder.Services.AddSingleton<Amazon.SecurityToken.IAmazonSecurityTokenService>(sp =>
+{
+    var aws = new Amazon.SecurityToken.AmazonSecurityTokenServiceConfig
+    {
+        RegionEndpoint = Amazon.RegionEndpoint.GetBySystemName(sp.GetRequiredService<Blabbo.Core.Knowledge.KnowledgeOptions>().Region), MaxErrorRetry = 1
+    };
+    var federated = sp.GetService<Amazon.Runtime.AWSCredentials>();
+    return federated is null
+        ? new Amazon.SecurityToken.AmazonSecurityTokenServiceClient(aws)
+        : new Amazon.SecurityToken.AmazonSecurityTokenServiceClient(federated, aws);
+});
+builder.Services.AddScoped<Blabbo.Core.Knowledge.IKnowledgeProvider>(sp => new Blabbo.Core.Knowledge.BedrockKnowledge(
+    sp.GetRequiredService<Blabbo.Core.Knowledge.KnowledgeOptions>(),
+    () => sp.GetRequiredService<Amazon.BedrockAgent.IAmazonBedrockAgent>(),
+    () => sp.GetRequiredService<Amazon.SecurityToken.IAmazonSecurityTokenService>()));
+builder.Services.AddScoped<Blabbo.Core.Knowledge.KnowledgeLibraries>();
+builder.Services.AddScoped<Blabbo.Core.Knowledge.KnowledgeAssignments>();
+builder.Services.AddScoped<Blabbo.Core.Knowledge.KnowledgeRetrieval>();
+builder.Services.AddScoped<Blabbo.Core.Knowledge.KnowledgeResponseService>();
+builder.Services.AddScoped<Blabbo.Core.Knowledge.HostedKnowledgeFacts>();
 builder.Services.AddSingleton<IKeyWrapper>(sp =>
 {
     var kek = config.BlabboValue("BLABBO_KEYVAULT_KEY_ID");

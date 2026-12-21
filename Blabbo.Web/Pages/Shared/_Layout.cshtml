@@ -1,4 +1,6 @@
 @inject Blabbo.Web.Services.AccessGate Gate
+@inject Blabbo.Web.Services.ICurrentAccountAccessor CurrentAccount
+@inject Blabbo.Core.Knowledge.KnowledgeOptions Knowledge
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -16,11 +18,14 @@
 @{
     var signedIn = User.Identity?.IsAuthenticated == true;
     var path = Context.Request.Path;
-    var links = new (string Label, string Url, string Icon)[]
+    var links = new List<(string Label, string Url, string Icon)>
     {
         ("Agents", "/", "▦"), ("Skills", "/Skills", "▤"), ("Connections", "/Connections", "⇄"),
         ("HTTP tools", "/HttpTools", "⌘"), ("Hosted integrations", "/HostedIntegrations", "◇"), ("Settings", "/Settings", "⚙")
     };
+    if (signedIn && Knowledge.Configured && await CurrentAccount.GetAsync(Context.RequestAborted) is { } account
+        && Knowledge.Allows(account.Id))
+        links.Insert(1, ("Knowledge", "/Knowledge", "▤"));
 }
 <a class="skip-link" href="#main">Skip to content</a>
 <div class="app-shell @(signedIn ? "" : "signed-out")">

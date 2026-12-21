@@ -2,7 +2,7 @@ using System.Text.Json.Nodes;
 
 namespace Blabbo.Core.Runtime;
 
-public sealed record CitationSource(int Index, string Url, string Title, string CitedText);
+public sealed record CitationSource(int Index, string Url, string Title, string CitedText, string Kind = "web");
 
 /// <summary>
 /// Numbers web sources across a whole turn (several model calls when a search pauses the turn), de-duplicated by URL.

@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Blabbo.Core.Data;
+using Blabbo.Core.Knowledge;
 using Microsoft.EntityFrameworkCore;
 
 namespace Blabbo.Core.Runtime;
@@ -20,7 +21,7 @@ public interface IConversationService
     Task<IReadOnlyList<JsonNode>> HistoryAsync(Conversation c, int charBudget, CancellationToken ct = default);
 }
 
-public sealed class ConversationService(BlabboDbContext db, TimeProvider time) : IConversationService
+public sealed class ConversationService(BlabboDbContext db, TimeProvider time, KnowledgeOptions? knowledge = null) : IConversationService
 {
     public const int DefaultHistoryChars = 400_000;
 
@@ -39,14 +40,14 @@ public sealed class ConversationService(BlabboDbContext db, TimeProvider time) :
 
     public async Task<IReadOnlyList<ConversationView>> ListAsync(VisitorSession session, CancellationToken ct = default) =>
         await db.Conversations.AsNoTracking()
-            .Where(c => c.AgentId == session.AgentId && c.ExternalUserId == session.ExternalUserId && c.HostedIntegrationId == session.HostedIntegrationId && c.DeletedUtc == null && c.MessageCount > 0
+            .Where(c => c.AccountId == session.AccountId && c.AgentId == session.AgentId && c.ExternalUserId == session.ExternalUserId && c.HostedIntegrationId == session.HostedIntegrationId && c.DeletedUtc == null && c.MessageCount > 0
                 && (session.ExternalSessionId == null ? c.VisitorSessionId == session.Id : c.ExternalSessionId == session.ExternalSessionId))
             .OrderByDescending(c => c.UpdatedUtc).Take(50)
             .Select(c => new ConversationView(c.Id, c.Title, c.UpdatedUtc)).ToListAsync(ct);
 
     /// <summary>Returns the conversation only if it belongs to this exact session; callers answer 404 otherwise.</summary>
     public Task<Conversation?> GetOwnedAsync(VisitorSession session, Guid conversationId, CancellationToken ct = default) =>
-        db.Conversations.FirstOrDefaultAsync(c => c.Id == conversationId && c.AgentId == session.AgentId && c.ExternalUserId == session.ExternalUserId && c.HostedIntegrationId == session.HostedIntegrationId && c.DeletedUtc == null
+        db.Conversations.FirstOrDefaultAsync(c => c.Id == conversationId && c.AccountId == session.AccountId && c.AgentId == session.AgentId && c.ExternalUserId == session.ExternalUserId && c.HostedIntegrationId == session.HostedIntegrationId && c.DeletedUtc == null
             && (session.ExternalSessionId == null ? c.VisitorSessionId == session.Id : c.ExternalSessionId == session.ExternalSessionId), ct);
 
     public async Task<IReadOnlyList<MessageView>> MessagesAsync(Conversation conversation, CancellationToken ct = default)
@@ -54,14 +55,31 @@ public sealed class ConversationService(BlabboDbContext db, TimeProvider time) :
         var rows = await db.ConversationMessages.AsNoTracking()
             .Where(m => m.ConversationId == conversation.Id)
             .OrderBy(m => m.Sequence)
-            .Select(m => new { m.Id, m.TurnId, m.Role, m.DisplayText, m.ContentJson, m.IsIncomplete, m.CreatedUtc, m.CitationsJson }).ToListAsync(ct);
+            .Select(m => new { m.Id, m.TurnId, m.Role, m.DisplayText, m.ContentJson, m.IsIncomplete, m.CreatedUtc, m.CitationsJson, m.KnowledgeReadsJson }).ToListAsync(ct);
+        var visible = new HashSet<KnowledgeRead>();
+        if (knowledge?.Allows(conversation.AccountId) == true && rows.Any(r => r.KnowledgeReadsJson is not null))
+        {
+            var approved = await (from link in db.AgentKnowledgeLibraries
+                join library in db.KnowledgeLibraries on new { link.AccountId, link.LibraryId } equals new { library.AccountId, LibraryId = library.Id }
+                join agent in db.Agents on new { link.AccountId, Id = link.AgentId } equals new { agent.AccountId, agent.Id }
+                where link.AccountId == conversation.AccountId && link.AgentId == conversation.AgentId
+                    && link.VisitorGrantId != null && library.State == "Ready" && library.KnowledgeBaseId != null
+                    && agent.HasPublished && agent.DraftOfId == null && agent.Status == "Enabled" && agent.DeletedUtc == null
+                select new KnowledgeRead(library.Id, library.SyncRequestId, link.VisitorGrantId)).ToListAsync(ct);
+            visible.UnionWith(approved);
+        }
         var files = (await db.ChatAttachments.AsNoTracking()
             .Where(file => file.ConversationId == conversation.Id && file.TurnId != null).ToListAsync(ct))
             .ToLookup(file => file.TurnId, ManagedAttachments.View);
         return rows.Where(r => r.Role == "assistant" || IsVisitorText(r.ContentJson))
             .Where(r => r.DisplayText.Length > 0 || r.Role == "assistant" && r.IsIncomplete)
-            .Select(r => new MessageView(r.Id, r.Role, r.DisplayText, r.IsIncomplete, r.CreatedUtc, ParseCitations(r.CitationsJson),
-                r.Role == "user" && files.Contains(r.TurnId) ? files[r.TurnId].ToArray() : null)).ToList();
+            .Select(r =>
+            {
+                var available = r.KnowledgeReadsJson is null || CanReplay(r.KnowledgeReadsJson, visible);
+                return new MessageView(r.Id, r.Role, available ? r.DisplayText : "The documentation used for this answer is no longer available.",
+                    r.IsIncomplete, r.CreatedUtc, available ? ParseCitations(r.CitationsJson) : null,
+                    r.Role == "user" && files.Contains(r.TurnId) ? files[r.TurnId].ToArray() : null);
+            }).ToList();
     }
 
     public async Task<bool> TryBeginTurnAsync(Conversation c, Guid turnId, TimeSpan lease, CancellationToken ct = default)
@@ -101,8 +119,10 @@ public sealed class ConversationService(BlabboDbContext db, TimeProvider time) :
     /// </summary>
     public async Task<IReadOnlyList<JsonNode>> HistoryAsync(Conversation c, int charBudget, CancellationToken ct = default)
     {
-        var rows = await db.ConversationMessages.AsNoTracking()
-            .Where(m => m.ConversationId == c.Id && !m.IsIncomplete)
+        // A tool-enabled request must not replay text generated from untrusted knowledge documents.
+        var history = db.ConversationMessages.AsNoTracking().Where(m => m.ConversationId == c.Id && !m.IsIncomplete);
+        var rows = await history.Where(m => !db.ConversationMessages.Any(g => g.ConversationId == c.Id
+                && g.TurnId == m.TurnId && g.KnowledgePreview))
             .OrderBy(m => m.Sequence).Select(m => new { m.TurnId, m.Role, m.ContentJson }).ToListAsync(ct);
         var turns = rows.GroupBy(r => r.TurnId).Select(g => g.ToList()).ToList();
         var total = rows.Sum(r => r.ContentJson.Length);
@@ -111,6 +131,16 @@ public sealed class ConversationService(BlabboDbContext db, TimeProvider time) :
             total -= turns[skip++].Sum(r => r.ContentJson.Length);
         return turns.Skip(skip).SelectMany(t => t)
             .Select(r => (JsonNode)new JsonObject { ["role"] = r.Role, ["content"] = JsonNode.Parse(r.ContentJson) }).ToList();
+    }
+
+    private static bool CanReplay(string json, HashSet<KnowledgeRead> current)
+    {
+        try
+        {
+            var reads = System.Text.Json.JsonSerializer.Deserialize<List<KnowledgeRead>>(json);
+            return reads is { Count: > 0 } && reads.All(current.Contains);
+        }
+        catch (System.Text.Json.JsonException) { return false; }
     }
 
     private static IReadOnlyList<CitationSource>? ParseCitations(string? json)

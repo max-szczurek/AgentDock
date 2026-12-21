@@ -1,0 +1,267 @@
+using System.Data;
+using System.Diagnostics;
+using Amazon.Runtime;
+using Blabbo.Core.Data;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+
+namespace Blabbo.Core.Knowledge;
+
+public sealed class KnowledgeInputException(string message) : Exception(message);
+
+public sealed class KnowledgeLibraries(BlabboDbContext db, KnowledgeOptions options,
+    IKnowledgeProvider provider, KnowledgeAssignments assignments, TimeProvider time, ILogger<KnowledgeLibraries> log)
+{
+    private const int MaxLibrariesPerAccount = 3;
+    private const int MaxLibraries = 20;
+    private const int SearchesPerLibraryPerDay = 100;
+
+    private DateTime Now => time.GetUtcNow().UtcDateTime;
+    private IQueryable<KnowledgeLibrary> Owned(Guid accountId) =>
+        db.KnowledgeLibraries.Where(x => x.AccountId == accountId);
+
+    private void RequirePilot(Guid accountId)
+    {
+        if (!options.Allows(accountId)) throw new KeyNotFoundException();
+    }
+
+    public async Task<IReadOnlyList<KnowledgeLibrary>> ListAsync(Guid accountId, CancellationToken ct)
+    {
+        RequirePilot(accountId);
+        return await Owned(accountId).AsNoTracking().OrderBy(x => x.Name).ToListAsync(ct);
+    }
+
+    public async Task<Guid> CreateAsync(Guid accountId, string? name, string? url, int depth, bool permission, CancellationToken ct)
+    {
+        RequirePilot(accountId);
+        var seed = KnowledgeWebsite.Parse(url, options.AllowedHosts);
+        name = name?.Trim();
+        if (!permission) throw new KnowledgeInputException("Confirm that you have permission to index the website.");
+        if (seed is null) throw new KnowledgeInputException("Enter an HTTPS page on an approved host without a query or fragment.");
+        if (name is not { Length: > 0 and <= 140 } || depth is < 0 or > 1)
+            throw new KnowledgeInputException("Enter a library name and choose a supported crawl depth.");
+
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        if (await db.KnowledgeLibraries.CountAsync(ct) >= MaxLibraries
+            || await Owned(accountId).CountAsync(ct) >= MaxLibrariesPerAccount)
+            throw new KnowledgeInputException("The pilot library limit has been reached.");
+        var library = new KnowledgeLibrary
+        {
+            AccountId = accountId, Name = name, SeedUrl = seed.AbsoluteUri, CrawlDepth = depth,
+            PermissionConfirmedUtc = Now, UsageDayUtc = Now.Date
+        };
+        db.KnowledgeLibraries.Add(library);
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+        return library.Id;
+    }
+
+    public async Task SetAssignmentAsync(Guid accountId, Guid libraryId, Guid agentId, bool attached, CancellationToken ct)
+    {
+        RequirePilot(accountId);
+        if (!await Owned(accountId).AnyAsync(l => l.Id == libraryId && l.State != "Deleting", ct))
+            throw new KeyNotFoundException();
+        var working = await assignments.WorkingAsync(accountId, agentId, ct) ?? throw new KeyNotFoundException();
+        var current = await assignments.LoadAsync(working, ct);
+        var ids = attached ? current.Libraries.Append(libraryId) : current.Libraries.Where(id => id != libraryId);
+        var selected = ids.Distinct().ToArray();
+        var errors = await assignments.SaveAsync(accountId, agentId, working.ConcurrencyStamp, selected,
+            current.Required && selected.Length != 0, ct, current.VisitorLibraries?.Intersect(selected));
+        if (errors.Count != 0) throw new KnowledgeInputException(string.Join(" ", errors));
+    }
+
+    public async Task AdvanceAsync(Guid accountId, Guid libraryId, bool synchronize, bool delete, CancellationToken ct)
+    {
+        RequirePilot(accountId);
+        var library = await Owned(accountId).SingleOrDefaultAsync(x => x.Id == libraryId, ct)
+            ?? throw new KeyNotFoundException();
+        if (library.LeaseUntilUtc > Now) throw new KnowledgeInputException("An operation is in progress. Check again shortly.");
+        if (delete) library.State = "Deleting";
+        if (!delete && synchronize && library.State is "New" or "Ready" or "Failed")
+        {
+            if (library.LastSyncAttemptUtc > Now.AddMinutes(-5))
+                throw new KnowledgeInputException("Wait five minutes between sync attempts.");
+            if (library.State != "Failed" || library.IngestionJobId is not null)
+            {
+                library.SyncRequestId = Guid.NewGuid();
+                library.IngestionJobId = null;
+            }
+            library.SyncRequestId ??= Guid.NewGuid();
+            library.LastSyncAttemptUtc = Now;
+            library.State = "Syncing";
+        }
+        if (library.State is not ("Syncing" or "Deleting")) return;
+        library.LeaseUntilUtc = Now.AddMinutes(2);
+        library.Failure = null;
+        try { await db.SaveChangesAsync(ct); }
+        catch (DbUpdateConcurrencyException)
+        {
+            throw new KnowledgeInputException("The library changed. Reload it before continuing.");
+        }
+
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(45));
+            if (library.State == "Deleting")
+                await DeleteAsync(library, timeout.Token);
+            else
+                await SynchronizeAsync(library, timeout.Token);
+        }
+        catch (AmazonServiceException ex)
+        {
+            log.LogWarning("Knowledge operation failed with AWS error {Code} and request {RequestId}", ex.ErrorCode, ex.RequestId);
+            library.Failure = "Bedrock could not complete this step. Check progress to retry.";
+        }
+        catch (AmazonClientException)
+        {
+            log.LogWarning("The Bedrock client could not complete a knowledge operation.");
+            library.Failure = "Bedrock is unavailable. Check progress to retry.";
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            library.Failure = "Bedrock timed out. Check progress to continue.";
+        }
+        finally
+        {
+            library.LeaseUntilUtc = null;
+            await db.SaveChangesAsync(CancellationToken.None);
+        }
+    }
+
+    private async Task DeleteAsync(KnowledgeLibrary library, CancellationToken ct)
+    {
+        if (library.SyncRequestId is not null)
+            library.KnowledgeBaseId ??= await provider.FindLibraryAsync(library, ct);
+        if (library.KnowledgeBaseId is { } id && await provider.LibraryStateAsync(id, ct) is { } state)
+        {
+            if (state != "DELETING") await provider.DeleteAsync(id, ct);
+            return;
+        }
+        db.KnowledgeLibraries.Remove(library);
+    }
+
+    private async Task SynchronizeAsync(KnowledgeLibrary library, CancellationToken ct)
+    {
+        if (library.KnowledgeBaseId is null)
+        {
+            library.KnowledgeBaseId = await provider.CreateLibraryAsync(library, ct);
+            await db.SaveChangesAsync(CancellationToken.None);
+        }
+        switch (await provider.LibraryStateAsync(library.KnowledgeBaseId, ct))
+        {
+            case "CREATING": return;
+            case "ACTIVE": break;
+            default: Fail(library, "Bedrock could not prepare the library. Delete it and create a new one if retry fails."); return;
+        }
+        if (library.DataSourceId is null)
+        {
+            library.DataSourceId = await provider.CreateSourceAsync(library, ct);
+            await db.SaveChangesAsync(CancellationToken.None);
+        }
+        switch (await provider.SourceStateAsync(library, ct))
+        {
+            case "CREATING": return;
+            case "AVAILABLE": break;
+            default: Fail(library, "Bedrock could not prepare the website source. Check the source before retrying."); return;
+        }
+        if (library.IngestionJobId is null)
+        {
+            library.IngestionJobId = await provider.StartAsync(library, ct);
+            return;
+        }
+        var sync = await provider.SyncStateAsync(library, ct);
+        if (sync.State is "STARTING" or "IN_PROGRESS" or "STOPPING") return;
+        if (sync.State != "COMPLETE" || sync.Failed > 0)
+        {
+            Fail(library, "The website sync failed. Check the URL and the site's crawler rules.");
+            return;
+        }
+        if (library.LastSuccessfulSyncUtc is null && sync.Indexed == 0)
+        {
+            Fail(library, "No pages were indexed. Check that the URL is public and its robots.txt allows crawling.");
+            return;
+        }
+        library.LastSuccessfulSyncUtc = Now;
+        library.State = "Ready";
+    }
+
+    private static void Fail(KnowledgeLibrary library, string message)
+    {
+        library.State = "Failed";
+        library.Failure = message;
+    }
+
+    public async Task<IReadOnlyList<KnowledgeHit>> SearchAsync(Guid accountId, Guid libraryId, Guid agentId, string? query, CancellationToken ct)
+    {
+        RequirePilot(accountId);
+        var working = await assignments.WorkingAsync(accountId, agentId, ct) ?? throw new KeyNotFoundException();
+        return await SearchRevisionAsync(accountId, libraryId, agentId, working.Id, query, ct);
+    }
+
+    internal async Task<IReadOnlyList<KnowledgeHit>> SearchRevisionAsync(
+        Guid accountId, Guid libraryId, Guid agentId, Guid revisionId, string? query, CancellationToken ct, Guid? visitorGrant = null)
+    {
+        RequirePilot(accountId);
+        query = query?.Trim();
+        if (query is not { Length: > 0 and <= 500 }) throw new KnowledgeInputException("Enter a question of up to 500 characters.");
+
+        var available = Owned(accountId).Where(x => x.Id == libraryId && x.State == "Ready" && x.KnowledgeBaseId != null
+            && db.AgentKnowledgeLibraries.Any(a => a.AccountId == accountId && a.AgentId == revisionId && a.LibraryId == x.Id
+                && (visitorGrant == null || a.VisitorGrantId == visitorGrant))
+            && db.Agents.Any(a => a.AccountId == accountId && a.Id == revisionId && a.DeletedUtc == null
+                && (a.DraftOfId == agentId || (a.DraftOfId == null && a.Id == agentId))));
+        var library = await available.AsNoTracking().SingleOrDefaultAsync(ct) ?? throw new KeyNotFoundException();
+        var day = Now.Date;
+        await using (var transaction = await db.Database.BeginTransactionAsync(ct))
+        {
+            // This ledger survives library removal, so creating new libraries cannot reset the deployment budget.
+            var reserved = await db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE dbo.KnowledgeRetrievalDaily WITH (UPDLOCK, HOLDLOCK)
+                    SET Requests = Requests + 1 WHERE DayUtc = {day} AND Requests < {options.MaxDailyRetrievals};
+                IF @@ROWCOUNT = 0 AND NOT EXISTS
+                    (SELECT 1 FROM dbo.KnowledgeRetrievalDaily WITH (UPDLOCK, HOLDLOCK) WHERE DayUtc = {day})
+                    INSERT dbo.KnowledgeRetrievalDaily (DayUtc, Requests) VALUES ({day}, 1);
+                """, ct);
+            if (reserved != 1) throw new KnowledgeInputException("Knowledge search has reached the deployment's daily limit.");
+            var spent = await available.Where(x => x.SyncRequestId == library.SyncRequestId
+                    && (x.UsageDayUtc < day || x.UsageDayUtc == day && x.RetrievalCount < SearchesPerLibraryPerDay))
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(x => x.RetrievalCount, x => x.UsageDayUtc == day ? x.RetrievalCount + 1 : 1)
+                    .SetProperty(x => x.UsageDayUtc, day), ct);
+            if (spent == 0) throw new KnowledgeInputException("The library changed or reached its daily search limit.");
+            await transaction.CommitAsync(ct);
+        }
+
+        var started = Stopwatch.GetTimestamp();
+        IReadOnlyList<KnowledgeHit> hits;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(20));
+        try { hits = await provider.SearchAsync(library, agentId, revisionId, query, timeout.Token); }
+        catch (AmazonServiceException ex)
+        {
+            log.LogWarning("Knowledge retrieval failed with AWS error {Code} and request {RequestId}", ex.ErrorCode, ex.RequestId);
+            throw new KnowledgeInputException("Bedrock could not search this library. Try again shortly.");
+        }
+        catch (UnauthorizedAccessException)
+        {
+            log.LogWarning("A Bedrock credential scope failed local validation.");
+            throw new KnowledgeInputException("Bedrock is unavailable. Try again shortly.");
+        }
+        catch (AmazonClientException)
+        {
+            log.LogWarning("The Bedrock client could not complete a knowledge search.");
+            throw new KnowledgeInputException("Bedrock is unavailable. Try again shortly.");
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new KnowledgeInputException("Bedrock search timed out. Try again shortly.");
+        }
+        if (!await available.AnyAsync(x => x.SyncRequestId == library.SyncRequestId, ct))
+            throw new KeyNotFoundException();
+        var verified = hits.Where(h => KnowledgeWebsite.IsInScope(library, h.SourceUrl)).ToList();
+        log.LogInformation("Bedrock retrieval completed in {ElapsedMilliseconds} ms with {PassageCount} eligible passages.",
+            Stopwatch.GetElapsedTime(started).TotalMilliseconds, verified.Count);
+        return verified;
+    }
+}

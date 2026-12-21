@@ -24,7 +24,7 @@ public sealed class HostedIntegrationInput
 public sealed record HostedIntegrationSave(HostedIntegration? Integration, IReadOnlyList<string> Errors);
 public sealed record HostedIntegrationSummary(Guid Id, string Name, string Agent, string HistoryMode, bool Enabled);
 public sealed record HostedKeySummary(Guid Id, string Name, DateTime CreatedUtc, DateTime? RevokedUtc);
-public sealed record HostedIntegrationAccess(HostedIntegration Integration, Agent Agent);
+public sealed record HostedIntegrationAccess(HostedIntegration Integration, Agent Agent, Guid KeyId);
 
 public sealed class HostedIntegrationService(BlabboDbContext db, IConnectionService connections, TimeProvider time)
 {
@@ -139,7 +139,7 @@ public sealed class HostedIntegrationService(BlabboDbContext db, IConnectionServ
                                integration.Enabled && agent.Status == "Enabled" && agent.DeletedUtc == null && account.Status == "Active"
                          select new { key.KeyHash, Integration = integration, Agent = agent }).SingleOrDefaultAsync(ct);
         return row is not null && CryptographicOperations.FixedTimeEquals(row.KeyHash, Hash(secret))
-            ? new(row.Integration, row.Agent) : null;
+            ? new(row.Integration, row.Agent, keyId) : null;
     }
 
     public static string[] ToolNames(HostedIntegration integration) =>

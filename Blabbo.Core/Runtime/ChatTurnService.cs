@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using System.Threading.Channels;
 using Blabbo.Core.Data;
 using Blabbo.Core.Mcp;
+using Blabbo.Core.Knowledge;
 using Blabbo.Core.Models;
 using Blabbo.Core.Services;
 using Microsoft.Extensions.DependencyInjection;
@@ -11,7 +12,8 @@ namespace Blabbo.Core.Runtime;
 
 public sealed record WidgetEvent(string Name, JsonObject Data);
 public sealed record TurnRequest(Agent Agent, VisitorSession Session, Conversation Conversation, string Text, string? ModelFamily, string? ClientIp, HostedMcpTurn? HostedMcp = null, string? PageContext = null,
-    Guid[]? AttachmentIds = null, AttachmentOverride? AttachmentOverride = null);
+    Guid[]? AttachmentIds = null, AttachmentOverride? AttachmentOverride = null, string? PreviewOwnerUserId = null,
+    HostedKnowledgeAccess? HostedKnowledge = null);
 public sealed record TurnRejection(int Status, string Code, string Message);
 
 public sealed class TurnHandle(Guid turnId, ChannelReader<WidgetEvent> events, CancellationTokenSource cts)
@@ -211,6 +213,44 @@ public sealed class ChatTurnService(
             var skillFiles = await skills.ForAgentAsync(r.Agent.AccountId, r.Agent.Id, CancellationToken.None);
             var system = InstructionAssembler.Assemble(r.Agent.SystemPrompt,
                 skillFiles.Select(f => new SkillText(f.DisplayName, f.FileName, f.Version, f.Content)).ToList(), time.GetUtcNow());
+            if (resume is null && (r.Agent.KnowledgeEverPublished || r.Session.Mode == "Preview" && r.PreviewOwnerUserId is not null))
+            {
+                await using var knowledgeScope = scopes.CreateAsyncScope();
+                var knowledge = knowledgeScope.ServiceProvider.GetRequiredService<KnowledgeResponseService>();
+                var access = new KnowledgeTurn(r.Agent, r.Text, r.Session, r.Conversation, r.PreviewOwnerUserId, r.HostedKnowledge);
+                var answer = await knowledge.TryAnswerAsync(access, model.ModelId, apiKey, maxTokens, system, ct, r.HostedMcp);
+                if (answer is not null)
+                {
+                    inTok += answer.InputTokens;
+                    outTok += answer.OutputTokens;
+                    toolCalls += answer.ToolCalls;
+                    var message = await conversations.AppendAsync(r.Conversation, new ConversationMessage
+                    {
+                        TurnId = turnId, Role = "assistant", DisplayText = answer.DisplayText,
+                        ContentJson = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = answer.Text }).ToJsonString(),
+                        ModelId = model.ModelId, ModelFamily = model.Family.ToString().ToLowerInvariant(),
+                        StopReason = "end_turn", KnowledgePreview = true, InputTokens = answer.InputTokens, OutputTokens = answer.OutputTokens,
+                        CitationsJson = answer.Sources.Count == 0 ? null : System.Text.Json.JsonSerializer.Serialize(answer.Sources),
+                        KnowledgeReadsJson = answer.Reads is null ? null : System.Text.Json.JsonSerializer.Serialize(answer.Reads)
+                    }, CancellationToken.None);
+                    if (answer.Reads is { } reads &&
+                        !await knowledgeScope.ServiceProvider.GetRequiredService<KnowledgeRetrieval>().IsCurrentAsync(access, reads, ct))
+                    {
+                        Emit("text.delta", new JsonObject { ["text"] = KnowledgeResponseService.Unavailable });
+                        Emit("message.completed", new JsonObject { ["messageId"] = message.Id, ["stopReason"] = "end_turn" });
+                        return;
+                    }
+                    foreach (var source in answer.Sources)
+                        Emit("citation", new JsonObject
+                        {
+                            ["index"] = source.Index, ["url"] = source.Url, ["title"] = source.Title,
+                            ["citedText"] = source.CitedText, ["kind"] = source.Kind
+                        });
+                    Emit("text.delta", new JsonObject { ["text"] = answer.DisplayText, ["plainText"] = answer.Text });
+                    Emit("message.completed", new JsonObject { ["messageId"] = message.Id, ["stopReason"] = "end_turn" });
+                    return;
+                }
+            }
             if (r.PageContext is not null) system = [..system, HostedPageContext.Instructions()];
             var fileContext = files?.Context;
             if (fileContext is not null) system = [..system, AttachmentContext.Instructions];

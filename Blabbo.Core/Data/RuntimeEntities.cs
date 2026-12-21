@@ -57,6 +57,9 @@ public class ConversationMessage
     public int CacheWriteTokens { get; set; }
     public int WebSearchRequests { get; set; }
     public bool IsIncomplete { get; set; }
+    // Marks documentation turns as display-only in model history, including published turns.
+    public bool KnowledgePreview { get; set; }
+    public string? KnowledgeReadsJson { get; set; }
     public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
 }
 

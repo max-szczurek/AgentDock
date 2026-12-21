@@ -10,6 +10,8 @@ public class BlabboDbContext(DbContextOptions<BlabboDbContext> options)
 {
     public DbSet<AccountLink> AccountLinks => Set<AccountLink>();
     public DbSet<Account> Accounts => Set<Account>();
+    public DbSet<KnowledgeLibrary> KnowledgeLibraries => Set<KnowledgeLibrary>();
+    public DbSet<AgentKnowledgeLibrary> AgentKnowledgeLibraries => Set<AgentKnowledgeLibrary>();
     public DbSet<Agent> Agents => Set<Agent>();
     public DbSet<AgentAllowedOrigin> AgentAllowedOrigins => Set<AgentAllowedOrigin>();
     public DbSet<SkillFile> SkillFiles => Set<SkillFile>();
@@ -85,6 +87,26 @@ public class BlabboDbContext(DbContextOptions<BlabboDbContext> options)
             e.Property(x => x.UpdatedUtc).HasColumnType("datetime2(3)");
             e.Property(x => x.DeletedUtc).HasColumnType("datetime2(3)");
             e.HasMany(x => x.Origins).WithOne().HasForeignKey(o => o.AgentId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<KnowledgeLibrary>(e =>
+        {
+            e.ToTable("KnowledgeLibrary");
+            e.HasKey(x => new { x.AccountId, x.Id });
+            e.Property(x => x.Version).IsRowVersion();
+            e.Property(x => x.State).HasMaxLength(16).IsUnicode(false);
+            e.Property(x => x.KnowledgeBaseId).HasMaxLength(10).IsUnicode(false);
+            e.Property(x => x.DataSourceId).HasMaxLength(10).IsUnicode(false);
+            e.Property(x => x.IngestionJobId).HasMaxLength(10).IsUnicode(false);
+            e.Property(x => x.UsageDayUtc).HasColumnType("date");
+        });
+        builder.Entity<AgentKnowledgeLibrary>(e =>
+        {
+            e.ToTable("AgentKnowledgeLibrary");
+            e.HasKey(x => new { x.AccountId, x.AgentId, x.LibraryId });
+            e.HasOne<KnowledgeLibrary>().WithMany().HasForeignKey(x => new { x.AccountId, Id = x.LibraryId });
+            e.HasOne<Agent>().WithMany().HasForeignKey(x => new { x.AccountId, Id = x.AgentId })
+                .HasPrincipalKey(a => new { a.AccountId, a.Id }).OnDelete(DeleteBehavior.NoAction);
         });
 
         builder.Entity<AgentAllowedOrigin>(e =>

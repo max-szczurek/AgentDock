@@ -450,7 +450,10 @@ public class WidgetTests
         var csp = embed.Headers.GetValues("Content-Security-Policy").Single();
         Assert.IsTrue(csp.EndsWith("frame-ancestors 'self'", StringComparison.Ordinal));
 
-        var v = env.Visitor();
+        anon.DefaultRequestHeaders.Authorization = new("Bearer", token);
+        Assert.AreEqual(HttpStatusCode.NotFound, (await anon.GetAsync($"/api/widget/v1/agents/{env.Agent.Id}/config")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, (await anon.PostAsync("/api/widget/v1/conversations", null)).StatusCode);
+        var v = env.Owner;
         v.DefaultRequestHeaders.Authorization = new("Bearer", token);
         Assert.AreEqual(HttpStatusCode.OK, (await v.GetAsync($"/api/widget/v1/agents/{env.Agent.Id}/config")).StatusCode);
         env.Claude.Script = (_, _) => FakeClaudeGateway.Text("preview works");
@@ -530,7 +533,8 @@ public class WidgetTests
         var previewSession = (await minted.Content.ReadFromJsonAsync<JsonObject>())!;
         var draftId = previewSession["agentId"]!.GetValue<Guid>();
         Assert.AreNotEqual(agentId, draftId);
-        using var preview = env.Visitor();
+        using var preview = env.Factory.NewClient();
+        await WebHelpers.LoginAsync(preview, env.Email, env.Secret);
         preview.DefaultRequestHeaders.Authorization = new("Bearer", previewSession["token"]!.GetValue<string>());
         var previewConversation = await NewConversationAsync(preview);
 

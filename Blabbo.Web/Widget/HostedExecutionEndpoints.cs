@@ -43,7 +43,7 @@ public static class HostedExecutionEndpoints
         if (error is not null) return error;
         return await StreamAsync(ctx, (emit, cancellation) =>
             execution.RunAsync(hosted.Agent, hosted.User, hosted.Workspace, body.ReadOnly ? tools!.AsReadOnly() : tools!,
-                messages, emit, cancellation, pageContext, attachments), ct);
+                messages, emit, cancellation, pageContext, attachments, hosted.KnowledgeAccess("Host")), ct);
     }
 
     internal static async Task<IResult> StreamAsync(HttpContext ctx,

@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Blabbo.Core.Data;
+using Blabbo.Core.Knowledge;
 using Blabbo.Core.Services;
 using Blabbo.Core.Runtime;
 using Microsoft.EntityFrameworkCore;
@@ -11,7 +12,10 @@ namespace Blabbo.Web.Widget;
 
 /// <summary>Accepts authenticated backend-to-backend calls from a configured host.</summary>
 internal sealed record HostedCaller(Agent Agent, Guid User, Guid Workspace, Uri? LegacyMcpUrl = null,
-    HostedIntegration? Integration = null);
+    HostedIntegration? Integration = null, Guid? KeyId = null)
+{
+    public HostedKnowledgeAccess KnowledgeAccess(string historyMode) => new(User, Workspace, Integration?.Id, KeyId, historyMode, Integration?.UpdatedUtc);
+}
 
 public static class HostedChatEndpoints
 {
@@ -119,7 +123,7 @@ public static class HostedChatEndpoints
         var context = invocation.HttpContext;
         var services = context.RequestServices;
         var hosted = context.Hosted();
-        var (agent, user, workspace, legacyUrl, integration) = hosted;
+        var (agent, user, workspace, legacyUrl, integration, _) = hosted;
         var agentId = agent.Id;
         var integrationId = integration?.Id;
         var db = services.GetRequiredService<BlabboDbContext>();
@@ -175,7 +179,8 @@ public static class HostedChatEndpoints
         var (toolContext, error) = await HostedIntegrationEndpoints.ResolveToolsAsync(context, ct, body.AllowedMcpTools);
         if (error is not null) return error;
         var prepared = await turns.PrepareAsync(new TurnRequest(hosted.Agent, session, conversation, body.Text ?? "",
-            null, session.ExternalUserId, toolContext, pageContext, body.AttachmentIds, body.AttachmentPolicy), ct);
+            null, session.ExternalUserId, toolContext, pageContext, body.AttachmentIds, body.AttachmentPolicy,
+            HostedKnowledge: hosted.KnowledgeAccess(HostedIntegration.ManagedHistory)), ct);
         if (prepared.Rejection is { } rejected)
             return Results.Json(new { error = rejected.Message }, statusCode: rejected.Status);
 
@@ -195,7 +200,11 @@ public static class HostedChatEndpoints
                         {
                             "turn.started" => new ExecutionEvent("status", "Preparing the assistant…"),
                             "tool.started" => new ExecutionEvent("status", "Looking up information…"),
-                            "text.delta" => new ExecutionEvent("delta", message.Data["text"]?.GetValue<string>()),
+                            "text.delta" => new ExecutionEvent("delta",
+                                (message.Data["plainText"] ?? message.Data["text"])?.GetValue<string>()),
+                            "citation" when message.Data["kind"]?.GetValue<string>() == "knowledge" => new ExecutionEvent("citation",
+                                Citation: new CitationSource(message.Data["index"]!.GetValue<int>(), message.Data["url"]!.GetValue<string>(),
+                                    message.Data["title"]!.GetValue<string>(), message.Data["citedText"]!.GetValue<string>(), "knowledge")),
                             "error" => new ExecutionEvent("error", message.Data["message"]?.GetValue<string>()),
                             "message.completed" when message.Data["incomplete"]?.GetValue<bool>() != true => new ExecutionEvent("done"),
                             _ => null

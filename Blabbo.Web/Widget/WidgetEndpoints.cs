@@ -82,7 +82,8 @@ public static class WidgetEndpoints
             var bearer = ctx.Request.Headers.Authorization.ToString();
             var s = bearer.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
                 ? await sessions.AuthenticateAsync(bearer[7..].Trim(), ct) : null;
-            if (s == null || s.AgentId != agent.Id || s.AccountId != agent.AccountId || s.Mode != "Preview") return Results.NotFound();
+            if (s == null || s.AgentId != agent.Id || s.AccountId != agent.AccountId || s.Mode != "Preview"
+                || !await VisitorAuth.VerifyPreviewOwnerAsync(ctx, s, db)) return Results.NotFound();
         }
 
         var a = AppearanceSettings.FromJson(agent.AppearanceJson);
@@ -166,11 +167,12 @@ public static class WidgetEndpoints
         var session = ctx.Session();
         var conversation = await conversations.GetOwnedAsync(session, id, ct);
         if (conversation == null) return Results.NotFound();
-        var agent = await db.Agents.AsNoTracking().FirstOrDefaultAsync(a => a.Id == session.AgentId && a.DeletedUtc == null, ct);
+        var agent = await db.Agents.AsNoTracking().FirstOrDefaultAsync(a => a.Id == session.AgentId && a.AccountId == session.AccountId && a.DeletedUtc == null, ct);
         if (agent == null) return Results.NotFound();
 
         var ip = ctx.Connection.RemoteIpAddress?.ToString();
-        var prepared = await turns.PrepareAsync(new TurnRequest(agent, session, conversation, body?.Text ?? "", body?.Model, ip, AttachmentIds: body?.AttachmentIds), ct);
+        var prepared = await turns.PrepareAsync(new TurnRequest(agent, session, conversation, body?.Text ?? "", body?.Model, ip, AttachmentIds: body?.AttachmentIds,
+            PreviewOwnerUserId: ctx.PreviewOwner()), ct);
         if (prepared.Rejection is { } rej) return ErrorJson(rej.Status, rej.Code, rej.Message);
 
         return await StreamAsync(prepared.Handle!, ctx);
@@ -183,7 +185,7 @@ public static class WidgetEndpoints
         var session = ctx.Session();
         var conversation = await conversations.GetOwnedAsync(session, id, ct);
         if (conversation == null) return Results.NotFound();
-        var agent = await db.Agents.AsNoTracking().FirstOrDefaultAsync(a => a.Id == session.AgentId && a.DeletedUtc == null, ct);
+        var agent = await db.Agents.AsNoTracking().FirstOrDefaultAsync(a => a.Id == session.AgentId && a.AccountId == session.AccountId && a.DeletedUtc == null, ct);
         if (agent == null) return Results.NotFound();
 
         var prepared = await turns.PrepareApprovalAsync(new TurnRequest(agent, session, conversation, "", null, ctx.Connection.RemoteIpAddress?.ToString()), toolExecutionId, body?.Approve ?? false, ct);

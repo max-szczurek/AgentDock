@@ -44,7 +44,7 @@ public static class HostedIntegrationEndpoints
         if (access is null) return Results.Unauthorized();
         if (!TryReadScope(context, out var user, out var workspace)) return Results.BadRequest();
 
-        context.Items[typeof(HostedCaller)] = new HostedCaller(access.Agent, user, workspace, Integration: access.Integration);
+        context.Items[typeof(HostedCaller)] = new HostedCaller(access.Agent, user, workspace, Integration: access.Integration, KeyId: access.KeyId);
         return await next(invocation);
     }
 

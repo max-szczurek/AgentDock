@@ -1,0 +1,132 @@
+@page
+@model Blabbo.Web.Pages.Knowledge.IndexModel
+@{ ViewData["Title"] = "Knowledge"; }
+
+<h1>Knowledge</h1>
+<p class="muted">Index public documentation and test what an assigned agent can retrieve. Use the evidence test to review passages and their source URLs before connecting knowledge to chat.</p>
+
+@if (Model.Error is { } error)
+{
+    <p role="alert" class="error">@error</p>
+}
+@if (Model.Results is { } hits)
+{
+    <section class="card" aria-labelledby="results">
+        <h2 id="results">Retrieved passages for @Model.TestedAgent</h2>
+        @if (hits.Count == 0)
+        {
+            <p>No matching passages were returned from this source.</p>
+        }
+        @foreach (var hit in hits)
+        {
+            <article>
+                <p>@hit.Text</p>
+                <p><a href="@hit.SourceUrl" rel="noreferrer">Open original page</a></p>
+            </article>
+        }
+    </section>
+}
+
+<details class="card" open="@(Model.Libraries.Count == 0 ? "open" : null)">
+    <summary>Add a website</summary>
+    <form method="post" asp-page-handler="Create">
+        <label for="name">Library name</label>
+        <input id="name" name="name" maxlength="140" required />
+        <label for="seed-url">Public documentation URL</label>
+        <input id="seed-url" name="seedUrl" type="url" placeholder="https://docs.example.com/guide" maxlength="1024" required />
+        <p class="muted">Approved pilot hosts are @string.Join(", ", Model.AllowedHosts).</p>
+        <label for="depth">Crawl scope</label>
+        <select id="depth" name="depth">
+            <option value="0">Only the starting page</option>
+            <option value="1">Starting page and up to four linked paths</option>
+        </select>
+        <label><input type="checkbox" name="permission" value="true" required /> I have permission to index this public content.</label>
+        <button type="submit">Create library</button>
+    </form>
+</details>
+
+@foreach (var library in Model.Libraries)
+{
+    var assigned = Model.Agents.Where(x => Model.Assignments.Any(a => a.AgentId == x.Id && a.LibraryId == library.Id)).ToList();
+    <section class="card">
+        <div class="row-between">
+            <h2>@library.Name</h2>
+            <span class="badge">@library.State</span>
+        </div>
+        <p><a href="@library.SeedUrl" rel="noreferrer">@library.SeedUrl</a></p>
+        <p class="muted">Last successful sync @(library.LastSuccessfulSyncUtc is { } sync ? sync.ToString("yyyy-MM-dd HH:mm 'UTC'") : "pending")</p>
+        @if (library.Failure is { } failure)
+        {
+            <p class="error" role="status">@failure</p>
+        }
+        <form method="post">
+            <input type="hidden" name="libraryId" value="@library.Id" />
+            @if (library.State is "Syncing" or "Deleting")
+            {
+                <button type="submit" asp-page-handler="Refresh">Check progress</button>
+            }
+            else
+            {
+                <button type="submit" asp-page-handler="Sync">@(library.State == "Failed" ? "Retry sync" : "Sync website")</button>
+            }
+        </form>
+        <h3>Assigned agents</h3>
+        @if (assigned.Count == 0)
+        {
+            <p class="muted">No agents assigned.</p>
+        }
+        @foreach (var agent in assigned)
+        {
+            <form method="post" asp-page-handler="Assignment">
+                <input type="hidden" name="libraryId" value="@library.Id" />
+                <input type="hidden" name="agentId" value="@agent.Id" />
+                <span>@agent.Name</span>
+                @if (library.State != "Deleting")
+                {
+                    <button class="link" type="submit" name="attach" value="false">Detach</button>
+                }
+            </form>
+        }
+        @if (library.State != "Deleting" && Model.Agents.Any(x => !assigned.Contains(x)))
+        {
+            <form method="post" asp-page-handler="Assignment">
+                <input type="hidden" name="libraryId" value="@library.Id" />
+                <label for="attach-@library.Id">Assign an agent</label>
+                <select id="attach-@library.Id" name="agentId">
+                    @foreach (var agent in Model.Agents.Where(x => !assigned.Contains(x)))
+                    {
+                        <option value="@agent.Id">@agent.Name</option>
+                    }
+                </select>
+                <button type="submit" name="attach" value="true" class="secondary">Assign</button>
+            </form>
+        }
+        @if (library.State == "Ready" && assigned.Count > 0)
+        {
+            <form method="post" asp-page-handler="Search">
+                <input type="hidden" name="libraryId" value="@library.Id" />
+                <label for="test-@library.Id">Test as an assigned agent</label>
+                <select id="test-@library.Id" name="agentId">
+                    @foreach (var agent in assigned)
+                    {
+                        <option value="@agent.Id">@agent.Name</option>
+                    }
+                </select>
+                <label for="query-@library.Id">Question</label>
+                <input id="query-@library.Id" name="query" maxlength="500" required />
+                <button type="submit">Find passages</button>
+            </form>
+        }
+        @if (library.State != "Deleting")
+        {
+            <details>
+                <summary>Delete library</summary>
+                <form method="post" asp-page-handler="Delete">
+                    <input type="hidden" name="libraryId" value="@library.Id" />
+                    <label><input type="checkbox" name="confirm" value="true" required /> Delete the website index and all its assignments.</label>
+                    <button class="danger" type="submit">Delete library</button>
+                </form>
+            </details>
+        }
+    </section>
+}

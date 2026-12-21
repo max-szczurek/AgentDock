@@ -100,7 +100,7 @@ Migration 0017 stops if existing rows share a normalized email. Review those ide
 
 The bundled password screening list uses entries of at least 15 characters from the [NCSC common password dataset](https://github.com/danielmiessler/SecLists/blob/master/Passwords/Common-Credentials/100k-most-used-passwords-NCSC.txt). It is checked locally. The list covers common passwords from the dataset.
 
-The [deployment workflow](../.github/workflows/main_blabbo_staging.yml) runs on pushes to `main` that touch the Web, Core, or Tests projects or the workflow itself. It also supports manual dispatch. The deploy job targets `main`. It runs after packaging and verifies that `/health` reports the expected Git revision. Documentation-only changes do not trigger deployment.
+The [deployment workflow](../.github/workflows/main_blabbo_staging.yml) runs on pushes to `main` that touch the Web, Core, or Tests projects or the workflow itself. It also supports manual dispatch. Pull requests run the build and unit checks. The deploy job targets `main`. It runs after packaging and verifies that `/health` reports the expected Git revision. Documentation-only changes do not trigger deployment.
 
 Publish with `dotnet publish Blabbo.Web -c Release` and deploy the output to the App Service, for example with the `azure/webapps-deploy` GitHub Action. Set the configuration above as application settings first.
 
@@ -115,3 +115,44 @@ Use the `BLABBO_` settings and `Blabbo` configuration section for new deployment
 New embeds load `/widget/v1/blabbo.js` and hosted callers use `X-Blabbo-User`, `X-Blabbo-Workspace` and `X-Blabbo-Mcp-Token`. Existing script URLs and headers are accepted during migration. The widget's v1 browser messages and storage keys retain their original protocol values so cached scripts and existing chats on the same host keep working.
 
 The SQL migration lock, Data Protection application name and console cookie name are stable across the rename. Changing the hostname requires a fresh console sign-in because browser cookies and widget storage are scoped to an origin. The public deployment uses https://blabbo.dev. Point new embeds and authentication callbacks at that domain.
+
+## Bedrock knowledge pilot
+
+The **Knowledge** screen is available to configured pilot accounts. It uses managed knowledge bases in Northern Virginia (`us-east-1`). Owners can enter a public documentation URL, confirm that they have permission to index it, start a manual sync, and check progress. The Knowledge screen can test passages and their original URLs as an assigned agent.
+
+Open an agent's **Knowledge** settings and save its library assignments to the draft. Use **Preview** while signed in as the owner. **Require an assigned source for answers** gives a fallback when the documentation cannot answer or retrieval is unavailable. Expand **Knowledge sources** to inspect cited passages and open their original pages. The agent sends the current question to Bedrock and answers with its configured Anthropic model. Documentation turns use their own question and passages, with tools unavailable. A normal Preview turn can still use its configured tools and approvals.
+
+Publishing copies the assignments and source requirement to the published revision. Select **Allow published widget and hosted visitors to receive excerpts** for each synced library you want to share, then publish. A checked library can supply excerpts to anyone who can use the agent. Preview can also use assigned libraries that have no visitor approval. Duplicated agents require their own visitor approvals.
+
+Widgets, managed hosted history, and host-owned turns all resolve libraries from the authenticated agent’s published configuration. They ignore library and AWS identifiers sent by clients. Hosted SSE sends a `citation` event with a `citation` object before the answer’s `delta` event. The object contains the index, public URL, title, excerpt, and kind. When the host allows read-only MCP tools, a separate step can collect live facts before the answer uses the documentation. The model that receives documentation has no tools. For agents that have published knowledge, host-owned turns use the current user message to avoid replaying old excerpts into tool requests.
+
+To remove a library from one published agent, clear its visitor approval and publish. To withdraw a source across agents, start deletion in **Knowledge**. Refresh and deletion pause retrieval immediately. Blabbo checks the grant and sync state again before returning an answer. History served by Blabbo hides earlier answers and source links when their authorization or sync revision becomes stale. Source URLs point to public websites. Previously delivered messages and history stored by the host can retain excerpts.
+
+Set these ASP.NET Core configuration values using environment variables.
+
+| Setting | Value |
+| --- | --- |
+| `Blabbo__Knowledge__AwsAccountId` | AWS account that owns the managed knowledge bases |
+| `Blabbo__Knowledge__Region` | `us-east-1` |
+| `Blabbo__Knowledge__ServiceRoleArn` | Bedrock service role for managed public website sources |
+| `Blabbo__Knowledge__RetrievalRoleArn` | Role assumed for user and visitor retrieval |
+| `Blabbo__Knowledge__AzureFederationScope` | On Azure, the dedicated Entra resource audience followed by `/.default` |
+| `Blabbo__Knowledge__WorkloadRoleArn` | On Azure, the AWS role assumed by the App Service managed identity |
+| `Blabbo__Knowledge__MaxDailyRetrievals` | Deployment-wide UTC request limit, default 100 |
+| `Blabbo__Knowledge__PilotAccounts__0` | Blabbo account UUID. Add numbered entries for other pilot accounts. |
+| `Blabbo__Knowledge__AllowedHosts__0` | Exact public hostname approved for crawling. Add numbered entries as needed. |
+
+On App Service, configure both federation settings to exchange a token from the app's system-assigned managed identity for short-lived AWS credentials. Use an AWS IAM OIDC trust that checks the exact Entra issuer, resource audience, and managed identity subject. For local tests, the AWS SDK credential chain accepts temporary credentials from the approved AWS CLI session. The identity needs permission to provision and manage the pilot resources, pass the Bedrock service role to Bedrock, and assume the retrieval role. Keep direct `bedrock:Retrieve` permissions on the retrieval role and restrict the role to the pilot's knowledge bases. Blabbo narrows each STS session to a single knowledge base assigned to the selected agent revision. Avoid granting retrieval through knowledge-base resource policies.
+
+Each pilot library holds one public website source. Crawl depth is zero or one, attachments are disabled, and page size is limited to 1 MB. The pilot permits three libraries per account, twenty across the deployment, one sync attempt per library per five minutes, and one hundred evidence searches per library per UTC day. These usage limits bound the pilot's workload. AWS charges depend on actual indexed size and retrieval requests.
+
+Click **Check progress** until the library is ready. Retrieval pauses during refresh and deletion. A failed refresh leaves its status visible for retry. When deleting a library, check progress until the row disappears. Blabbo keeps the AWS mapping until Bedrock confirms deletion. Finish deleting an account's libraries before removing the account from SQL. SQL stores the libraries, assignments, and usage counters. Transcripts retain answers and short excerpts for validated citations. Published history also records the grants and sync revisions used for each answer. Blabbo keeps the retrieved documents and native citation records out of subsequent tool-enabled requests.
+
+
+### Release and monitor the pilot
+
+Keep `PilotAccounts` empty until the live benchmark and isolation tests pass. Add the account UUID for the approved pilot owner only. After rollout, check the exact revision at `https://blabbo.dev/health`, then verify pilot sign-in, Preview, and an approved published chat. A separate account should lack the Knowledge controls. To pause pilot retrieval, clear the pilot account list and verify the App Service restarted on the same revision. The additive SQL schema can stay in place.
+
+Run the opt-in `LiveBedrockClaude_PublicDocumentationBenchmarkAndPublishedAccess` test against a disposable SQL database, a managed Bedrock web crawl of the Blabbo README, and two other disposable knowledge bases for scope checks. Set the test-only Claude key and fixture identifiers through the local test environment. Never put them in tracked files. The test reports supporting passage coverage, valid citations, refusals, latency, token usage and retrieval counts. Separately check AWS denies actual `Retrieve` calls from sessions scoped to the wrong knowledge base.
+
+The deployment-wide retrieval ledger is charged before the upstream call and survives library deletion. Each reservation allows one Bedrock retrieval attempt. Use the per-library count and daily ledger to reconcile retrieval volume. Application logs record aggregate latency, passage counts and AWS failures. They omit queries and passages. Compare metered requests and raw indexed source size with [Bedrock pricing](https://aws.amazon.com/bedrock/pricing/). Claude usage is charged to the agent owner's Anthropic account. Allow for cloud billing reporting delays when comparing estimates with posted charges.

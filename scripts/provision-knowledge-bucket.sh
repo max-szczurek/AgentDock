@@ -4,13 +4,13 @@ set -euo pipefail
 region=${1:-us-east-1}
 account=$(aws sts get-caller-identity --query Account --output text)
 bucket="blabbo-knowledge-${account}-${region}-an"
-configuration=()
+configuration=(--bucket-namespace account-regional --object-ownership BucketOwnerEnforced)
 if [[ "$region" != "us-east-1" ]]; then
-    configuration=(--create-bucket-configuration "LocationConstraint=$region")
+    configuration+=(--create-bucket-configuration "LocationConstraint=$region")
 fi
 
 # Account-regional buckets return BucketAlreadyOwnedByYou on repeat creation.
-aws s3api create-bucket --bucket "$bucket" --region "$region"     --bucket-namespace account-regional --object-ownership BucketOwnerEnforced "${configuration[@]}" >/dev/null
+aws s3api create-bucket --bucket "$bucket" --region "$region" "${configuration[@]}" >/dev/null
 
 aws s3api put-public-access-block --bucket "$bucket" --region "$region" \
     --expected-bucket-owner "$account" \

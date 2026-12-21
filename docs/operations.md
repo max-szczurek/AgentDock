@@ -157,9 +157,9 @@ Keep `PilotAccounts` empty until the live benchmark and isolation tests pass. Ad
 
 Provision a general-purpose account-regional bucket with `scripts/provision-knowledge-bucket.sh REGION`. It uses S3-managed encryption, bucket owner enforcement, public access blocking, and an HTTPS-only bucket policy. The application roles receive no bucket permissions in this phase. The managed S3 connector requires the bucket and the Bedrock knowledge base to be in the same AWS Region. Use a Bedrock service role scoped to its library’s prefix when connecting it.
 
-Blabbo’s AWS project allows the private bucket in Ohio (`us-east-2`). It denied S3 creation in Northern Virginia (`us-east-1`), where the current managed Bedrock pilot runs. The Ohio Bedrock endpoint rejected managed knowledge bases. Before connecting uploads, provision storage in a project or account with S3 and managed Bedrock available in the same Region.
+The private document bucket and managed Bedrock pilot are in Northern Virginia (`us-east-1`). The AWS Organizations policy `p-hufrynnq` permits the required S3 actions in that Region for the Blabbo account and its named document bucket. The policy keeps those actions restricted for the other accounts and buckets.
 
-Run `AWS_REGION=REGION python3 scripts/test-knowledge-s3.py BUCKET --storage-only` to verify the S3 permissions with temporary roles and synthetic files. Omit `--storage-only` in a Region with managed Bedrock to verify that two S3 sources in one library are retrievable and scoped STS sessions deny access to other libraries. The script removes its files, roles, and knowledge bases.
+Run `AWS_REGION=REGION python3 scripts/test-knowledge-s3.py BUCKET --storage-only` to verify the S3 permissions with temporary roles and synthetic files. Omit `--storage-only` in a Region with managed Bedrock to verify retrieval from two S3 sources in one library and deny cross-library reads with scoped STS sessions. The full run also replaces and deletes a fixture document and verifies both changes in retrieval after syncing. The script removes its files, roles, and knowledge bases.
 
 For the opt-in `LiveWebsiteEvidenceAppearsInTheAssignedAgentTest`, set `BLABBO_TEST_SECOND_WEBSITE_SOURCE` and `BLABBO_TEST_SECOND_WEBSITE_JOB` to test retrieval from the second pre-indexed website in the same library.
 

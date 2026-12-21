@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import time
 import uuid
+from urllib.parse import unquote, urlsplit
 
 REGION = os.environ.get("AWS_REGION", "us-east-1")
 BEDROCK = "bedrock-agent"
@@ -112,14 +113,14 @@ def main(bucket, storage_only):
     def kb_state(kb):
         return aws(BEDROCK, "get-knowledge-base", *kb_keys(kb))["knowledgeBase"]["status"]
 
-    def store(prefix, marker, directory):
-        key = prefix + "guide.txt"
+    def store(key, marker, directory):
         path = directory / "guide.txt"
         path.write_text(f"The verification phrase for the shipment policy is {marker}.\n")
         aws("s3api", "put-object", "--bucket", bucket, "--key", key, "--body", str(path))
-        objects.append(key)
+        if key not in objects:
+            objects.append(key)
 
-    def ingest(kb, prefix):
+    def create_source(kb, prefix):
         config = {"type": "S3", "version": "1",
                   "connectionConfiguration": {"bucketName": bucket, "bucketOwnerAccountId": account},
                   "filterConfiguration": {"inclusionPrefixes": [prefix]}}
@@ -131,6 +132,9 @@ def main(bucket, storage_only):
         keys = source_keys(kb, result["dataSourceId"])
         wait_for(lambda: aws(BEDROCK, "get-data-source", *keys)["dataSource"]["status"],
                  "AVAILABLE", {"CREATING"})
+        return keys
+
+    def start_job(keys):
         job = aws(BEDROCK, "start-ingestion-job", *keys)["ingestionJob"]["ingestionJobId"]
         return (*keys, "--ingestion-job-id", job)
 
@@ -138,12 +142,12 @@ def main(bucket, storage_only):
         state = aws(BEDROCK, "get-ingestion-job", *keys)["ingestionJob"]["status"]
         return "TERMINAL" if state in {"STOPPED", "COMPLETE", "FAILED"} else state
 
-    def verify_job(keys):
+    def verify_job(keys, statistic="numberOfNewDocumentsIndexed"):
         def read():
             return aws(BEDROCK, "get-ingestion-job", *keys)["ingestionJob"]
         wait_for(lambda: read()["status"], "COMPLETE", {"STARTING", "IN_PROGRESS"})
         stats = read()["statistics"]
-        assert stats["numberOfNewDocumentsIndexed"] == 1 and stats["numberOfDocumentsFailed"] == 0, stats
+        assert stats[statistic] == 1 and stats["numberOfDocumentsFailed"] == 0, stats
 
     try:
         libraries = [("owner-a-support", ("returns", "shipping")),
@@ -172,18 +176,31 @@ def main(bucket, storage_only):
                 bases.append(kb)
                 print(f"Created Bedrock fixture {label}: {kb}", flush=True)
         markers = ["MIST-IBIS-449", "MAPLE-TERN-836", "CORAL-OTTER-542", "SLATE-WREN-751"]
+        source_bindings = []
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)
-            for index, (label, source_names) in enumerate(libraries):
-                if not storage_only:
-                    wait_for(lambda: kb_state(bases[index]), "ACTIVE", {"CREATING"})
-                for name in source_names:
-                    prefix = f"{run}/{label}/{name}/"
-                    store(prefix, markers[len(objects)], directory)
-                    if not storage_only:
-                        keys = ingest(bases[index], prefix)
-                        verify_job(keys)
+            groups = []
+            for label, source_names in libraries:
+                prefixes = [f"{run}/{label}/{name}/" for name in source_names]
+                for prefix in prefixes:
+                    store(prefix + "guide.txt", markers[len(objects)], directory)
+                groups.append(prefixes)
+
             if not storage_only:
+                def index_library(item):
+                    kb, prefixes = item
+                    wait_for(lambda: kb_state(kb), "ACTIVE", {"CREATING"})
+                    sources = []
+                    for prefix in prefixes:
+                        keys = create_source(kb, prefix)
+                        verify_job(start_job(keys))
+                        sources.append(keys)
+                        print(f"Indexed {prefix}", flush=True)
+                    return sources
+
+                with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+                    for sources in pool.map(index_library, zip(bases, groups)):
+                        source_bindings.extend(sources)
                 print("Four sources indexed successfully, including two sources in the same library.", flush=True)
 
             target = str(directory / "read.txt")
@@ -201,34 +218,81 @@ def main(bucket, storage_only):
                                "--key", objects[0], target, anonymous=True))
             print("13 S3 checks passed, including cross-library and anonymous access denials.", flush=True)
 
+        for index, arn in enumerate(library_roles):
+            session = assume(arn)
+            for target, (label, _) in enumerate(libraries):
+                prefix = f"{run}/{label}/"
+
+                def list_keys():
+                    return aws("s3api", "list-objects-v2", "--bucket", bucket, "--prefix", prefix,
+                               session=session).get("Contents", [])
+
+                if index == target:
+                    assert {item["Key"] for item in list_keys()} == {
+                        key for key in objects if key.startswith(prefix)}
+                else:
+                    denied(list_keys)
+            denied(lambda: aws("s3api", "list-objects-v2", "--bucket", bucket, session=session))
+        print("12 S3 listing checks passed, including cross-library and unscoped listing denials.", flush=True)
+
         if storage_only:
             return
 
         retrieve = role("retrieve", policy(trust_caller), policy({
             "Effect": "Allow", "Action": "bedrock:Retrieve", "Resource": [kb_arn + kb for kb in bases]}))
         time.sleep(10)
-        def check(index):
-            session = assume(retrieve, policy({
+        def scoped_session(index):
+            return assume(retrieve, policy({
                 "Effect": "Allow", "Action": "bedrock:Retrieve", "Resource": kb_arn + bases[index]}))
+
+        def search(kb, session):
+            return aws("bedrock-agent-runtime", "retrieve", session=session, payload={
+                "knowledgeBaseId": kb, "retrievalQuery": {"text": "What is the shipment policy verification phrase?"},
+                "retrievalConfiguration": {"managedSearchConfiguration": {
+                    "numberOfResults": 10, "rerankingModelType": "NONE"}}
+            })["retrievalResults"]
+
+        def key_from_hit(hit):
+            location = hit["location"]
+            assert location["type"] == "S3", location
+            uri = urlsplit(location["s3Location"]["uri"])
+            # The managed connector can return a virtual-hosted HTTPS URL for a private object.
+            virtual_hosts = {f"{bucket}.s3.amazonaws.com", f"{bucket}.s3.{REGION}.amazonaws.com"}
+            assert (uri.scheme == "s3" and uri.netloc == bucket
+                    or uri.scheme == "https" and uri.netloc in virtual_hosts), location
+            assert not uri.query and not uri.fragment, location
+            return unquote(uri.path.removeprefix("/"))
+
+        def verify_hits(hits, expected):
+            assert {i for i, marker in enumerate(markers)
+                    if any(marker in h["content"]["text"] for h in hits)} == set(expected), hits
+            assert {key_from_hit(h) for h in hits} == {objects[i] for i in expected}, hits
+
+        def check(index):
+            session = scoped_session(index)
             for target, kb in enumerate(bases):
-                def search():
-                    return aws("bedrock-agent-runtime", "retrieve", session=session, payload={
-                        "knowledgeBaseId": kb, "retrievalQuery": {"text": "What is the shipment policy verification phrase?"},
-                        "retrievalConfiguration": {"managedSearchConfiguration": {
-                            "numberOfResults": 10, "rerankingModelType": "NONE"}}
-                    })["retrievalResults"]
                 if index != target:
-                    denied(search)
+                    denied(lambda: search(kb, session))
                     continue
-                hits = search()
-                expected = ((0, 1), (2,), (3,))[index]
-                assert {i for i, marker in enumerate(markers)
-                        if any(marker in h["content"]["text"] for h in hits)} == set(expected), hits
-                expected_uris = {f"s3://{bucket}/{objects[i]}" for i in expected}
-                assert {h["location"]["s3Location"]["uri"] for h in hits} == expected_uris, hits
+                verify_hits(search(kb, session), ((0, 1), (2,), (3,))[index])
         with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
             list(pool.map(check, range(3)))
         print("Nine live Bedrock retrieval checks passed, including six IAM denials.", flush=True)
+        new_marker = "JUNIPER-KESTREL-497"
+        with tempfile.TemporaryDirectory() as temp:
+            store(objects[0], new_marker, Path(temp))
+        verify_job(start_job(source_bindings[0]), "numberOfModifiedDocumentsIndexed")
+        refreshed = search(bases[0], scoped_session(0))
+        assert not any(markers[0] in h["content"]["text"] for h in refreshed), refreshed
+        markers[0] = new_marker
+        verify_hits(refreshed, [0, 1])
+        aws("s3api", "delete-object", "--bucket", bucket, "--key", objects[0])
+        verify_job(start_job(source_bindings[0]), "numberOfDocumentsDeleted")
+        verify_hits(search(bases[0], scoped_session(0)), [1])
+        print("Incremental replacement and deletion checks passed. The untouched source remained retrievable.", flush=True)
+    except Exception as error:
+        print(f"Test failed before cleanup: {error}", flush=True)
+        raise
     finally:
         errors = []
         def cleanup(operation):
@@ -260,8 +324,8 @@ def main(bucket, storage_only):
                 aws(BEDROCK, "delete-knowledge-base", *kb_keys(kb))
             wait_for(lambda: absent(lambda: kb_state(kb)), "ABSENT",
                      {"ACTIVE", "DELETING", "FAILED"}, seconds=1200)
-        for kb in bases:
-            cleanup(lambda: delete_base(kb))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+            list(pool.map(lambda kb: cleanup(lambda: delete_base(kb)), bases))
         for key in objects:
             cleanup(lambda: aws("s3api", "delete-object", "--bucket", bucket, "--key", key))
         if not errors:

@@ -168,7 +168,7 @@ builder.Services.AddSingleton<Amazon.BedrockAgent.IAmazonBedrockAgent>(sp =>
 {
     var aws = new Amazon.BedrockAgent.AmazonBedrockAgentConfig
     {
-        RegionEndpoint = Amazon.RegionEndpoint.GetBySystemName(knowledge.Region), MaxErrorRetry = 1
+        RegionEndpoint = Amazon.RegionEndpoint.GetBySystemName(sp.GetRequiredService<Blabbo.Core.Knowledge.KnowledgeOptions>().Region), MaxErrorRetry = 1
     };
     var federated = sp.GetService<Amazon.Runtime.AWSCredentials>();
     return federated is null
@@ -179,14 +179,15 @@ builder.Services.AddSingleton<Amazon.SecurityToken.IAmazonSecurityTokenService>(
 {
     var aws = new Amazon.SecurityToken.AmazonSecurityTokenServiceConfig
     {
-        RegionEndpoint = Amazon.RegionEndpoint.GetBySystemName(knowledge.Region), MaxErrorRetry = 1
+        RegionEndpoint = Amazon.RegionEndpoint.GetBySystemName(sp.GetRequiredService<Blabbo.Core.Knowledge.KnowledgeOptions>().Region), MaxErrorRetry = 1
     };
     var federated = sp.GetService<Amazon.Runtime.AWSCredentials>();
     return federated is null
         ? new Amazon.SecurityToken.AmazonSecurityTokenServiceClient(aws)
         : new Amazon.SecurityToken.AmazonSecurityTokenServiceClient(federated, aws);
 });
-builder.Services.AddScoped<Blabbo.Core.Knowledge.IKnowledgeProvider>(sp => new Blabbo.Core.Knowledge.BedrockKnowledge(knowledge,
+builder.Services.AddScoped<Blabbo.Core.Knowledge.IKnowledgeProvider>(sp => new Blabbo.Core.Knowledge.BedrockKnowledge(
+    sp.GetRequiredService<Blabbo.Core.Knowledge.KnowledgeOptions>(),
     () => sp.GetRequiredService<Amazon.BedrockAgent.IAmazonBedrockAgent>(),
     () => sp.GetRequiredService<Amazon.SecurityToken.IAmazonSecurityTokenService>()));
 builder.Services.AddScoped<Blabbo.Core.Knowledge.KnowledgeLibraries>();

@@ -243,6 +243,11 @@ public sealed class KnowledgeLibraries(BlabboDbContext db, KnowledgeOptions opti
             log.LogWarning("Knowledge retrieval failed with AWS error {Code} and request {RequestId}", ex.ErrorCode, ex.RequestId);
             throw new KnowledgeInputException("Bedrock could not search this library. Try again shortly.");
         }
+        catch (UnauthorizedAccessException)
+        {
+            log.LogWarning("A Bedrock credential scope failed local validation.");
+            throw new KnowledgeInputException("Bedrock is unavailable. Try again shortly.");
+        }
         catch (AmazonClientException)
         {
             log.LogWarning("The Bedrock client could not complete a knowledge search.");

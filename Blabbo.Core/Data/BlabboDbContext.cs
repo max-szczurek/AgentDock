@@ -107,6 +107,10 @@ public class BlabboDbContext(DbContextOptions<BlabboDbContext> options)
                 .HasForeignKey(x => new { x.AccountId, Id = x.LibraryId }).OnDelete(DeleteBehavior.Cascade);
             e.Property(x => x.Kind).HasMaxLength(16).IsUnicode(false);
             e.Property(x => x.SeedUrl).HasMaxLength(1024);
+            e.Property(x => x.DocumentName).HasMaxLength(200);
+            e.Property(x => x.DocumentKey).HasMaxLength(256).IsUnicode(false);
+            e.Property(x => x.PreviousDocumentKey).HasMaxLength(256).IsUnicode(false);
+            e.Property(x => x.DocumentState).HasMaxLength(16).IsUnicode(false);
             e.Property(x => x.DataSourceId).HasMaxLength(10).IsUnicode(false);
             e.Property(x => x.IngestionJobId).HasMaxLength(10).IsUnicode(false);
         });

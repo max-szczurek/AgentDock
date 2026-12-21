@@ -227,6 +227,7 @@ public sealed class KnowledgePagesTests
         public Task<string> SourceStateAsync(KnowledgeLibrary l, KnowledgeSource source, CancellationToken ct) => Task.FromResult("AVAILABLE");
         public Task<string> StartAsync(KnowledgeLibrary l, KnowledgeSource source, CancellationToken ct) => Task.FromResult("INGEST0001");
         public Task<KnowledgeSync> SyncStateAsync(KnowledgeLibrary l, KnowledgeSource source, CancellationToken ct) => Task.FromResult(new KnowledgeSync("COMPLETE", 1, 0));
+        public Task DeleteSourceAsync(KnowledgeLibrary l, KnowledgeSource source, CancellationToken ct) => throw new NotSupportedException();
         public Task DeleteAsync(string id, CancellationToken ct) { deleted = true; return Task.CompletedTask; }
         public Task<IReadOnlyList<KnowledgeHit>> SearchAsync(KnowledgeLibrary l, Guid agentId, Guid revisionId, string query, CancellationToken ct)
         {

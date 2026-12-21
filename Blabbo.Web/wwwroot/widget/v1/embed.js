@@ -164,7 +164,9 @@
 
   function safeUrl(u) { return /^https?:\/\//i.test(u) ? u : null; }
 
-  // Citation markers are inserted by the server after cited text; turn each into a superscript link to its source.
+  function isKnowledgeCitation(source) { return source.kind === 'knowledge' || source.kind === 'knowledge-file'; }
+
+  // Website citations link to the page. Private document citations show the file name.
   function applyCitations(root, sources) {
     var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     var nodes = [];
@@ -182,6 +184,11 @@
           a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer nofollow';
           if (src.citedText) a.title = src.citedText;
           sup.appendChild(a); frag.appendChild(sup);
+        } else if (src && src.kind === 'knowledge-file') {
+          var label = el('sup', 'cite', m[1]);
+          label.title = src.title;
+          label.setAttribute('aria-label', 'Source ' + m[1] + ', ' + src.title);
+          frag.appendChild(label);
         }
       }
       frag.appendChild(document.createTextNode(text.slice(last)));
@@ -190,7 +197,7 @@
   }
 
   function renderMarkdown(target, text, sources) {
-    var knowledge = sources && Object.values(sources).some(function (s) { return s.kind === 'knowledge'; });
+    var knowledge = sources && Object.values(sources).some(isKnowledgeCitation);
     target.classList.toggle('knowledge-answer', !!knowledge);
     if (knowledge) {
       target.textContent = text;
@@ -222,17 +229,23 @@
   function host(url) { try { return new URL(url).hostname.replace(/^www\./, ''); } catch (e) { return ''; } }
 
   function sourcesBlock(list) {
-    var shown = list.filter(function (s) { return safeUrl(s.url); });
+    var shown = list.filter(function (s) { return safeUrl(s.url) || s.kind === 'knowledge-file'; });
     if (!shown.length) return null;
-    var isKnowledge = shown.some(function (s) { return s.kind === 'knowledge'; });
+    var isKnowledge = shown.some(isKnowledgeCitation);
     var d = el('details', 'sources'), sum = el('summary', null, (isKnowledge ? 'Knowledge sources (' : 'Sources (') + shown.length + ')'), ol = el('ol');
     shown.forEach(function (s) {
-      var li = el('li'), a = el('a', null, s.title || s.url);
-      a.href = s.url; a.target = '_blank'; a.rel = 'noopener noreferrer nofollow';
-      if (s.citedText) a.title = s.citedText;
-      li.value = s.index; li.appendChild(a);
-      var h = host(s.url); if (h && h !== s.title) li.appendChild(el('span', 'dom', ' \u00b7 ' + h));
-      if (s.kind === 'knowledge' && s.citedText) li.appendChild(el('p', 'knowledge-excerpt', s.citedText));
+      var li = el('li'), url = safeUrl(s.url);
+      li.value = s.index;
+      if (s.kind === 'knowledge-file') {
+        li.appendChild(el('span', null, s.title));
+      } else {
+        var a = el('a', null, s.title || url);
+        a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer nofollow';
+        if (s.citedText) a.title = s.citedText;
+        li.appendChild(a);
+        var h = host(url); if (h && h !== s.title) li.appendChild(el('span', 'dom', ' \u00b7 ' + h));
+      }
+      if (isKnowledgeCitation(s) && s.citedText) li.appendChild(el('p', 'knowledge-excerpt', s.citedText));
       ol.appendChild(li);
     });
     d.appendChild(sum); d.appendChild(ol);

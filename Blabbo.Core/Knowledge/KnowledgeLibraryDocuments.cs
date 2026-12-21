@@ -1,0 +1,175 @@
+using Amazon.Runtime;
+using Blabbo.Core.Data;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+
+namespace Blabbo.Core.Knowledge;
+
+public sealed partial class KnowledgeLibraries
+{
+    public async Task UploadDocumentAsync(Guid accountId, Guid libraryId, Guid? replaces, string fileName,
+        Stream content, bool permission, CancellationToken ct)
+    {
+        RequireUploadAccess(accountId);
+        if (!permission) throw new KnowledgeInputException("Confirm you have permission to index the document.");
+        var library = await EditableDocumentLibraryAsync(accountId, libraryId, ct);
+        var source = replaces is { } id ? FindDocument(library, id) : new KnowledgeSource
+        {
+            AccountId = accountId, LibraryId = library.Id, Kind = KnowledgeSource.Document
+        };
+        if (source.DocumentState == "Removing") throw new KnowledgeInputException("This document is being removed.");
+        if (replaces is null && library.Sources.Count >= MaxSourcesPerLibrary)
+            throw new KnowledgeInputException("This pilot supports up to five sources per library.");
+
+        var upload = await KnowledgeDocuments.ReadAsync(fileName, content, options.DocumentScannerPath, ct);
+        if (source.DocumentState == "Uploading")
+        {
+            if (Path.GetExtension(source.DocumentKey) != upload.Extension)
+                throw new KnowledgeInputException("Retry this upload with the same file type, or remove it first.");
+        }
+        else
+        {
+            source.PreviousDocumentKey = source.DocumentKey;
+            source.DocumentKey = KnowledgeDocuments.Prefix(source) + Guid.NewGuid().ToString("N") + upload.Extension;
+        }
+        source.DocumentName = upload.Name;
+        source.DocumentState = "Uploading";
+        source.PermissionConfirmedUtc = Now;
+        source.LastSuccessfulSyncUtc = null;
+        if (replaces is null) library.Sources.Add(source);
+
+        await BeginDocumentChangeAsync(library, ct);
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(45));
+            await using var bytes = new MemoryStream(upload.Bytes, writable: false);
+            await DocumentStore.PutAsync(source.DocumentKey!, bytes, upload.ContentType, timeout.Token);
+            if (source.PreviousDocumentKey is { } previous)
+                await DocumentStore.DeleteAsync(previous, timeout.Token);
+            source.PreviousDocumentKey = null;
+            source.DocumentState = "Stored";
+        }
+        catch (Exception ex) when (IsStorageFailure(ex, ct))
+        {
+            log.LogWarning("Writing the knowledge document failed ({ErrorType}).", ex.GetType().Name);
+            throw new KnowledgeInputException("The upload could not finish. Retry the document upload or remove it.");
+        }
+        finally
+        {
+            library.LeaseUntilUtc = null;
+            await db.SaveChangesAsync(CancellationToken.None);
+        }
+    }
+
+    public async Task DeleteDocumentAsync(Guid accountId, Guid libraryId, Guid sourceId, CancellationToken ct)
+    {
+        RequireUploadAccess(accountId);
+        var library = await EditableDocumentLibraryAsync(accountId, libraryId, ct);
+        var source = FindDocument(library, sourceId);
+        source.DocumentState = "Removing";
+
+        await BeginDocumentChangeAsync(library, ct);
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(45));
+            await RemoveObjectsAsync(source, timeout.Token);
+            if (source.DataSourceId is null) RemoveDocument(library, source);
+        }
+        catch (Exception ex) when (IsStorageFailure(ex, ct))
+        {
+            log.LogWarning("Deleting the knowledge document failed ({ErrorType}).", ex.GetType().Name);
+            throw new KnowledgeInputException("The document is unavailable to agents. Sync the library to retry removal.");
+        }
+        finally
+        {
+            library.LeaseUntilUtc = null;
+            await db.SaveChangesAsync(CancellationToken.None);
+        }
+    }
+
+    private async Task BeginDocumentChangeAsync(KnowledgeLibrary library, CancellationToken ct)
+    {
+        library.SourceSetVersion++;
+        library.State = "New";
+        library.Failure = null;
+        library.LastSyncAttemptUtc = null;
+        library.LeaseUntilUtc = Now.AddMinutes(2);
+        try { await db.SaveChangesAsync(ct); }
+        catch (DbUpdateConcurrencyException)
+        {
+            db.ChangeTracker.Clear();
+            throw new KnowledgeInputException("The library changed. Reload it before continuing.");
+        }
+    }
+
+    private async Task<bool> SynchronizeRemovalAsync(KnowledgeLibrary library, KnowledgeSource source, CancellationToken ct)
+    {
+        await RemoveObjectsAsync(source, ct);
+        var state = source.DataSourceId is null ? "ABSENT" : await provider.SourceStateAsync(library, source, ct);
+        if (state is "ABSENT" or "DELETING")
+        {
+            RemoveDocument(library, source);
+            return true;
+        }
+        if (state == "CREATING") return false;
+        if (state != "AVAILABLE")
+        {
+            Fail(library, "Bedrock could not remove a document source. Retry the sync.");
+            return false;
+        }
+        if (source.IngestionJobId is null)
+        {
+            source.IngestionJobId = await provider.StartAsync(library, source, ct);
+            return false;
+        }
+        var sync = await provider.SyncStateAsync(library, source, ct);
+        if (sync.State is "STARTING" or "IN_PROGRESS" or "STOPPING") return false;
+        if (sync.State != "COMPLETE" || sync.Failed > 0)
+        {
+            Fail(library, "Bedrock could not remove the indexed document. Retry the sync.");
+            return false;
+        }
+        await provider.DeleteSourceAsync(library, source, ct);
+        RemoveDocument(library, source);
+        return true;
+    }
+
+    private void RemoveDocument(KnowledgeLibrary library, KnowledgeSource source)
+    {
+        library.Sources.Remove(source);
+        db.KnowledgeSources.Remove(source);
+    }
+
+    private async Task RemoveObjectsAsync(KnowledgeSource source, CancellationToken ct)
+    {
+        if (source.DocumentKey is { } key) await DocumentStore.DeleteAsync(key, ct);
+        if (source.PreviousDocumentKey is { } previous) await DocumentStore.DeleteAsync(previous, ct);
+    }
+
+    private async Task<KnowledgeLibrary> EditableDocumentLibraryAsync(Guid accountId, Guid libraryId, CancellationToken ct)
+    {
+        var library = await Owned(accountId).Include(x => x.Sources).SingleOrDefaultAsync(x => x.Id == libraryId, ct)
+            ?? throw new KeyNotFoundException();
+        if (library.State is "Syncing" or "Deleting" || library.LeaseUntilUtc > Now)
+            throw new KnowledgeInputException("Wait for the current library operation to finish.");
+        return library;
+    }
+
+    private static KnowledgeSource FindDocument(KnowledgeLibrary library, Guid id) =>
+        library.Sources.SingleOrDefault(x => x.Id == id && x.Kind == KnowledgeSource.Document) ?? throw new KeyNotFoundException();
+
+    private void RequireUploadAccess(Guid accountId)
+    {
+        RequirePilot(accountId);
+        _ = DocumentStore;
+    }
+
+    private IKnowledgeDocumentStore DocumentStore => options.DocumentsConfigured && documents is not null
+        ? documents : throw new KnowledgeInputException("Document storage is unavailable.");
+
+    private static bool IsStorageFailure(Exception error, CancellationToken ct) =>
+        error is AmazonClientException or AmazonServiceException
+        || error is OperationCanceledException && !ct.IsCancellationRequested;
+}

@@ -22,6 +22,7 @@ public sealed class KnowledgeLibrary
 public sealed class KnowledgeSource
 {
     public const string Website = "Website";
+    public const string Document = "Document";
 
     public Guid AccountId { get; set; }
     public Guid LibraryId { get; set; }
@@ -29,6 +30,10 @@ public sealed class KnowledgeSource
     public string Kind { get; set; } = Website;
     public string SeedUrl { get; set; } = "";
     public int CrawlDepth { get; set; }
+    public string? DocumentName { get; set; }
+    public string? DocumentKey { get; set; }
+    public string? PreviousDocumentKey { get; set; }
+    public string? DocumentState { get; set; }
     public DateTime PermissionConfirmedUtc { get; set; }
     public string? DataSourceId { get; set; }
     public string? IngestionJobId { get; set; }

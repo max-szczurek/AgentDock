@@ -1,9 +1,10 @@
 @page
+@using Blabbo.Core.Data
 @model Blabbo.Web.Pages.Knowledge.IndexModel
 @{ ViewData["Title"] = "Knowledge"; }
 
 <h1>Knowledge</h1>
-<p class="muted">Index public documentation and test what an assigned agent can retrieve. Use the evidence test to review passages and their source URLs before connecting knowledge to chat.</p>
+<p class="muted">Add documentation and review the passages your agents can retrieve.</p>
 
 @if (Model.Error is { } error)
 {
@@ -21,14 +22,21 @@
         {
             <article>
                 <p>@hit.Text</p>
-                <p><a href="@hit.SourceUrl" rel="noreferrer">Open original page</a></p>
+                @if (hit.DocumentId is not null)
+                {
+                    <p class="muted">@hit.DocumentName</p>
+                }
+                else
+                {
+                    <p><a href="@hit.SourceUrl" rel="noreferrer">Open original page</a></p>
+                }
             </article>
         }
     </section>
 }
 
 <details class="card" open="@(Model.Libraries.Count == 0 ? "open" : null)">
-    <summary>Create a library</summary>
+    <summary>Create a library from a website</summary>
     <form method="post" asp-page-handler="Create">
         <label for="name">Library name</label>
         <input id="name" name="name" maxlength="140" required />
@@ -45,8 +53,21 @@
     </form>
 </details>
 
+@if (Model.CanUpload)
+{
+    <details class="card">
+        <summary>Create a library for documents</summary>
+        <form method="post" asp-page-handler="CreateDocumentLibrary">
+            <label for="document-library-name">Library name</label>
+            <input id="document-library-name" name="name" maxlength="140" required />
+            <button type="submit">Create library</button>
+        </form>
+    </details>
+}
+
 @foreach (var library in Model.Libraries)
 {
+    var editable = library.State is not ("Syncing" or "Deleting");
     var assigned = Model.Agents.Where(x => Model.Assignments.Any(a => a.AgentId == x.Id && a.LibraryId == library.Id)).ToList();
     <section class="card">
         <div class="row-between">
@@ -55,12 +76,53 @@
         </div>
         <h3>Sources</h3>
         <ul>
-            @foreach (var source in library.Sources.OrderBy(x => x.SeedUrl))
+            @foreach (var source in library.Sources.OrderBy(x => x.DocumentName ?? x.SeedUrl))
             {
                 <li>
-                    <a href="@source.SeedUrl" rel="noreferrer">@source.SeedUrl</a>
-                    <span class="muted">@(source.LastSuccessfulSyncUtc is { } indexed
-                        ? $"Last indexed {indexed:yyyy-MM-dd HH:mm} UTC" : "Awaiting first sync")</span>
+                    @if (source.Kind == KnowledgeSource.Document)
+                    {
+                        <strong>@source.DocumentName</strong>
+                        @if (source.DocumentState == "Removing")
+                        {
+                            <span class="muted">Removal pending sync</span>
+                        }
+                        else if (source.DocumentState == "Uploading")
+                        {
+                            <span class="muted">Upload incomplete</span>
+                        }
+                        @if (Model.CanUpload && editable && source.DocumentState != "Removing")
+                        {
+                            <details>
+                                <summary>@(source.DocumentState == "Uploading" ? "Retry upload" : "Replace document")</summary>
+                                <form method="post" asp-page-handler="UploadDocument" enctype="multipart/form-data">
+                                    <input type="hidden" name="libraryId" value="@library.Id" />
+                                    <input type="hidden" name="sourceId" value="@source.Id" />
+                                    <label for="replace-@source.Id">Replacement file</label>
+                                    <input id="replace-@source.Id" name="file" type="file" accept="@Model.AcceptedFiles" required />
+                                    <label><input type="checkbox" name="permission" value="true" required /> I have permission to index this document.</label>
+                                    <button type="submit" class="secondary">Upload replacement</button>
+                                </form>
+                            </details>
+                            <details>
+                                <summary>Remove document</summary>
+                                <form method="post" asp-page-handler="DeleteDocument">
+                                    <input type="hidden" name="libraryId" value="@library.Id" />
+                                    <input type="hidden" name="sourceId" value="@source.Id" />
+                                    <label><input type="checkbox" name="confirm" value="true" required /> Remove the file and its indexed content.</label>
+                                    <button type="submit" class="danger">Remove document</button>
+                                </form>
+                            </details>
+                        }
+                    }
+                    else
+                    {
+                        <a href="@source.SeedUrl" rel="noreferrer">@source.SeedUrl</a>
+                    }
+                    @if (source.DocumentState is not ("Uploading" or "Removing"))
+                    {
+                        <span class="muted">@(source.LastSuccessfulSyncUtc is { } indexed
+                            ? $"Last indexed {indexed:yyyy-MM-dd HH:mm} UTC" : "Awaiting first sync")</span>
+                    }
                 </li>
             }
         </ul>
@@ -83,6 +145,20 @@
                 </form>
             </details>
         }
+        @if (Model.CanUpload && editable)
+        {
+            <details>
+                <summary>Upload a document</summary>
+                <form method="post" asp-page-handler="UploadDocument" enctype="multipart/form-data">
+                    <input type="hidden" name="libraryId" value="@library.Id" />
+                    <label for="upload-@library.Id">Document</label>
+                    <input id="upload-@library.Id" name="file" type="file" accept="@Model.AcceptedFiles" required />
+                    <p class="muted">@Model.AcceptedFileDescription Documents stay private until you approve the updated library for a published agent.</p>
+                    <label><input type="checkbox" name="permission" value="true" required /> I have permission to index this document.</label>
+                    <button type="submit" class="secondary">Upload document</button>
+                </form>
+            </details>
+        }
         <p class="muted">Last successful sync @(library.LastSuccessfulSyncUtc is { } sync ? sync.ToString("yyyy-MM-dd HH:mm 'UTC'") : "pending")</p>
         @if (library.Failure is { } failure)
         {
@@ -94,7 +170,7 @@
             {
                 <button type="submit" asp-page-handler="Refresh">Check progress</button>
             }
-            else
+            else if (library.Sources.Count > 0 && !library.Sources.Any(s => s.DocumentState == "Uploading"))
             {
                 <button type="submit" asp-page-handler="Sync">@(library.State == "Failed" ? "Retry sync" : "Sync sources")</button>
             }

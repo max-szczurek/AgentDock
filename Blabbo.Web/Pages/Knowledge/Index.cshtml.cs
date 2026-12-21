@@ -9,6 +9,8 @@ using Microsoft.EntityFrameworkCore;
 namespace Blabbo.Web.Pages.Knowledge;
 
 [Authorize]
+[RequestSizeLimit(12 * 1024 * 1024)]
+[RequestFormLimits(MultipartBodyLengthLimit = 12 * 1024 * 1024)]
 public sealed class IndexModel(ICurrentAccountAccessor accounts, KnowledgeOptions options,
     KnowledgeLibraries libraries, BlabboDbContext db) : PageModel
 {
@@ -17,6 +19,10 @@ public sealed class IndexModel(ICurrentAccountAccessor accounts, KnowledgeOption
     public IReadOnlyList<AgentKnowledgeLibrary> Assignments { get; private set; } = [];
     public IReadOnlyList<KnowledgeHit>? Results { get; private set; }
     public string? TestedAgent { get; private set; }
+    public bool CanUpload => options.DocumentsConfigured;
+    public bool RichFilesEnabled => Path.IsPathFullyQualified(options.DocumentScannerPath);
+    public string AcceptedFiles => RichFilesEnabled ? ".pdf,.docx,.md,.txt,.html" : ".md,.txt";
+    public string AcceptedFileDescription => RichFilesEnabled ? "PDF, Word, Markdown, text, or HTML up to 10 MB." : "UTF-8 text or Markdown up to 10 MB.";
     public string[] AllowedHosts => options.AllowedHosts;
     public string? Error { get; private set; }
 
@@ -37,6 +43,24 @@ public sealed class IndexModel(ICurrentAccountAccessor accounts, KnowledgeOption
     public Task<IActionResult> OnPostAddWebsiteAsync(Guid libraryId, string? seedUrl, int depth, bool permission,
         CancellationToken ct) =>
         ChangeAsync((account, token) => libraries.AddWebsiteAsync(account, libraryId, seedUrl, depth, permission, token), ct);
+
+    public Task<IActionResult> OnPostCreateDocumentLibraryAsync(string? name, CancellationToken ct) =>
+        ChangeAsync(async (account, token) => { await libraries.CreateDocumentLibraryAsync(account, name, token); }, ct);
+
+    public Task<IActionResult> OnPostUploadDocumentAsync(Guid libraryId, Guid? sourceId,
+        IFormFile? file, bool permission, CancellationToken ct) =>
+        ChangeAsync(async (account, token) =>
+        {
+            if (file is null) throw new KnowledgeInputException("Choose a document to upload.");
+            if (file.Length > 10 * 1024 * 1024) throw new KnowledgeInputException("Choose a document up to 10 MB.");
+            await using var content = file.OpenReadStream();
+            await libraries.UploadDocumentAsync(account, libraryId, sourceId, file.FileName, content, permission, token);
+        }, ct);
+
+    public Task<IActionResult> OnPostDeleteDocumentAsync(Guid libraryId, Guid sourceId, bool confirm, CancellationToken ct) =>
+        ChangeAsync((account, token) => confirm
+            ? libraries.DeleteDocumentAsync(account, libraryId, sourceId, token)
+            : throw new KnowledgeInputException("Confirm removal of the document."), ct);
 
     public Task<IActionResult> OnPostSyncAsync(Guid libraryId, CancellationToken ct) =>
         ChangeAsync((account, token) => libraries.AdvanceAsync(account, libraryId, synchronize: true, delete: false, token), ct);

@@ -134,6 +134,10 @@ def main(bucket, storage_only):
         job = aws(BEDROCK, "start-ingestion-job", *keys)["ingestionJob"]["ingestionJobId"]
         return (*keys, "--ingestion-job-id", job)
 
+    def read_job_state(keys):
+        state = aws(BEDROCK, "get-ingestion-job", *keys)["ingestionJob"]["status"]
+        return "TERMINAL" if state in {"STOPPED", "COMPLETE", "FAILED"} else state
+
     def verify_job(keys):
         def read():
             return aws(BEDROCK, "get-ingestion-job", *keys)["ingestionJob"]
@@ -234,17 +238,36 @@ def main(bucket, storage_only):
                 errors.append(error)
 
         def delete_base(kb):
-            if absent(lambda: kb_state(kb)) != "ABSENT":
+            current = absent(lambda: kb_state(kb))
+            if current == "ABSENT":
+                return
+            if current != "DELETING":
+                sources = aws(BEDROCK, "list-data-sources", *kb_keys(kb))["dataSourceSummaries"]
+                for source in sources:
+                    keys = source_keys(kb, source["dataSourceId"])
+                    jobs = aws(BEDROCK, "list-ingestion-jobs", *keys)["ingestionJobSummaries"]
+                    for job in jobs:
+                        if job["status"] not in {"STARTING", "IN_PROGRESS", "STOPPING"}:
+                            continue
+                        job_keys = (*keys, "--ingestion-job-id", job["ingestionJobId"])
+                        if job["status"] != "STOPPING":
+                            aws(BEDROCK, "stop-ingestion-job", *job_keys)
+                        wait_for(lambda: read_job_state(job_keys), "TERMINAL", {"STARTING", "IN_PROGRESS", "STOPPING"})
+                    if source["status"] != "DELETING":
+                        aws(BEDROCK, "delete-data-source", *keys)
+                    wait_for(lambda: absent(lambda: aws(BEDROCK, "get-data-source", *keys)["dataSource"]["status"]),
+                             "ABSENT", {"DELETING", "AVAILABLE"}, seconds=180)
                 aws(BEDROCK, "delete-knowledge-base", *kb_keys(kb))
-                wait_for(lambda: absent(lambda: kb_state(kb)), "ABSENT",
-                         {"ACTIVE", "DELETING", "FAILED"}, seconds=180)
+            wait_for(lambda: absent(lambda: kb_state(kb)), "ABSENT",
+                     {"ACTIVE", "DELETING", "FAILED"}, seconds=180)
         for kb in bases:
             cleanup(lambda: delete_base(kb))
         for key in objects:
             cleanup(lambda: aws("s3api", "delete-object", "--bucket", bucket, "--key", key))
-        for name in reversed(roles):
-            cleanup(lambda: aws("iam", "delete-role-policy", "--role-name", name, "--policy-name", "FixtureScope"))
-            cleanup(lambda: aws("iam", "delete-role", "--role-name", name))
+        if not errors:
+            for name in reversed(roles):
+                cleanup(lambda: aws("iam", "delete-role-policy", "--role-name", name, "--policy-name", "FixtureScope"))
+                cleanup(lambda: aws("iam", "delete-role", "--role-name", name))
         if errors:
             raise RuntimeError(f"Fixture cleanup requires attention for {run}: {errors}")
         print(f"Removed test knowledge bases, roles, and documents ({run}).", flush=True)

@@ -167,7 +167,7 @@ public sealed class KnowledgeRetrieval(BlabboDbContext db, KnowledgeOptions opti
         from library in db.KnowledgeLibraries.AsNoTracking()
         join link in db.AgentKnowledgeLibraries on new { library.AccountId, LibraryId = library.Id } equals new { link.AccountId, link.LibraryId }
         where library.AccountId == request.Agent.AccountId && link.AgentId == request.Agent.Id
-            && (request.IsPreview || link.VisitorGrantId != null)
+            && (request.IsPreview || link.VisitorGrantId != null && link.VisitorSourceSetVersion == library.SourceSetVersion)
         select new Binding { Library = library, Grant = request.IsPreview ? null : link.VisitorGrantId };
 
     private sealed class Binding

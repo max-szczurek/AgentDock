@@ -20,7 +20,7 @@ public sealed class KnowledgeWebsiteTests
     [TestMethod]
     public void OnlyEvidenceInsideTheConfiguredPathCanBeDisplayed()
     {
-        var source = new KnowledgeLibrary { SeedUrl = "https://docs.example.com/guide" };
+        var source = new KnowledgeSource { SeedUrl = "https://docs.example.com/guide" };
         Assert.IsTrue(KnowledgeWebsite.IsInScope(source, "https://docs.example.com/guide/"));
         Assert.IsFalse(KnowledgeWebsite.IsInScope(source, "https://docs.example.com/guide/install"));
         source.CrawlDepth = 1;

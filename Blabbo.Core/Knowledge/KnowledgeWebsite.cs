@@ -15,13 +15,14 @@ public static class KnowledgeWebsite
         return uri;
     }
 
-    public static bool IsInScope(KnowledgeLibrary library, string? resultUrl)
+    public static bool IsInScope(KnowledgeSource source, string? resultUrl)
     {
-        var seed = new Uri(library.SeedUrl);
+        if (source.Kind != KnowledgeSource.Website) return false;
+        var seed = new Uri(source.SeedUrl);
         var uri = Parse(resultUrl, [seed.IdnHost]);
         if (uri is null || !OutboundUrlValidator.SameOrigin(seed, uri)) return false;
         var path = seed.AbsolutePath.TrimEnd('/');
         return uri.AbsolutePath.TrimEnd('/') == path
-            || library.CrawlDepth > 0 && uri.AbsolutePath.StartsWith(path + "/", StringComparison.Ordinal);
+            || source.CrawlDepth > 0 && uri.AbsolutePath.StartsWith(path + "/", StringComparison.Ordinal);
     }
 }

@@ -63,7 +63,8 @@ public sealed class ConversationService(BlabboDbContext db, TimeProvider time, K
                 join library in db.KnowledgeLibraries on new { link.AccountId, link.LibraryId } equals new { library.AccountId, LibraryId = library.Id }
                 join agent in db.Agents on new { link.AccountId, Id = link.AgentId } equals new { agent.AccountId, agent.Id }
                 where link.AccountId == conversation.AccountId && link.AgentId == conversation.AgentId
-                    && link.VisitorGrantId != null && library.State == "Ready" && library.KnowledgeBaseId != null
+                    && link.VisitorGrantId != null && link.VisitorSourceSetVersion == library.SourceSetVersion
+                    && library.State == "Ready" && library.KnowledgeBaseId != null
                     && agent.HasPublished && agent.DraftOfId == null && agent.Status == "Enabled" && agent.DeletedUtc == null
                 select new KnowledgeRead(library.Id, library.SyncRequestId, link.VisitorGrantId)).ToListAsync(ct);
             visible.UnionWith(approved);

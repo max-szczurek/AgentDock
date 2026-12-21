@@ -43,10 +43,10 @@ public interface IKnowledgeProvider
     Task<string> CreateLibraryAsync(KnowledgeLibrary library, CancellationToken ct);
     Task<string?> FindLibraryAsync(KnowledgeLibrary library, CancellationToken ct);
     Task<string?> LibraryStateAsync(string id, CancellationToken ct);
-    Task<string> CreateSourceAsync(KnowledgeLibrary library, CancellationToken ct);
-    Task<string> SourceStateAsync(KnowledgeLibrary library, CancellationToken ct);
-    Task<string> StartAsync(KnowledgeLibrary library, CancellationToken ct);
-    Task<KnowledgeSync> SyncStateAsync(KnowledgeLibrary library, CancellationToken ct);
+    Task<string> CreateSourceAsync(KnowledgeLibrary library, KnowledgeSource source, CancellationToken ct);
+    Task<string> SourceStateAsync(KnowledgeLibrary library, KnowledgeSource source, CancellationToken ct);
+    Task<string> StartAsync(KnowledgeLibrary library, KnowledgeSource source, CancellationToken ct);
+    Task<KnowledgeSync> SyncStateAsync(KnowledgeLibrary library, KnowledgeSource source, CancellationToken ct);
     Task DeleteAsync(string id, CancellationToken ct);
     Task<IReadOnlyList<KnowledgeHit>> SearchAsync(KnowledgeLibrary library, Guid agentId, Guid revisionId, string query, CancellationToken ct);
 }
@@ -93,23 +93,24 @@ public sealed class BedrockKnowledge(KnowledgeOptions options, Func<IAmazonBedro
         catch (Amazon.BedrockAgent.Model.ResourceNotFoundException) { return null; }
     }
 
-    public async Task<string> CreateSourceAsync(KnowledgeLibrary library, CancellationToken ct)
+    public async Task<string> CreateSourceAsync(KnowledgeLibrary library, KnowledgeSource source, CancellationToken ct)
     {
-        var source = new Uri(library.SeedUrl);
-        var prefix = System.Text.RegularExpressions.Regex.Escape(source.GetLeftPart(UriPartial.Path).TrimEnd('/'));
-        var filter = library.CrawlDepth == 0 ? $"^{prefix}/?$" : $"^{prefix}(?:/[^?#]*)?$";
+        if (source.Kind != KnowledgeSource.Website) throw new InvalidOperationException("Unsupported knowledge source.");
+        var seed = new Uri(source.SeedUrl);
+        var prefix = System.Text.RegularExpressions.Regex.Escape(seed.GetLeftPart(UriPartial.Path).TrimEnd('/'));
+        var filter = source.CrawlDepth == 0 ? $"^{prefix}/?$" : $"^{prefix}(?:/[^?#]*)?$";
         var configuration = new Dictionary<string, Document>
         {
             ["type"] = "WEB",
             ["version"] = "1",
             ["connectionConfiguration"] = new Dictionary<string, Document>
             {
-                ["seedUrls"] = new Document(new List<Document> { library.SeedUrl }),
+                ["seedUrls"] = new Document(new List<Document> { source.SeedUrl }),
                 ["authType"] = "NO_AUTH"
             },
             ["crawlConfiguration"] = new Dictionary<string, Document>
             {
-                ["crawlDepth"] = library.CrawlDepth,
+                ["crawlDepth"] = source.CrawlDepth,
                 ["maxLinksPerUrl"] = 4,
                 ["maxCrawledUrlsPerMinute"] = 4,
                 ["syncScope"] = "PATH_SPECIFIC",
@@ -124,8 +125,8 @@ public sealed class BedrockKnowledge(KnowledgeOptions options, Func<IAmazonBedro
         return (await provider().CreateDataSourceAsync(new CreateDataSourceRequest
         {
             KnowledgeBaseId = library.KnowledgeBaseId,
-            Name = "public-website",
-            ClientToken = $"blabbo-website-{library.Id:N}",
+            Name = source.Id == library.Id ? "public-website" : $"website-{source.Id:N}",
+            ClientToken = $"blabbo-website-{source.Id:N}",
             DataDeletionPolicy = DataDeletionPolicy.DELETE,
             DataSourceConfiguration = new()
             {
@@ -135,25 +136,27 @@ public sealed class BedrockKnowledge(KnowledgeOptions options, Func<IAmazonBedro
         }, ct)).DataSource.DataSourceId;
     }
 
-    public async Task<string> SourceStateAsync(KnowledgeLibrary library, CancellationToken ct) =>
+    public async Task<string> SourceStateAsync(KnowledgeLibrary library, KnowledgeSource source, CancellationToken ct) =>
         (await provider().GetDataSourceAsync(new()
         {
-            KnowledgeBaseId = library.KnowledgeBaseId, DataSourceId = library.DataSourceId
+            KnowledgeBaseId = library.KnowledgeBaseId, DataSourceId = source.DataSourceId
         }, ct)).DataSource.Status.Value;
 
-    public async Task<string> StartAsync(KnowledgeLibrary library, CancellationToken ct) =>
+    public async Task<string> StartAsync(KnowledgeLibrary library, KnowledgeSource source, CancellationToken ct) =>
         (await provider().StartIngestionJobAsync(new()
         {
-            KnowledgeBaseId = library.KnowledgeBaseId, DataSourceId = library.DataSourceId,
-            ClientToken = $"blabbo-ingestion-{library.SyncRequestId!.Value:N}"
+            KnowledgeBaseId = library.KnowledgeBaseId, DataSourceId = source.DataSourceId,
+            ClientToken = source.Id == library.Id
+                ? $"blabbo-ingestion-{library.SyncRequestId:N}"
+                : $"blabbo-ingestion-{library.SyncRequestId:N}-{source.Id:N}"
         }, ct)).IngestionJob.IngestionJobId;
 
-    public async Task<KnowledgeSync> SyncStateAsync(KnowledgeLibrary library, CancellationToken ct)
+    public async Task<KnowledgeSync> SyncStateAsync(KnowledgeLibrary library, KnowledgeSource source, CancellationToken ct)
     {
         var job = (await provider().GetIngestionJobAsync(new()
         {
-            KnowledgeBaseId = library.KnowledgeBaseId, DataSourceId = library.DataSourceId,
-            IngestionJobId = library.IngestionJobId
+            KnowledgeBaseId = library.KnowledgeBaseId, DataSourceId = source.DataSourceId,
+            IngestionJobId = source.IngestionJobId
         }, ct)).IngestionJob;
         return new(job.Status.Value, (job.Statistics?.NumberOfNewDocumentsIndexed ?? 0)
             + (job.Statistics?.NumberOfModifiedDocumentsIndexed ?? 0), job.Statistics?.NumberOfDocumentsFailed ?? 0);
@@ -190,7 +193,7 @@ public sealed class BedrockKnowledge(KnowledgeOptions options, Func<IAmazonBedro
         }, ct);
         return (response.RetrievalResults ?? [])
             .Where(x => !string.IsNullOrWhiteSpace(x.Content?.Text)
-                && KnowledgeWebsite.IsInScope(library, x.Location?.WebLocation?.Url))
+                && library.Sources.Any(source => KnowledgeWebsite.IsInScope(source, x.Location?.WebLocation?.Url)))
             .Take(5)
             .Select(x => new KnowledgeHit(x.Content.Text[..Math.Min(x.Content.Text.Length, 1600)], x.Location.WebLocation.Url))
             .ToList();

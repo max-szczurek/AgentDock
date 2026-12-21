@@ -118,11 +118,11 @@ The SQL migration lock, Data Protection application name and console cookie name
 
 ## Bedrock knowledge pilot
 
-The **Knowledge** screen is available to configured pilot accounts. It uses managed knowledge bases in Northern Virginia (`us-east-1`). Owners can enter a public documentation URL, confirm that they have permission to index it, start a manual sync, and check progress. The Knowledge screen can test passages and their original URLs as an assigned agent.
+The **Knowledge** screen is available to configured pilot accounts. It uses managed knowledge bases in Northern Virginia (`us-east-1`). Owners can add up to five approved public websites per library, confirm permission for each site, and sync the sources. Each library has one Bedrock knowledge base. The sources keep their own connectors and ingestion jobs. The Knowledge screen can test passages and their original URLs as an assigned agent.
 
 Open an agent's **Knowledge** settings and save its library assignments to the draft. Use **Preview** while signed in as the owner. **Require an assigned source for answers** gives a fallback when the documentation cannot answer or retrieval is unavailable. Expand **Knowledge sources** to inspect cited passages and open their original pages. The agent sends the current question to Bedrock and answers with its configured Anthropic model. Documentation turns use their own question and passages, with tools unavailable. A normal Preview turn can still use its configured tools and approvals.
 
-Publishing copies the assignments and source requirement to the published revision. Select **Allow published widget and hosted visitors to receive excerpts** for each synced library you want to share, then publish. A checked library can supply excerpts to anyone who can use the agent. Preview can also use assigned libraries that have no visitor approval. Duplicated agents require their own visitor approvals.
+Publishing copies the assignments and source requirement to the published revision. Select **Allow published widget and hosted visitors to receive excerpts** for each synced library you want to share, then publish. A checked library can supply excerpts to anyone who can use the agent. Preview can also use assigned libraries that have no visitor approval. Duplicated agents require their own visitor approvals. Adding a source invalidates the library’s visitor approval on every published agent that shares it. Sync the library, save visitor approval in each agent draft, and publish again.
 
 Widgets, managed hosted history, and host-owned turns all resolve libraries from the authenticated agent’s published configuration. They ignore library and AWS identifiers sent by clients. Hosted SSE sends a `citation` event with a `citation` object before the answer’s `delta` event. The object contains the index, public URL, title, excerpt, and kind. When the host allows read-only MCP tools, a separate step can collect live facts before the answer uses the documentation. The model that receives documentation has no tools. For agents that have published knowledge, host-owned turns use the current user message to avoid replaying old excerpts into tool requests.
 
@@ -152,6 +152,16 @@ Click **Check progress** until the library is ready. Retrieval pauses during ref
 ### Release and monitor the pilot
 
 Keep `PilotAccounts` empty until the live benchmark and isolation tests pass. Add the account UUID for the approved pilot owner only. After rollout, check the exact revision at `https://blabbo.dev/health`, then verify pilot sign-in, Preview, and an approved published chat. A separate account should lack the Knowledge controls. To pause pilot retrieval, clear the pilot account list and verify the App Service restarted on the same revision. The additive SQL schema can stay in place.
+
+### Private document storage
+
+Provision a general-purpose account-regional bucket with `scripts/provision-knowledge-bucket.sh REGION`. It uses S3-managed encryption, bucket owner enforcement, public access blocking, and an HTTPS-only bucket policy. The application roles receive no bucket permissions in this phase. The managed S3 connector requires the bucket and the Bedrock knowledge base to be in the same AWS Region. Use a Bedrock service role scoped to its library’s prefix when connecting it.
+
+Blabbo’s AWS project allows the private bucket in Ohio (`us-east-2`). It denied S3 creation in Northern Virginia (`us-east-1`), where the current managed Bedrock pilot runs. The Ohio Bedrock endpoint rejected managed knowledge bases. Before connecting uploads, provision storage in a project or account with S3 and managed Bedrock available in the same Region.
+
+Run `AWS_REGION=REGION python3 scripts/test-knowledge-s3.py BUCKET --storage-only` to verify the S3 permissions with temporary roles and synthetic files. Omit `--storage-only` in a Region with managed Bedrock to verify that two S3 sources in one library are retrievable and scoped STS sessions deny access to other libraries. The script removes its files, roles, and knowledge bases.
+
+For the opt-in `LiveWebsiteEvidenceAppearsInTheAssignedAgentTest`, set `BLABBO_TEST_SECOND_WEBSITE_SOURCE` and `BLABBO_TEST_SECOND_WEBSITE_JOB` to test retrieval from the second pre-indexed website in the same library.
 
 Run the opt-in `LiveBedrockClaude_PublicDocumentationBenchmarkAndPublishedAccess` test against a disposable SQL database, a managed Bedrock web crawl of the Blabbo README, and two other disposable knowledge bases for scope checks. Set the test-only Claude key and fixture identifiers through the local test environment. Never put them in tracked files. The test reports supporting passage coverage, valid citations, refusals, latency, token usage and retrieval counts. Separately check AWS denies actual `Retrieve` calls from sessions scoped to the wrong knowledge base.
 

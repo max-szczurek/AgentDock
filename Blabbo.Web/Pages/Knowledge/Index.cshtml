@@ -15,7 +15,7 @@
         <h2 id="results">Retrieved passages for @Model.TestedAgent</h2>
         @if (hits.Count == 0)
         {
-            <p>No matching passages were returned from this source.</p>
+            <p>No matching passages were returned from this library.</p>
         }
         @foreach (var hit in hits)
         {
@@ -28,7 +28,7 @@
 }
 
 <details class="card" open="@(Model.Libraries.Count == 0 ? "open" : null)">
-    <summary>Add a website</summary>
+    <summary>Create a library</summary>
     <form method="post" asp-page-handler="Create">
         <label for="name">Library name</label>
         <input id="name" name="name" maxlength="140" required />
@@ -53,7 +53,36 @@
             <h2>@library.Name</h2>
             <span class="badge">@library.State</span>
         </div>
-        <p><a href="@library.SeedUrl" rel="noreferrer">@library.SeedUrl</a></p>
+        <h3>Sources</h3>
+        <ul>
+            @foreach (var source in library.Sources.OrderBy(x => x.SeedUrl))
+            {
+                <li>
+                    <a href="@source.SeedUrl" rel="noreferrer">@source.SeedUrl</a>
+                    <span class="muted">@(source.LastSuccessfulSyncUtc is { } indexed
+                        ? $"Last indexed {indexed:yyyy-MM-dd HH:mm} UTC" : "Awaiting first sync")</span>
+                </li>
+            }
+        </ul>
+        @if (library.State is not ("Syncing" or "Deleting"))
+        {
+            <details>
+                <summary>Add a website</summary>
+                <form method="post" asp-page-handler="AddWebsite">
+                    <input type="hidden" name="libraryId" value="@library.Id" />
+                    <label for="seed-@library.Id">Public documentation URL</label>
+                    <input id="seed-@library.Id" name="seedUrl" type="url" maxlength="1024" required />
+                    <label for="depth-@library.Id">Crawl scope</label>
+                    <select id="depth-@library.Id" name="depth">
+                        <option value="0">Only the starting page</option>
+                        <option value="1">Starting page and up to four linked paths</option>
+                    </select>
+                    <label><input type="checkbox" name="permission" value="true" required /> I have permission to index this public content.</label>
+                    <p class="muted">After adding a source, sync the library and approve it again on any published agent that shares it with visitors.</p>
+                    <button type="submit" class="secondary">Add website</button>
+                </form>
+            </details>
+        }
         <p class="muted">Last successful sync @(library.LastSuccessfulSyncUtc is { } sync ? sync.ToString("yyyy-MM-dd HH:mm 'UTC'") : "pending")</p>
         @if (library.Failure is { } failure)
         {
@@ -67,7 +96,7 @@
             }
             else
             {
-                <button type="submit" asp-page-handler="Sync">@(library.State == "Failed" ? "Retry sync" : "Sync website")</button>
+                <button type="submit" asp-page-handler="Sync">@(library.State == "Failed" ? "Retry sync" : "Sync sources")</button>
             }
         </form>
         <h3>Assigned agents</h3>
@@ -123,7 +152,7 @@
                 <summary>Delete library</summary>
                 <form method="post" asp-page-handler="Delete">
                     <input type="hidden" name="libraryId" value="@library.Id" />
-                    <label><input type="checkbox" name="confirm" value="true" required /> Delete the website index and all its assignments.</label>
+                    <label><input type="checkbox" name="confirm" value="true" required /> Delete the indexed sources and all library assignments.</label>
                     <button class="danger" type="submit">Delete library</button>
                 </form>
             </details>

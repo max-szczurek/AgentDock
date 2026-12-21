@@ -34,6 +34,10 @@ public sealed class IndexModel(ICurrentAccountAccessor accounts, KnowledgeOption
             await libraries.CreateAsync(account, name, seedUrl, depth, permission, token);
         }, ct);
 
+    public Task<IActionResult> OnPostAddWebsiteAsync(Guid libraryId, string? seedUrl, int depth, bool permission,
+        CancellationToken ct) =>
+        ChangeAsync((account, token) => libraries.AddWebsiteAsync(account, libraryId, seedUrl, depth, permission, token), ct);
+
     public Task<IActionResult> OnPostSyncAsync(Guid libraryId, CancellationToken ct) =>
         ChangeAsync((account, token) => libraries.AdvanceAsync(account, libraryId, synchronize: true, delete: false, token), ct);
 

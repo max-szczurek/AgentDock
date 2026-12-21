@@ -110,6 +110,11 @@ public sealed class AgentDraftService(BlabboDbContext db, IAgentService agents, 
         if (!Current(working, revision)) return Stale();
 
         if (await db.AgentKnowledgeLibraries.AnyAsync(a => a.AccountId == accountId && a.AgentId == working.Id
+            && a.VisitorGrantId != null && db.KnowledgeLibraries.Any(l => l.AccountId == accountId
+                && l.Id == a.LibraryId && l.SourceSetVersion != a.VisitorSourceSetVersion), ct))
+            return AgentResult.Fail("A library's sources changed. Review and save visitor approval before publishing.");
+
+        if (await db.AgentKnowledgeLibraries.AnyAsync(a => a.AccountId == accountId && a.AgentId == working.Id
             && a.VisitorGrantId != null && !db.KnowledgeLibraries.Any(l => l.AccountId == accountId
                 && l.Id == a.LibraryId && l.State == "Ready" && l.KnowledgeBaseId != null), ct))
             return AgentResult.Fail("Sync the libraries approved for visitors before publishing.");
@@ -245,7 +250,8 @@ public sealed class AgentDraftService(BlabboDbContext db, IAgentService agents, 
             .Where(a => a.AccountId == source.AccountId && a.AgentId == source.Id).ToListAsync(ct);
         db.AgentKnowledgeLibraries.AddRange(knowledge.Select(a => new AgentKnowledgeLibrary
         {
-            AccountId = destination.AccountId, AgentId = destination.Id, LibraryId = a.LibraryId, VisitorGrantId = a.VisitorGrantId
+            AccountId = destination.AccountId, AgentId = destination.Id, LibraryId = a.LibraryId,
+            VisitorGrantId = a.VisitorGrantId, VisitorSourceSetVersion = a.VisitorSourceSetVersion
         }));
 
         var skills = await db.AgentSkills.AsNoTracking().Where(s => s.AgentId == source.Id).ToListAsync(ct);

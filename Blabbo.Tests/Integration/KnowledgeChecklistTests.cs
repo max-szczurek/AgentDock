@@ -100,7 +100,7 @@ public sealed class KnowledgeChecklistTests
 
             library.SourceSetVersion++;
             await account.Db.SaveChangesAsync();
-            await CheckStep("Choose eligible sources and save to draft");
+            await CheckStep("Review changed sources and save approvals to draft");
         }
         finally
         {

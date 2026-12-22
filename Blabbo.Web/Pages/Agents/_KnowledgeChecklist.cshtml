@@ -8,10 +8,11 @@
         .Select(s => new KnowledgeSourceApproval(s.Id, l.SourceSetVersion))).ToHashSet();
     var approvals = Model.SelectedKnowledge.VisitorSources ?? [];
     var approvedCount = approvals.Count(eligible.Contains);
-    var published = approvedCount > 0 && !Model.HasDraft;
+    var savedApproval = approvedCount > 0 && !Model.SelectedKnowledge.VisitorApprovalNeedsReview;
+    var published = savedApproval && !Model.HasDraft;
     var steps = new[]
     {
-        ready.Length > 0, assigned.Length > 0, eligible.Count > 0, approvedCount > 0, published
+        ready.Length > 0, assigned.Length > 0, eligible.Count > 0, savedApproval, published
     };
     var next = Array.IndexOf(steps, false);
     if (next == -1) next = steps.Length;
@@ -50,7 +51,8 @@
                         <a asp-page="/Knowledge/Index" asp-fragment="@($"library-{assignedLibrary?.Id}")">Manage source visibility</a>
                         break;
                     case 3:
-                        <a href="#knowledge-libraries">Choose eligible sources and save to draft</a>
+                        <a href="#knowledge-libraries">@(Model.SelectedKnowledge.VisitorApprovalNeedsReview
+                            ? "Review changed sources and save approvals to draft" : "Choose eligible sources and save to draft")</a>
                         break;
                     case 4:
                         if (approvedCount != approvals.Count)

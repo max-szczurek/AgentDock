@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Blabbo.Core.Knowledge;
 
 public sealed record KnowledgeSelection(IReadOnlyList<Guid> Libraries, bool Required,
-    IReadOnlyList<KnowledgeSourceApproval>? VisitorSources = null);
+    IReadOnlyList<KnowledgeSourceApproval>? VisitorSources = null, bool VisitorApprovalNeedsReview = false);
 
 public sealed record KnowledgeSourceApproval(Guid SourceId, int LibraryVersion)
 {
@@ -46,11 +46,13 @@ public sealed class KnowledgeAssignments(BlabboDbContext db, AgentDraftService d
             {
                 link.LibraryId, library.SourceSetVersion,
                 Approvals = link.VisitorGrantId != null && link.VisitorSourceSetVersion == library.SourceSetVersion
-                    ? link.VisitorSourcesJson : null
+                    ? link.VisitorSourcesJson : null,
+                NeedsReview = link.VisitorGrantId != null && link.VisitorSourceSetVersion != library.SourceSetVersion
             }).ToListAsync(ct);
         return new(links.Select(a => a.LibraryId).ToArray(), working.KnowledgeRequired,
             links.SelectMany(a => KnowledgeSourceApproval.ReadIds(a.Approvals)
-                .Select(id => new KnowledgeSourceApproval(id, a.SourceSetVersion))).ToArray());
+                .Select(id => new KnowledgeSourceApproval(id, a.SourceSetVersion))).ToArray(),
+            links.Any(a => a.NeedsReview));
     }
 
     public Task<IReadOnlyList<string>> SaveAsync(Guid accountId, Guid rootId, byte[]? revision,

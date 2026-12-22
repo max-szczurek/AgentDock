@@ -150,13 +150,31 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
         }
     }
 
-    public async Task AdvanceAsync(Guid accountId, Guid libraryId, bool synchronize, bool delete, CancellationToken ct,
-        Guid? sourceId = null)
+    public Task AdvanceAsync(Guid accountId, Guid libraryId, bool synchronize, bool delete, CancellationToken ct,
+        Guid? sourceId = null) => AdvanceAsync(accountId, libraryId, synchronize, delete, automatic: false, ct, sourceId);
+
+    public Task AdvancePendingSyncAsync(Guid accountId, Guid libraryId, CancellationToken ct) =>
+        AdvanceAsync(accountId, libraryId, synchronize: false, delete: false, automatic: true, ct);
+
+    private async Task AdvanceAsync(Guid accountId, Guid libraryId, bool synchronize, bool delete,
+        bool automatic, CancellationToken ct, Guid? sourceId = null)
     {
         RequirePilot(accountId);
         var library = await Owned(accountId).Include(x => x.Sources).SingleOrDefaultAsync(x => x.Id == libraryId, ct)
             ?? throw new KeyNotFoundException();
-        if (library.LeaseUntilUtc > Now) throw new KnowledgeInputException("An operation is in progress. Check again shortly.");
+        var now = Now;
+        if (automatic)
+        {
+            if (library.State == "Deleting" || library.LeaseUntilUtc > now || library.NextSyncCheckUtc > now) return;
+            if (library.State != "Syncing")
+            {
+                var queued = library.Sources.Where(s => s.SyncQueued && s.DocumentState == "Stored")
+                    .OrderBy(s => s.PermissionConfirmedUtc).ThenBy(s => s.Id).FirstOrDefault();
+                if (queued is null) return;
+                BeginSync(library, queued.Id, [queued], now);
+            }
+        }
+        if (library.LeaseUntilUtc > now) throw new KnowledgeInputException("An operation is in progress. Check again shortly.");
         if (delete) library.State = "Deleting";
         if (!delete && synchronize && library.State is "New" or "Ready" or "Failed")
         {
@@ -166,17 +184,7 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
                 throw new KnowledgeInputException("Finish uploading or remove the incomplete document before syncing.");
             if (sources.Any(source => source.LastSyncAttemptUtc > Now.AddMinutes(-5)))
                 throw new KnowledgeInputException("Wait five minutes between sync attempts for the same source.");
-            library.SyncRequestId = Guid.NewGuid();
-            library.SyncSourceId = sourceId;
-            var now = Now;
-            foreach (var source in sources)
-            {
-                source.IngestionJobId = null;
-                source.LastSyncAttemptUtc = now;
-                source.SyncFailure = null;
-            }
-            library.LastSyncAttemptUtc = now;
-            library.State = "Syncing";
+            BeginSync(library, sourceId, sources, now);
         }
         if (library.State is not ("Syncing" or "Deleting")) return;
         library.LeaseUntilUtc = Now.AddMinutes(2);
@@ -207,22 +215,42 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
         catch (AmazonServiceException ex)
         {
             log.LogWarning("Knowledge operation failed with AWS error {Code} and request {RequestId}", ex.ErrorCode, ex.RequestId);
-            library.Failure = "Bedrock could not complete this step. Check progress to retry.";
+            library.Failure = library.State == "Syncing" ? "Bedrock could not complete this step. Sync will retry automatically."
+                : "Bedrock could not complete this step. Check progress to retry.";
         }
         catch (AmazonClientException)
         {
             log.LogWarning("The Bedrock client could not complete a knowledge operation.");
-            library.Failure = "Bedrock is unavailable. Check progress to retry.";
+            library.Failure = library.State == "Syncing" ? "Bedrock is unavailable. Sync will retry automatically."
+                : "Bedrock is unavailable. Check progress to retry.";
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            library.Failure = "Bedrock timed out. Check progress to continue.";
+            library.Failure = library.State == "Syncing" ? "Bedrock timed out. Sync will retry automatically."
+                : "Bedrock timed out. Check progress to continue.";
         }
         finally
         {
             library.LeaseUntilUtc = null;
+            library.NextSyncCheckUtc = library.State == "Syncing"
+                ? Now.AddSeconds(library.Failure is null ? 8 : 45) : null;
             await db.SaveChangesAsync(CancellationToken.None);
         }
+    }
+
+    private static void BeginSync(KnowledgeLibrary library, Guid? sourceId, IEnumerable<KnowledgeSource> sources, DateTime now)
+    {
+        library.SyncRequestId = Guid.NewGuid();
+        library.SyncSourceId = sourceId;
+        foreach (var source in sources)
+        {
+            source.SyncQueued = false;
+            source.IngestionJobId = null;
+            source.LastSyncAttemptUtc = now;
+            source.SyncFailure = null;
+        }
+        library.LastSyncAttemptUtc = now;
+        library.State = "Syncing";
     }
 
     private async Task DeleteAsync(KnowledgeLibrary library, CancellationToken ct)

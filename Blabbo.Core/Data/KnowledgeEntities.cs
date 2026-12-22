@@ -11,6 +11,7 @@ public sealed class KnowledgeLibrary
     public string? KnowledgeBaseId { get; set; }
     public Guid? SyncRequestId { get; set; }
     public Guid? SyncSourceId { get; set; }
+    public DateTime? NextSyncCheckUtc { get; set; }
     public DateTime? LastSyncAttemptUtc { get; set; }
     public DateTime? LastSuccessfulSyncUtc { get; set; }
     public string? Failure { get; set; }
@@ -40,6 +41,7 @@ public sealed class KnowledgeSource
     public string? DocumentState { get; set; }
     public DateTime PermissionConfirmedUtc { get; set; }
     public bool VisitorEligible { get; set; }
+    public bool SyncQueued { get; set; }
     public DateTime? LastSyncAttemptUtc { get; set; }
     public string? SyncFailure { get; set; }
     public string? DataSourceId { get; set; }

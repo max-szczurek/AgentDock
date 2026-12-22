@@ -1,0 +1,96 @@
+@using Blabbo.Core.Knowledge
+@model Blabbo.Web.Pages.Agents.EditModel
+@{
+    var ready = Model.AvailableLibraries.Where(l => l.State == "Ready" && l.KnowledgeBaseId != null).ToArray();
+    var assigned = ready.Where(l => Model.SelectedKnowledge.Libraries.Contains(l.Id)).ToArray();
+    var eligible = assigned.SelectMany(l => l.Sources
+        .Where(s => s.VisitorEligible && s.DataSourceId != null && s.DocumentState is null or "Stored")
+        .Select(s => new KnowledgeSourceApproval(s.Id, l.SourceSetVersion))).ToHashSet();
+    var approvals = Model.SelectedKnowledge.VisitorSources ?? [];
+    var approvedCount = approvals.Count(eligible.Contains);
+    var published = approvedCount > 0 && !Model.HasDraft;
+    var steps = new[]
+    {
+        ready.Length > 0, assigned.Length > 0, eligible.Count > 0, approvedCount > 0, published
+    };
+    var next = Array.IndexOf(steps, false);
+    if (next == -1) next = steps.Length;
+    var readyLibrary = ready.FirstOrDefault();
+    var assignedLibrary = assigned.FirstOrDefault();
+    var titles = new[]
+    {
+        "Get a library ready", "Assign a ready library", "Make a source eligible for visitors",
+        "Save visitor approvals", "Publish the approvals", "Test published answers"
+    };
+}
+<section class="knowledge-checklist" aria-labelledby="knowledge-checklist-heading">
+    <h2 id="knowledge-checklist-heading">Knowledge publishing checklist</h2>
+    <ol class="checklist">
+    @for (var i = 0; i < titles.Length; i++)
+    {
+        var complete = i < next;
+        <li class="@(complete ? "ok" : "todo")" aria-current="@(i == next ? "step" : null)">
+            <span>@titles[i]</span>
+            @if (complete)
+            {
+                <small class="muted">@(i == 3 ? $"· {approvedCount} approved" : "· Done")</small>
+            }
+            @if (i == next)
+            {
+                <div class="knowledge-next-action">
+                @switch (i)
+                {
+                    case 0:
+                        <a asp-page="/Knowledge/Index">Add a source or check indexing</a>
+                        break;
+                    case 1:
+                        <a href="#knowledge-libraries">Select @readyLibrary?.Name and save</a>
+                        break;
+                    case 2:
+                        <a asp-page="/Knowledge/Index" asp-fragment="@($"library-{assignedLibrary?.Id}")">Manage source visibility</a>
+                        break;
+                    case 3:
+                        <a href="#knowledge-libraries">Choose eligible sources and save to draft</a>
+                        break;
+                    case 4:
+                        if (approvedCount != approvals.Count)
+                        {
+                            <a asp-page="/Knowledge/Index">Finish indexing all approved sources</a>
+                        }
+                        else
+                        {
+                            <a href="#publish-box" data-review-knowledge>Review and publish the draft</a>
+                        }
+                        break;
+                    case 5:
+                        if (!Model.IsLive)
+                        {
+                            <a asp-page="/Index" asp-fragment="@($"agent-{Model.AgentId}")">Enable the agent from its dashboard card</a>
+                        }
+                        else if (!Model.HasKey)
+                        {
+                            <a asp-page="/Settings/Index" asp-route-draftAgentId="@Model.AgentId">Add an Anthropic key to test answers</a>
+                        }
+                        else if (!Model.UsesPublicWidget)
+                        {
+                            <a asp-page="/HostedIntegrations/Index">Test from your hosted integration</a>
+                        }
+                        else if (Model.CanTestWidgetHere)
+                        {
+                            <a href="@Url.Content($"~/widget/test/{Model.AgentId}")" target="_blank" rel="noopener">Open the published widget</a>
+                            <p class="muted">Ask a question covered by an approved source, then check its citation.</p>
+                        }
+                        else
+                        {
+                            <a asp-page="/Agents/Embed" asp-route-id="@Model.AgentId">Test on your allowed site</a>
+                            <span> or </span>
+                            <a asp-page="/Agents/Edit" asp-route-id="@Model.AgentId" asp-route-section="embed-security">allow @Context.Request.Host to test here</a>
+                        }
+                        break;
+                }
+                </div>
+            }
+        </li>
+    }
+    </ol>
+</section>

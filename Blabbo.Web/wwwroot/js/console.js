@@ -81,6 +81,10 @@
   window.addEventListener('beforeunload', protectEdits);
   settings.addEventListener('submit', function () { dirty = false; });
 
+  document.querySelector('[data-review-knowledge]')?.addEventListener('click', function () {
+    document.getElementById('publish-box').open = true;
+  });
+
   var sections = document.querySelectorAll('.editor-nav a[href^="#"]');
   if (!sections.length) return;
   var advanced = document.querySelector('.quick-advanced');
@@ -106,6 +110,8 @@
     advanced.hidden = !insideAdvanced;
     if (insideAdvanced) advanced.open = true;
     document.getElementById('section-on-save').value = id;
+    var publishSection = document.getElementById('section-on-publish');
+    if (publishSection) publishSection.value = id;
   }
 
   sections.forEach(function (link) {

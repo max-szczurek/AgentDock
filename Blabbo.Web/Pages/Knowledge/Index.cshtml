@@ -3,7 +3,7 @@
 @model Blabbo.Web.Pages.Knowledge.IndexModel
 @{ ViewData["Title"] = "Knowledge"; }
 
-<h1>Knowledge</h1>
+<h1 data-knowledge-progress-url="@Url.Page("/Knowledge/Index")">Knowledge</h1>
 <p class="muted">Add documentation and review the passages your agents can retrieve.</p>
 
 @if (Model.Error is { } error)
@@ -80,11 +80,18 @@
 @foreach (var library in Model.Libraries)
 {
     var editable = library.State is not ("Syncing" or "Deleting");
+    var canUpload = editable || library.State == "Syncing" && library.SyncSourceId is not null;
+    var queued = library.Sources.Any(s => s.SyncQueued);
+    var tracking = library.State == "Syncing" || queued && library.State != "Deleting";
+    var state = queued && editable ? "Queued" : library.State;
+    var syncStatus = string.Join('|', state, library.SyncRequestId, library.LastSuccessfulSyncUtc, library.Failure,
+        string.Join('|', library.Sources.OrderBy(x => x.Id).Select(x =>
+            $"{x.Id}:{x.SyncQueued}:{x.CompletedSyncRequestId}:{x.LastSuccessfulSyncUtc:o}:{x.SyncFailure}")));
     var assigned = Model.Agents.Where(x => Model.Assignments.Any(a => a.AgentId == x.Id && a.LibraryId == library.Id)).ToList();
-    <section class="card">
+    <section class="card" data-knowledge-library="@library.Id" data-sync-status="@syncStatus" data-track-sync="@(tracking ? "true" : null)">
         <div class="row-between">
             <h2>@library.Name</h2>
-            <span class="badge">@library.State</span>
+            <span class="badge" role="status" data-sync-display="state">@state</span>
         </div>
         <h3>Sources</h3>
         <p class="muted">Eligible sources also need approval in each agent’s draft. Changing visibility withdraws the library’s current visitor approvals.</p>
@@ -174,14 +181,14 @@
                     }
                     @if (source.DocumentState is not ("Uploading" or "Removing"))
                     {
-                        <span class="muted">@(source.LastSuccessfulSyncUtc is { } indexed
-                            ? $"Last indexed {indexed:yyyy-MM-dd HH:mm} UTC" : "Awaiting first sync")</span>
+                        var indexing = library.State == "Syncing" && (library.SyncSourceId is null || library.SyncSourceId == source.Id)
+                            && source.CompletedSyncRequestId != library.SyncRequestId;
+                        <span class="muted" data-sync-display="@($"source-{source.Id}")">@(source.SyncQueued ? "Queued for indexing"
+                            : indexing ? "Indexing…" : source.LastSuccessfulSyncUtc is { } indexed
+                                ? $"Last indexed {indexed:yyyy-MM-dd HH:mm} UTC" : "Awaiting first sync")</span>
                     }
                     <span class="badge">@(source.VisitorEligible ? "Eligible for visitors" : "Preview only")</span>
-                    @if (source.SyncFailure is { } sourceFailure)
-                    {
-                        <p class="error">@sourceFailure</p>
-                    }
+                    <p class="error" data-sync-display="@($"error-{source.Id}")" hidden="@(source.SyncFailure is null)">@source.SyncFailure</p>
                     @if (editable && source.DocumentState != "Removing")
                     {
                         <form method="post" asp-page-handler="Visibility">
@@ -225,7 +232,7 @@
                 </form>
             </details>
         }
-        @if (Model.CanUpload && editable)
+        @if (Model.CanUpload && canUpload)
         {
             <details>
                 <summary>Upload a document</summary>
@@ -233,7 +240,7 @@
                     <input type="hidden" name="libraryId" value="@library.Id" />
                     <label for="upload-@library.Id">Document</label>
                     <input id="upload-@library.Id" name="file" type="file" accept="@Model.AcceptedFiles" required />
-                    <p class="muted">@Model.AcceptedFileDescription Documents start as preview only. To share a document, make it eligible and approve it in each agent’s draft.</p>
+                    <p class="muted">@Model.AcceptedFileDescription Blabbo indexes uploaded files automatically. To share a document, make it eligible and approve it in each agent’s draft.</p>
                     <label><input type="checkbox" name="permission" value="true" required /> I have permission to index this document.</label>
                     <button type="submit" class="secondary">Upload document</button>
                 </form>
@@ -266,11 +273,8 @@
                 </form>
             </details>
         }
-        <p class="muted">Last successful sync @(library.LastSuccessfulSyncUtc is { } sync ? sync.ToString("yyyy-MM-dd HH:mm 'UTC'") : "pending")</p>
-        @if (library.Failure is { } failure)
-        {
-            <p class="error" role="status">@failure</p>
-        }
+        <p class="muted" data-sync-display="last">Last successful sync @(library.LastSuccessfulSyncUtc is { } sync ? sync.ToString("yyyy-MM-dd HH:mm 'UTC'") : "pending")</p>
+        <p class="error" role="status" data-sync-display="error" hidden="@(library.Failure is null)">@library.Failure</p>
         <form method="post">
             <input type="hidden" name="libraryId" value="@library.Id" />
             @if (library.State is "Syncing" or "Deleting")
@@ -342,4 +346,8 @@
             </details>
         }
     </section>
+}
+
+@section Scripts {
+    <script src="~/js/knowledge.js" asp-append-version="true" defer></script>
 }

@@ -201,6 +201,7 @@ builder.Services.AddScoped<Blabbo.Core.Knowledge.IKnowledgeProvider>(sp => new B
     () => sp.GetRequiredService<Amazon.SecurityToken.IAmazonSecurityTokenService>()));
 builder.Services.AddScoped<Blabbo.Core.Knowledge.KnowledgePublicSources>();
 builder.Services.AddScoped<Blabbo.Core.Knowledge.KnowledgeLibraries>();
+builder.Services.AddHostedService<Blabbo.Web.Services.KnowledgeSyncWorker>();
 builder.Services.AddScoped<Blabbo.Core.Knowledge.KnowledgeAssignments>();
 builder.Services.AddScoped<Blabbo.Core.Knowledge.KnowledgeRetrieval>();
 builder.Services.AddScoped<Blabbo.Core.Knowledge.KnowledgeResponseService>();

@@ -10,7 +10,7 @@ public sealed partial class KnowledgeLibraries
     public async Task UploadDocumentAsync(Guid accountId, Guid libraryId, Guid? replaces, string fileName,
         Stream content, bool permission, CancellationToken ct)
     {
-        var (library, source) = await DocumentTargetAsync(accountId, libraryId, replaces, permission, ct);
+        var (library, source) = await DocumentTargetAsync(accountId, libraryId, replaces, permission, ct, allowAppend: replaces is null);
         if (source.PublicDocumentUrl is not null || source.IsPastedText)
             throw new KeyNotFoundException();
         var upload = await KnowledgeDocuments.ReadAsync(fileName, content, options.DocumentScannerPath, ct);
@@ -49,11 +49,11 @@ public sealed partial class KnowledgeLibraries
     }
 
     private async Task<(KnowledgeLibrary Library, KnowledgeSource Source)> DocumentTargetAsync(Guid accountId,
-        Guid libraryId, Guid? replaces, bool permission, CancellationToken ct)
+        Guid libraryId, Guid? replaces, bool permission, CancellationToken ct, bool allowAppend = false)
     {
         RequireUploadAccess(accountId);
         if (!permission) throw new KnowledgeInputException("Confirm you have permission to index this content.");
-        var library = await EditableLibraryAsync(accountId, libraryId, ct);
+        var library = await EditableLibraryAsync(accountId, libraryId, ct, allowAppend);
         var source = replaces is { } id ? FindDocument(library, id) : new KnowledgeSource
         {
             AccountId = accountId, LibraryId = library.Id, Kind = KnowledgeSource.Document
@@ -79,6 +79,7 @@ public sealed partial class KnowledgeLibraries
         }
         source.DocumentName = upload.Name;
         source.DocumentState = "Uploading";
+        source.SyncQueued = false;
         source.PermissionConfirmedUtc = Now;
         source.LastSuccessfulSyncUtc = null;
         source.LastSyncAttemptUtc = null;
@@ -96,6 +97,7 @@ public sealed partial class KnowledgeLibraries
                 await DocumentStore.DeleteAsync(previous, timeout.Token);
             source.PreviousDocumentKey = null;
             source.DocumentState = "Stored";
+            source.SyncQueued = source.PublicDocumentUrl is null && !source.IsPastedText;
         }
         catch (Exception ex) when (IsStorageFailure(ex, ct))
         {
@@ -115,6 +117,7 @@ public sealed partial class KnowledgeLibraries
         var library = await EditableLibraryAsync(accountId, libraryId, ct);
         var source = FindDocument(library, sourceId);
         source.DocumentState = "Removing";
+        source.SyncQueued = false;
         source.LastSyncAttemptUtc = null;
         source.SyncFailure = null;
 
@@ -141,9 +144,12 @@ public sealed partial class KnowledgeLibraries
     private async Task BeginDocumentChangeAsync(KnowledgeLibrary library, CancellationToken ct)
     {
         library.SourceSetVersion++;
-        library.State = "New";
-        library.Failure = null;
-        library.LastSyncAttemptUtc = null;
+        if (library.State != "Syncing")
+        {
+            library.State = "New";
+            library.Failure = null;
+            library.LastSyncAttemptUtc = null;
+        }
         library.LeaseUntilUtc = Now.AddMinutes(2);
         try { await db.SaveChangesAsync(ct); }
         catch (DbUpdateConcurrencyException)
@@ -197,11 +203,12 @@ public sealed partial class KnowledgeLibraries
         if (source.PreviousDocumentKey is { } previous) await DocumentStore.DeleteAsync(previous, ct);
     }
 
-    private async Task<KnowledgeLibrary> EditableLibraryAsync(Guid accountId, Guid libraryId, CancellationToken ct)
+    private async Task<KnowledgeLibrary> EditableLibraryAsync(Guid accountId, Guid libraryId, CancellationToken ct, bool allowAppend = false)
     {
         var library = await Owned(accountId).Include(x => x.Sources).SingleOrDefaultAsync(x => x.Id == libraryId, ct)
             ?? throw new KeyNotFoundException();
-        if (library.State is "Syncing" or "Deleting" || library.LeaseUntilUtc > Now)
+        if (library.State == "Deleting" || library.LeaseUntilUtc > Now
+            || library.State == "Syncing" && !(allowAppend && library.SyncSourceId.HasValue))
             throw new KnowledgeInputException("Wait for the current library operation to finish.");
         return library;
     }

@@ -1,9 +1,10 @@
 @page
+@using Blabbo.Core.Data
 @model Blabbo.Web.Pages.Knowledge.IndexModel
 @{ ViewData["Title"] = "Knowledge"; }
 
 <h1>Knowledge</h1>
-<p class="muted">Index public documentation and test what an assigned agent can retrieve. Use the evidence test to review passages and their source URLs before connecting knowledge to chat.</p>
+<p class="muted">Add documentation and review the passages your agents can retrieve.</p>
 
 @if (Model.Error is { } error)
 {
@@ -15,45 +16,256 @@
         <h2 id="results">Retrieved passages for @Model.TestedAgent</h2>
         @if (hits.Count == 0)
         {
-            <p>No matching passages were returned from this source.</p>
+            <p>No matching passages were returned from this library.</p>
         }
         @foreach (var hit in hits)
         {
             <article>
                 <p>@hit.Text</p>
-                <p><a href="@hit.SourceUrl" rel="noreferrer">Open original page</a></p>
+                @if (hit.DocumentId is not null)
+                {
+                    if (hit.SourceUrl.Length != 0)
+                    {
+                        <p><a href="@hit.SourceUrl" rel="noreferrer">@hit.DocumentName</a></p>
+                    }
+                    else
+                    {
+                        <p class="muted">@hit.DocumentName</p>
+                    }
+                }
+                else
+                {
+                    <p><a href="@hit.SourceUrl" rel="noreferrer">Open original page</a></p>
+                }
             </article>
         }
     </section>
 }
 
 <details class="card" open="@(Model.Libraries.Count == 0 ? "open" : null)">
-    <summary>Add a website</summary>
+    <summary>Create a library from a website</summary>
     <form method="post" asp-page-handler="Create">
         <label for="name">Library name</label>
         <input id="name" name="name" maxlength="140" required />
         <label for="seed-url">Public documentation URL</label>
         <input id="seed-url" name="seedUrl" type="url" placeholder="https://docs.example.com/guide" maxlength="1024" required />
-        <p class="muted">Approved pilot hosts are @string.Join(", ", Model.AllowedHosts).</p>
-        <label for="depth">Crawl scope</label>
-        <select id="depth" name="depth">
-            <option value="0">Only the starting page</option>
-            <option value="1">Starting page and up to four linked paths</option>
+        @if (!Model.AllowPublicWebsites)
+        {
+            <p class="muted">Approved pilot hosts are @string.Join(", ", Model.AllowedHosts).</p>
+        }
+        <label for="scope">Crawl scope</label>
+        <select id="scope" name="scope">
+            <option value="page">This page only</option>
+            <option value="section" selected>This page and its section</option>
+            <option value="host">Whole site on this host</option>
         </select>
+        <p class="muted">For the whole site, enter its home page. Section and site crawls follow links up to two levels deep.</p>
         <label><input type="checkbox" name="permission" value="true" required /> I have permission to index this public content.</label>
         <button type="submit">Create library</button>
     </form>
 </details>
 
+@if (Model.CanUpload)
+{
+    <details class="card">
+        <summary>Create an empty library</summary>
+        <form method="post" asp-page-handler="CreateDocumentLibrary">
+            <label for="document-library-name">Library name</label>
+            <input id="document-library-name" name="name" maxlength="140" required />
+            <button type="submit">Create library</button>
+        </form>
+    </details>
+}
+
 @foreach (var library in Model.Libraries)
 {
+    var editable = library.State is not ("Syncing" or "Deleting");
     var assigned = Model.Agents.Where(x => Model.Assignments.Any(a => a.AgentId == x.Id && a.LibraryId == library.Id)).ToList();
     <section class="card">
         <div class="row-between">
             <h2>@library.Name</h2>
             <span class="badge">@library.State</span>
         </div>
-        <p><a href="@library.SeedUrl" rel="noreferrer">@library.SeedUrl</a></p>
+        <h3>Sources</h3>
+        <p class="muted">Eligible sources also need approval in each agent’s draft. Changing visibility withdraws the library’s current visitor approvals.</p>
+        <ul>
+            @foreach (var source in library.Sources.OrderBy(x => x.DocumentName ?? x.SeedUrl))
+            {
+                <li>
+                    @if (source.Kind == KnowledgeSource.Document)
+                    {
+                        @if (source.PublicDocumentUrl is { } publicUrl)
+                        {
+                            <a href="@publicUrl" rel="noreferrer">@source.DocumentName</a>
+                            <span class="muted">Document link</span>
+                        }
+                        else
+                        {
+                            <strong>@source.DocumentName</strong>
+                            @if (source.IsPastedText)
+                            {
+                                <span class="muted">Pasted text</span>
+                            }
+                        }
+                        @if (source.DocumentState == "Removing")
+                        {
+                            <span class="muted">Removal pending sync</span>
+                        }
+                        else if (source.DocumentState == "Uploading")
+                        {
+                            <span class="muted">Upload incomplete</span>
+                        }
+                        @if (Model.CanUpload && editable && source.DocumentState != "Removing")
+                        {
+                            @if (source.PublicDocumentUrl is not null)
+                            {
+                                <form method="post" asp-page-handler="ImportDocument">
+                                    <input type="hidden" name="libraryId" value="@library.Id" />
+                                    <input type="hidden" name="sourceId" value="@source.Id" />
+                                    <input type="hidden" name="permission" value="true" />
+                                    <button type="submit" class="secondary">Refresh document link</button>
+                                </form>
+                            }
+                            else if (source.IsPastedText)
+                            {
+                                <details>
+                                    <summary>Replace text</summary>
+                                    <form method="post" asp-page-handler="SavePastedText">
+                                        <input type="hidden" name="libraryId" value="@library.Id" />
+                                        <input type="hidden" name="sourceId" value="@source.Id" />
+                                        <label for="title-@source.Id">Title</label>
+                                        <input id="title-@source.Id" name="title" value="@source.DocumentName" maxlength="200" required />
+                                        <label for="text-@source.Id">Replacement text</label>
+                                        <textarea id="text-@source.Id" name="text" rows="7" maxlength="100000" required></textarea>
+                                        <label><input type="checkbox" name="permission" value="true" required /> I have permission to index this text.</label>
+                                        <button type="submit" class="secondary">Save replacement</button>
+                                    </form>
+                                </details>
+                            }
+                            else
+                            {
+                                <details>
+                                    <summary>@(source.DocumentState == "Uploading" ? "Retry upload" : "Replace document")</summary>
+                                    <form method="post" asp-page-handler="UploadDocument" enctype="multipart/form-data">
+                                        <input type="hidden" name="libraryId" value="@library.Id" />
+                                        <input type="hidden" name="sourceId" value="@source.Id" />
+                                        <label for="replace-@source.Id">Replacement file</label>
+                                        <input id="replace-@source.Id" name="file" type="file" accept="@Model.AcceptedFiles" required />
+                                        <label><input type="checkbox" name="permission" value="true" required /> I have permission to index this document.</label>
+                                        <button type="submit" class="secondary">Upload replacement</button>
+                                    </form>
+                                </details>
+                            }
+                            <details>
+                                <summary>Remove document</summary>
+                                <form method="post" asp-page-handler="DeleteDocument">
+                                    <input type="hidden" name="libraryId" value="@library.Id" />
+                                    <input type="hidden" name="sourceId" value="@source.Id" />
+                                    <label><input type="checkbox" name="confirm" value="true" required /> Remove the file and its indexed content.</label>
+                                    <button type="submit" class="danger">Remove document</button>
+                                </form>
+                            </details>
+                        }
+                    }
+                    else
+                    {
+                        <a href="@source.SeedUrl" rel="noreferrer">@source.SeedUrl</a>
+                        <span class="muted">@(source.CrawlDepth == 0 ? "This page only" : source.CrawlHost ? "Whole site" : "This section")</span>
+                    }
+                    @if (source.DocumentState is not ("Uploading" or "Removing"))
+                    {
+                        <span class="muted">@(source.LastSuccessfulSyncUtc is { } indexed
+                            ? $"Last indexed {indexed:yyyy-MM-dd HH:mm} UTC" : "Awaiting first sync")</span>
+                    }
+                    <span class="badge">@(source.VisitorEligible ? "Eligible for visitors" : "Preview only")</span>
+                    @if (source.SyncFailure is { } sourceFailure)
+                    {
+                        <p class="error">@sourceFailure</p>
+                    }
+                    @if (editable && source.DocumentState != "Removing")
+                    {
+                        <form method="post" asp-page-handler="Visibility">
+                            <input type="hidden" name="libraryId" value="@library.Id" />
+                            <input type="hidden" name="sourceId" value="@source.Id" />
+                            <button type="submit" class="link" name="visitorEligible" value="@(!source.VisitorEligible ? "true" : "false")">
+                                @(source.VisitorEligible ? "Make preview only" : "Allow selection for visitors")
+                            </button>
+                        </form>
+                    }
+                    @if (editable && source.DocumentState != "Uploading")
+                    {
+                        <form method="post" asp-page-handler="Sync">
+                            <input type="hidden" name="libraryId" value="@library.Id" />
+                            <input type="hidden" name="sourceId" value="@source.Id" />
+                            <button type="submit" class="link">@(source.SyncFailure is not null ? "Retry source"
+                                : source.DocumentState == "Removing" ? "Sync removal" : source.LastSuccessfulSyncUtc != null ? "Refresh source" : "Sync source")</button>
+                        </form>
+                    }
+                </li>
+            }
+        </ul>
+        @if (library.State is not ("Syncing" or "Deleting"))
+        {
+            <details>
+                <summary>Add a website</summary>
+                <form method="post" asp-page-handler="AddWebsite">
+                    <input type="hidden" name="libraryId" value="@library.Id" />
+                    <label for="seed-@library.Id">Public documentation URL</label>
+                    <input id="seed-@library.Id" name="seedUrl" type="url" maxlength="1024" required />
+                    <label for="scope-@library.Id">Crawl scope</label>
+                    <select id="scope-@library.Id" name="scope">
+                        <option value="page">This page only</option>
+                        <option value="section" selected>This page and its section</option>
+                        <option value="host">Whole site on this host</option>
+                    </select>
+                    <p class="muted">For the whole site, enter its home page.</p>
+                    <label><input type="checkbox" name="permission" value="true" required /> I have permission to index this public content.</label>
+                    <p class="muted">Adding a source withdraws the library’s visitor approvals. Sync the library, then review the visitor sources for each published agent.</p>
+                    <button type="submit" class="secondary">Add website</button>
+                </form>
+            </details>
+        }
+        @if (Model.CanUpload && editable)
+        {
+            <details>
+                <summary>Upload a document</summary>
+                <form method="post" asp-page-handler="UploadDocument" enctype="multipart/form-data">
+                    <input type="hidden" name="libraryId" value="@library.Id" />
+                    <label for="upload-@library.Id">Document</label>
+                    <input id="upload-@library.Id" name="file" type="file" accept="@Model.AcceptedFiles" required />
+                    <p class="muted">@Model.AcceptedFileDescription Documents start as preview only. To share a document, make it eligible and approve it in each agent’s draft.</p>
+                    <label><input type="checkbox" name="permission" value="true" required /> I have permission to index this document.</label>
+                    <button type="submit" class="secondary">Upload document</button>
+                </form>
+            </details>
+        }
+        @if (Model.CanUpload && editable)
+        {
+            <details>
+                <summary>Add a document link</summary>
+                <form method="post" asp-page-handler="ImportDocument">
+                    <input type="hidden" name="libraryId" value="@library.Id" />
+                    <label for="document-url-@library.Id">Public document URL</label>
+                    <input id="document-url-@library.Id" name="documentUrl" type="url" maxlength="1024"
+                           placeholder="https://account.blob.core.windows.net/docs/guide.txt" required />
+                    <p class="muted">@Model.AcceptedFileDescription Use a direct HTTPS link that opens without signing in.</p>
+                    <label><input type="checkbox" name="permission" value="true" required /> I have permission to index this document.</label>
+                    <button type="submit" class="secondary">Import document</button>
+                </form>
+            </details>
+            <details>
+                <summary>Paste text</summary>
+                <form method="post" asp-page-handler="SavePastedText">
+                    <input type="hidden" name="libraryId" value="@library.Id" />
+                    <label for="paste-title-@library.Id">Title</label>
+                    <input id="paste-title-@library.Id" name="title" maxlength="200" required />
+                    <label for="paste-text-@library.Id">Text</label>
+                    <textarea id="paste-text-@library.Id" name="text" rows="7" maxlength="100000" required></textarea>
+                    <label><input type="checkbox" name="permission" value="true" required /> I have permission to index this text.</label>
+                    <button type="submit" class="secondary">Save text</button>
+                </form>
+            </details>
+        }
         <p class="muted">Last successful sync @(library.LastSuccessfulSyncUtc is { } sync ? sync.ToString("yyyy-MM-dd HH:mm 'UTC'") : "pending")</p>
         @if (library.Failure is { } failure)
         {
@@ -63,11 +275,12 @@
             <input type="hidden" name="libraryId" value="@library.Id" />
             @if (library.State is "Syncing" or "Deleting")
             {
-                <button type="submit" asp-page-handler="Refresh">Check progress</button>
+                <button type="submit" asp-page-handler="Refresh">@(library.SyncSourceId is not null && library.State == "Syncing"
+                    ? "Check source progress" : "Check progress")</button>
             }
-            else
+            else if (library.Sources.Count > 0 && !library.Sources.Any(s => s.DocumentState == "Uploading"))
             {
-                <button type="submit" asp-page-handler="Sync">@(library.State == "Failed" ? "Retry sync" : "Sync website")</button>
+                <button type="submit" asp-page-handler="Sync">@(library.State == "Failed" ? "Retry sync" : "Sync sources")</button>
             }
         </form>
         <h3>Assigned agents</h3>
@@ -123,7 +336,7 @@
                 <summary>Delete library</summary>
                 <form method="post" asp-page-handler="Delete">
                     <input type="hidden" name="libraryId" value="@library.Id" />
-                    <label><input type="checkbox" name="confirm" value="true" required /> Delete the website index and all its assignments.</label>
+                    <label><input type="checkbox" name="confirm" value="true" required /> Delete the indexed sources and all library assignments.</label>
                     <button class="danger" type="submit">Delete library</button>
                 </form>
             </details>

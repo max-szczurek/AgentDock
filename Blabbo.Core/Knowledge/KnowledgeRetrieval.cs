@@ -74,14 +74,14 @@ public sealed class KnowledgeRetrieval(BlabboDbContext db, KnowledgeOptions opti
 
         // Round robin across libraries so the first library cannot consume the whole budget.
         var merged = new List<KnowledgeHit>();
-        var seen = new HashSet<(string Url, string Text)>();
+        var seen = new HashSet<(string Url, Guid? Document, string Text)>();
         var used = 0;
         for (var i = 0; i < PassageLimit; i++)
         {
             foreach (var set in passages.Where(s => i < s.Count))
             {
                 var hit = set[i];
-                if (string.IsNullOrWhiteSpace(hit.Text) || !seen.Add((hit.SourceUrl, hit.Text))) continue;
+                if (string.IsNullOrWhiteSpace(hit.Text) || !seen.Add((hit.SourceUrl, hit.DocumentId, hit.Text))) continue;
                 var length = Math.Min(hit.Text.Length, CharacterBudget - used);
                 if (length <= 0 || merged.Count >= PassageLimit) return new(true, unavailable, merged, reads);
                 merged.Add(hit with { Text = hit.Text[..length] });
@@ -167,7 +167,7 @@ public sealed class KnowledgeRetrieval(BlabboDbContext db, KnowledgeOptions opti
         from library in db.KnowledgeLibraries.AsNoTracking()
         join link in db.AgentKnowledgeLibraries on new { library.AccountId, LibraryId = library.Id } equals new { link.AccountId, link.LibraryId }
         where library.AccountId == request.Agent.AccountId && link.AgentId == request.Agent.Id
-            && (request.IsPreview || link.VisitorGrantId != null)
+            && (request.IsPreview || link.VisitorGrantId != null && link.VisitorSourcesJson != null && link.VisitorSourceSetVersion == library.SourceSetVersion)
         select new Binding { Library = library, Grant = request.IsPreview ? null : link.VisitorGrantId };
 
     private sealed class Binding

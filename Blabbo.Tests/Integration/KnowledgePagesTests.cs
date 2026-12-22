@@ -12,6 +12,8 @@ public sealed class KnowledgePagesTests
 {
     private const string Url = "https://github.com/max-szczurek/blabbo";
 
+    private const string SecondUrl = "https://github.com/aws/aws-sdk-net";
+
     [TestMethod]
     public Task OwnerCanSyncAndInspectAssignedEvidenceAndOtherOwnersCannotUseTheLibrary() => RunAsync(false);
 
@@ -23,6 +25,9 @@ public sealed class KnowledgePagesTests
         TestDb.RequireSql();
         var awsId = Environment.GetEnvironmentVariable("BLABBO_TEST_WEBSITE_KB");
         var providerSource = Environment.GetEnvironmentVariable("BLABBO_TEST_WEBSITE_SOURCE");
+        var secondProviderSource = Environment.GetEnvironmentVariable("BLABBO_TEST_SECOND_WEBSITE_SOURCE");
+        var secondIngestion = Environment.GetEnvironmentVariable("BLABBO_TEST_SECOND_WEBSITE_JOB");
+        var bothSources = !live || (!string.IsNullOrEmpty(secondProviderSource) && !string.IsNullOrEmpty(secondIngestion));
         var ingestion = Environment.GetEnvironmentVariable("BLABBO_TEST_WEBSITE_JOB");
         var retrieval = Environment.GetEnvironmentVariable("BLABBO_TEST_KNOWLEDGE_RETRIEVAL_ROLE");
         var service = Environment.GetEnvironmentVariable("BLABBO_TEST_KNOWLEDGE_SERVICE_ROLE");
@@ -71,20 +76,38 @@ public sealed class KnowledgePagesTests
             await Check(a, tokenA, "Create", create, HttpStatusCode.Redirect);
             var library = await first.Db.KnowledgeLibraries.AsNoTracking().SingleAsync(x => x.AccountId == first.AccountId);
             var fields = new Dictionary<string, string> { ["libraryId"] = library.Id.ToString() };
+            var add = new Dictionary<string, string>(fields)
+            {
+                ["seedUrl"] = SecondUrl, ["depth"] = "0", ["permission"] = "true"
+            };
+            await Check(b, tokenB, "AddWebsite", add, HttpStatusCode.NotFound);
+            if (bothSources)
+            {
+                await Check(a, tokenA, "AddWebsite", add, HttpStatusCode.Redirect);
+                StringAssert.Contains(await a.GetStringAsync("/Knowledge"), SecondUrl);
+            }
             if (live)
             {
-                // The real crawler test provisions and indexes this temporary site before the UI retrieval test.
+                // Record the AWS jobs that indexed the synthetic fixture library.
                 await first.Db.KnowledgeLibraries.Where(x => x.AccountId == first.AccountId && x.Id == library.Id)
                     .ExecuteUpdateAsync(s => s.SetProperty(x => x.KnowledgeBaseId, awsId)
-                        .SetProperty(x => x.DataSourceId, providerSource).SetProperty(x => x.IngestionJobId, ingestion)
                         .SetProperty(x => x.SyncRequestId, Guid.NewGuid())
                         .SetProperty(x => x.State, "Syncing"));
+                var sources = first.Db.KnowledgeSources.Where(x => x.AccountId == first.AccountId && x.LibraryId == library.Id);
+                await sources.Where(x => x.SeedUrl == Url).ExecuteUpdateAsync(s => s
+                    .SetProperty(x => x.DataSourceId, providerSource).SetProperty(x => x.IngestionJobId, ingestion));
+                if (bothSources)
+                    await sources.Where(x => x.SeedUrl == SecondUrl).ExecuteUpdateAsync(s => s
+                        .SetProperty(x => x.DataSourceId, secondProviderSource).SetProperty(x => x.IngestionJobId, secondIngestion));
                 await Check(a, tokenA, "Refresh", fields, HttpStatusCode.Redirect);
             }
             else
             {
                 await Check(a, tokenA, "Sync", fields, HttpStatusCode.Redirect);
                 await Check(a, tokenA, "Refresh", fields, HttpStatusCode.Redirect);
+                Assert.AreEqual("Syncing", await first.Db.KnowledgeLibraries.Where(x => x.Id == library.Id).Select(x => x.State).SingleAsync());
+                await Check(a, tokenA, "Refresh", fields, HttpStatusCode.Redirect);
+                Assert.AreEqual(2, await first.Db.KnowledgeSources.CountAsync(x => x.LibraryId == library.Id && x.LastSuccessfulSyncUtc != null));
             }
             StringAssert.Contains(await a.GetStringAsync("/Knowledge"), "Ready");
             Assert.IsFalse((await b.GetStringAsync("/Knowledge")).Contains("Blabbo documentation"));
@@ -109,11 +132,49 @@ public sealed class KnowledgePagesTests
             StringAssert.Contains(result, "Retrieved passages for Documentation agent");
             StringAssert.Contains(result, $"href=\"{Url}\" rel=\"noreferrer\">Open original page");
             StringAssert.Contains(result, live ? "reusable Markdown skills" : "Retrieved evidence");
+            if (bothSources)
+            {
+                var secondResult = await Check(a, tokenA, "Search",
+                    new(test) { ["query"] = "What is the purpose of the AWS SDK for .NET?" },
+                    HttpStatusCode.OK);
+                StringAssert.Contains(secondResult, $"href=\"{SecondUrl}\" rel=\"noreferrer\">Open original page");
+            }
             await Check(b, tokenB, "Search", test, HttpStatusCode.NotFound);
             await Check(a, tokenA, "Search", new(test) { ["agentId"] = unassigned.Id.ToString() }, HttpStatusCode.NotFound);
             if (!live)
             {
-                Assert.AreEqual(1, fake.Searches);
+                Assert.AreEqual(2, fake.Searches);
+                var sources = first.Db.KnowledgeSources.Where(x => x.LibraryId == library.Id);
+                var original = await sources.AsNoTracking().ToListAsync();
+                var selected = original.Single(x => x.SeedUrl == Url);
+                var sibling = original.Single(x => x.SeedUrl == SecondUrl);
+                var sourceFields = new Dictionary<string, string>(fields) { ["sourceId"] = selected.Id.ToString() };
+                StringAssert.Contains(await a.GetStringAsync("/Knowledge"), "Refresh source");
+                await Check(b, tokenB, "Visibility", new(sourceFields) { ["visitorEligible"] = "true" }, HttpStatusCode.NotFound);
+                await Check(b, tokenB, "Sync", sourceFields, HttpStatusCode.NotFound);
+                await Check(a, tokenA, "Sync", new(fields) { ["sourceId"] = Guid.NewGuid().ToString() }, HttpStatusCode.NotFound);
+                await AgeSelectedAttempt();
+                fake.Starts.Clear();
+                fake.FailNextSync = true;
+                await Check(a, tokenA, "Sync", sourceFields, HttpStatusCode.Redirect);
+                StringAssert.Contains(await a.GetStringAsync("/Knowledge"), "Check source progress");
+                await Check(a, tokenA, "Refresh", fields, HttpStatusCode.Redirect);
+                StringAssert.Contains(await a.GetStringAsync("/Knowledge"), "Retry source");
+                Assert.AreEqual("Failed", await first.Db.KnowledgeLibraries.Where(x => x.Id == library.Id).Select(x => x.State).SingleAsync());
+                var cooldown = await Check(a, tokenA, "Sync", sourceFields, HttpStatusCode.OK);
+                StringAssert.Contains(cooldown, "Wait five minutes between sync attempts");
+                await AgeSelectedAttempt();
+                await Check(a, tokenA, "Sync", sourceFields, HttpStatusCode.Redirect);
+                await Check(a, tokenA, "Refresh", fields, HttpStatusCode.Redirect);
+                Assert.AreEqual("Ready", await first.Db.KnowledgeLibraries.Where(x => x.Id == library.Id).Select(x => x.State).SingleAsync());
+                CollectionAssert.AreEqual(new[] { selected.Id, selected.Id }, fake.Starts);
+                var afterRetry = await sources.AsNoTracking().ToListAsync();
+                Assert.IsNull(afterRetry.Single(x => x.Id == selected.Id).SyncFailure);
+                Assert.AreEqual(sibling.LastSuccessfulSyncUtc, afterRetry.Single(x => x.Id == sibling.Id).LastSuccessfulSyncUtc);
+
+                Task AgeSelectedAttempt() => sources.Where(x => x.Id == selected.Id)
+                    .ExecuteUpdateAsync(s => s.SetProperty(x => x.LastSyncAttemptUtc, DateTime.UtcNow.AddMinutes(-6)));
+
                 await Check(a, tokenA, "Delete", new(fields) { ["confirm"] = "true" }, HttpStatusCode.Redirect);
                 await Check(a, tokenA, "Refresh", fields, HttpStatusCode.Redirect);
                 Assert.IsFalse(await first.Db.KnowledgeLibraries.AnyAsync(x => x.AccountId == first.AccountId));
@@ -167,8 +228,8 @@ public sealed class KnowledgePagesTests
 
         KnowledgeLibrary MakeLibrary(string id) => new()
         {
-            AccountId = owner.AccountId, Name = id, SeedUrl = Url, KnowledgeBaseId = id, State = "Ready",
-            PermissionConfirmedUtc = clock.GetUtcNow().UtcDateTime, UsageDayUtc = clock.GetUtcNow().UtcDateTime.Date
+            AccountId = owner.AccountId, Name = id, KnowledgeBaseId = id, State = "Ready",
+            Sources = [new() { SeedUrl = Url, PermissionConfirmedUtc = clock.GetUtcNow().UtcDateTime }], UsageDayUtc = clock.GetUtcNow().UtcDateTime.Date
         };
     }
 
@@ -190,18 +251,30 @@ public sealed class KnowledgePagesTests
     {
         private bool deleted;
         public int Searches { get; private set; }
+        public bool FailNextSync { get; set; }
+        public List<Guid> Starts { get; } = [];
         public Task<string> CreateLibraryAsync(KnowledgeLibrary l, CancellationToken ct) => Task.FromResult("TESTONLY01");
         public Task<string?> FindLibraryAsync(KnowledgeLibrary l, CancellationToken ct) => Task.FromResult<string?>("TESTONLY01");
         public Task<string?> LibraryStateAsync(string id, CancellationToken ct) => Task.FromResult(deleted ? null : "ACTIVE");
-        public Task<string> CreateSourceAsync(KnowledgeLibrary l, CancellationToken ct) => Task.FromResult("SOURCE0001");
-        public Task<string> SourceStateAsync(KnowledgeLibrary l, CancellationToken ct) => Task.FromResult("AVAILABLE");
-        public Task<string> StartAsync(KnowledgeLibrary l, CancellationToken ct) => Task.FromResult("INGEST0001");
-        public Task<KnowledgeSync> SyncStateAsync(KnowledgeLibrary l, CancellationToken ct) => Task.FromResult(new KnowledgeSync("COMPLETE", 1, 0));
+        public Task<string> CreateSourceAsync(KnowledgeLibrary l, KnowledgeSource source, CancellationToken ct) => Task.FromResult(source.SeedUrl == Url ? "SOURCE0001" : "SOURCE0002");
+        public Task<string> SourceStateAsync(KnowledgeLibrary l, KnowledgeSource source, CancellationToken ct) => Task.FromResult("AVAILABLE");
+        public Task<string> StartAsync(KnowledgeLibrary l, KnowledgeSource source, CancellationToken ct)
+        {
+            Starts.Add(source.Id);
+            return Task.FromResult("INGEST0001");
+        }
+        public Task<KnowledgeSync> SyncStateAsync(KnowledgeLibrary l, KnowledgeSource source, CancellationToken ct)
+        {
+            var result = FailNextSync ? new KnowledgeSync("FAILED", 0, 1) : new KnowledgeSync("COMPLETE", 1, 0);
+            FailNextSync = false;
+            return Task.FromResult(result);
+        }
+        public Task DeleteSourceAsync(KnowledgeLibrary l, KnowledgeSource source, CancellationToken ct) => throw new NotSupportedException();
         public Task DeleteAsync(string id, CancellationToken ct) { deleted = true; return Task.CompletedTask; }
-        public Task<IReadOnlyList<KnowledgeHit>> SearchAsync(KnowledgeLibrary l, Guid agentId, Guid revisionId, string query, CancellationToken ct)
+        public Task<IReadOnlyList<KnowledgeHit>> SearchAsync(KnowledgeLibrary l, Guid agentId, Guid revisionId, string query, CancellationToken ct, bool forVisitors = false)
         {
             Searches++;
-            return Task.FromResult<IReadOnlyList<KnowledgeHit>>([new("Retrieved evidence", Url)]);
+            return Task.FromResult<IReadOnlyList<KnowledgeHit>>([new("Retrieved evidence", Url), new("Federation evidence", SecondUrl)]);
         }
     }
 }

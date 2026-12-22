@@ -23,6 +23,10 @@ public sealed class KnowledgeOptions
     public int MaxDailyRetrievals { get; set; } = 100;
     public Guid[] PilotAccounts { get; set; } = [];
     public string[] AllowedHosts { get; set; } = [];
+    public bool AllowPublicWebsites { get; set; }
+    public string DocumentBucket { get; set; } = "";
+    public string DocumentScannerPath { get; set; } = "";
+    public bool DocumentsConfigured => Configured && DocumentBucket == $"blabbo-knowledge-{AwsAccountId}-{Region}-an";
     public bool Configured => AwsAccountId.Length == 12 && AwsAccountId.All(char.IsAsciiDigit)
         && Region == "us-east-1" && MaxDailyRetrievals is >= 1 and <= 1000
         && ServiceRoleArn.StartsWith($"arn:aws:iam::{AwsAccountId}:role/", StringComparison.Ordinal)
@@ -35,7 +39,8 @@ public sealed class KnowledgeOptions
     public bool Allows(Guid accountId) => Configured && PilotAccounts.Contains(accountId);
 }
 
-public sealed record KnowledgeHit(string Text, string SourceUrl);
+public sealed record KnowledgeHit(string Text, string SourceUrl, Guid? DocumentId = null, string? DocumentName = null,
+    Guid? SourceId = null);
 public sealed record KnowledgeSync(string State, long Indexed, long Failed);
 
 public interface IKnowledgeProvider
@@ -43,12 +48,13 @@ public interface IKnowledgeProvider
     Task<string> CreateLibraryAsync(KnowledgeLibrary library, CancellationToken ct);
     Task<string?> FindLibraryAsync(KnowledgeLibrary library, CancellationToken ct);
     Task<string?> LibraryStateAsync(string id, CancellationToken ct);
-    Task<string> CreateSourceAsync(KnowledgeLibrary library, CancellationToken ct);
-    Task<string> SourceStateAsync(KnowledgeLibrary library, CancellationToken ct);
-    Task<string> StartAsync(KnowledgeLibrary library, CancellationToken ct);
-    Task<KnowledgeSync> SyncStateAsync(KnowledgeLibrary library, CancellationToken ct);
+    Task<string> CreateSourceAsync(KnowledgeLibrary library, KnowledgeSource source, CancellationToken ct);
+    Task<string> SourceStateAsync(KnowledgeLibrary library, KnowledgeSource source, CancellationToken ct);
+    Task<string> StartAsync(KnowledgeLibrary library, KnowledgeSource source, CancellationToken ct);
+    Task<KnowledgeSync> SyncStateAsync(KnowledgeLibrary library, KnowledgeSource source, CancellationToken ct);
     Task DeleteAsync(string id, CancellationToken ct);
-    Task<IReadOnlyList<KnowledgeHit>> SearchAsync(KnowledgeLibrary library, Guid agentId, Guid revisionId, string query, CancellationToken ct);
+    Task DeleteSourceAsync(KnowledgeLibrary library, KnowledgeSource source, CancellationToken ct);
+    Task<IReadOnlyList<KnowledgeHit>> SearchAsync(KnowledgeLibrary library, Guid agentId, Guid revisionId, string query, CancellationToken ct, bool forVisitors = false);
 }
 
 public sealed class BedrockKnowledge(KnowledgeOptions options, Func<IAmazonBedrockAgent> provider,
@@ -93,39 +99,18 @@ public sealed class BedrockKnowledge(KnowledgeOptions options, Func<IAmazonBedro
         catch (Amazon.BedrockAgent.Model.ResourceNotFoundException) { return null; }
     }
 
-    public async Task<string> CreateSourceAsync(KnowledgeLibrary library, CancellationToken ct)
+    public async Task<string> CreateSourceAsync(KnowledgeLibrary library, KnowledgeSource source, CancellationToken ct)
     {
-        var source = new Uri(library.SeedUrl);
-        var prefix = System.Text.RegularExpressions.Regex.Escape(source.GetLeftPart(UriPartial.Path).TrimEnd('/'));
-        var filter = library.CrawlDepth == 0 ? $"^{prefix}/?$" : $"^{prefix}(?:/[^?#]*)?$";
-        var configuration = new Dictionary<string, Document>
-        {
-            ["type"] = "WEB",
-            ["version"] = "1",
-            ["connectionConfiguration"] = new Dictionary<string, Document>
-            {
-                ["seedUrls"] = new Document(new List<Document> { library.SeedUrl }),
-                ["authType"] = "NO_AUTH"
-            },
-            ["crawlConfiguration"] = new Dictionary<string, Document>
-            {
-                ["crawlDepth"] = library.CrawlDepth,
-                ["maxLinksPerUrl"] = 4,
-                ["maxCrawledUrlsPerMinute"] = 4,
-                ["syncScope"] = "PATH_SPECIFIC",
-                ["crawlAttachments"] = false
-            },
-            ["filterConfiguration"] = new Dictionary<string, Document>
-            {
-                ["inclusionPatterns"] = new Document(new List<Document> { filter }),
-                ["maxFileSizeInMegaBytes"] = "1"
-            }
-        };
+        var website = source.Kind == KnowledgeSource.Website;
+        var name = website
+            ? (source.Id == library.Id ? "public-website" : $"website-{source.Id:N}")
+            : $"document-{source.Id:N}";
+        var configuration = website ? WebsiteConfiguration(source) : DocumentConfiguration(source);
         return (await provider().CreateDataSourceAsync(new CreateDataSourceRequest
         {
             KnowledgeBaseId = library.KnowledgeBaseId,
-            Name = "public-website",
-            ClientToken = $"blabbo-website-{library.Id:N}",
+            Name = name,
+            ClientToken = website ? $"blabbo-website-{source.Id:N}" : $"blabbo-document-{source.Id:N}",
             DataDeletionPolicy = DataDeletionPolicy.DELETE,
             DataSourceConfiguration = new()
             {
@@ -135,25 +120,97 @@ public sealed class BedrockKnowledge(KnowledgeOptions options, Func<IAmazonBedro
         }, ct)).DataSource.DataSourceId;
     }
 
-    public async Task<string> SourceStateAsync(KnowledgeLibrary library, CancellationToken ct) =>
-        (await provider().GetDataSourceAsync(new()
+    private Dictionary<string, Document> DocumentConfiguration(KnowledgeSource source)
+    {
+        if (source.Kind != KnowledgeSource.Document || !options.DocumentsConfigured)
+            throw new KnowledgeInputException("Document storage is unavailable.");
+        return new()
         {
-            KnowledgeBaseId = library.KnowledgeBaseId, DataSourceId = library.DataSourceId
-        }, ct)).DataSource.Status.Value;
+            ["type"] = "S3",
+            ["version"] = "1",
+            ["connectionConfiguration"] = new Dictionary<string, Document>
+            {
+                ["bucketName"] = options.DocumentBucket,
+                ["bucketOwnerAccountId"] = options.AwsAccountId
+            },
+            ["filterConfiguration"] = new Dictionary<string, Document>
+            {
+                ["inclusionPrefixes"] = new Document(new List<Document> { KnowledgeDocuments.Prefix(source) }),
+                ["maxFileSizeInMegaBytes"] = "10"
+            }
+        };
+    }
 
-    public async Task<string> StartAsync(KnowledgeLibrary library, CancellationToken ct) =>
+    private static Dictionary<string, Document> WebsiteConfiguration(KnowledgeSource source)
+    {
+        var seed = new Uri(source.SeedUrl);
+        var scope = source.CrawlHost ? seed.GetLeftPart(UriPartial.Authority) : seed.GetLeftPart(UriPartial.Path).TrimEnd('/');
+        var prefix = System.Text.RegularExpressions.Regex.Escape(scope);
+        var filter = source.CrawlDepth == 0 ? $"^{prefix}/?$" : $"^{prefix}(?:/[^?#]*)?$";
+        return new()
+        {
+            ["type"] = "WEB",
+            ["version"] = "1",
+            ["connectionConfiguration"] = new Dictionary<string, Document>
+            {
+                ["seedUrls"] = new Document(new List<Document> { source.SeedUrl }),
+                ["authType"] = "NO_AUTH"
+            },
+            ["crawlConfiguration"] = new Dictionary<string, Document>
+            {
+                ["crawlDepth"] = source.CrawlDepth,
+                ["maxLinksPerUrl"] = 8,
+                ["maxCrawledUrlsPerMinute"] = 12,
+                ["syncScope"] = source.CrawlHost ? "DOMAINS_ONLY" : "PATH_SPECIFIC",
+                ["crawlAttachments"] = false
+            },
+            ["filterConfiguration"] = new Dictionary<string, Document>
+            {
+                ["inclusionPatterns"] = new Document(new List<Document> { filter }),
+                ["maxFileSizeInMegaBytes"] = "1"
+            }
+        };
+    }
+
+    public async Task<string> SourceStateAsync(KnowledgeLibrary library, KnowledgeSource source, CancellationToken ct)
+    {
+        try
+        {
+            return (await provider().GetDataSourceAsync(new()
+            {
+                KnowledgeBaseId = library.KnowledgeBaseId, DataSourceId = source.DataSourceId
+            }, ct)).DataSource.Status.Value;
+        }
+        catch (Amazon.BedrockAgent.Model.ResourceNotFoundException) { return "ABSENT"; }
+    }
+
+    public async Task DeleteSourceAsync(KnowledgeLibrary library, KnowledgeSource source, CancellationToken ct)
+    {
+        try
+        {
+            await provider().DeleteDataSourceAsync(new()
+            {
+                KnowledgeBaseId = library.KnowledgeBaseId, DataSourceId = source.DataSourceId
+            }, ct);
+        }
+        catch (Amazon.BedrockAgent.Model.ResourceNotFoundException) { }
+    }
+
+    public async Task<string> StartAsync(KnowledgeLibrary library, KnowledgeSource source, CancellationToken ct) =>
         (await provider().StartIngestionJobAsync(new()
         {
-            KnowledgeBaseId = library.KnowledgeBaseId, DataSourceId = library.DataSourceId,
-            ClientToken = $"blabbo-ingestion-{library.SyncRequestId!.Value:N}"
+            KnowledgeBaseId = library.KnowledgeBaseId, DataSourceId = source.DataSourceId,
+            ClientToken = source.Id == library.Id
+                ? $"blabbo-ingestion-{library.SyncRequestId:N}"
+                : $"blabbo-ingestion-{library.SyncRequestId:N}-{source.Id:N}"
         }, ct)).IngestionJob.IngestionJobId;
 
-    public async Task<KnowledgeSync> SyncStateAsync(KnowledgeLibrary library, CancellationToken ct)
+    public async Task<KnowledgeSync> SyncStateAsync(KnowledgeLibrary library, KnowledgeSource source, CancellationToken ct)
     {
         var job = (await provider().GetIngestionJobAsync(new()
         {
-            KnowledgeBaseId = library.KnowledgeBaseId, DataSourceId = library.DataSourceId,
-            IngestionJobId = library.IngestionJobId
+            KnowledgeBaseId = library.KnowledgeBaseId, DataSourceId = source.DataSourceId,
+            IngestionJobId = source.IngestionJobId
         }, ct)).IngestionJob;
         return new(job.Status.Value, (job.Statistics?.NumberOfNewDocumentsIndexed ?? 0)
             + (job.Statistics?.NumberOfModifiedDocumentsIndexed ?? 0), job.Statistics?.NumberOfDocumentsFailed ?? 0);
@@ -165,8 +222,21 @@ public sealed class BedrockKnowledge(KnowledgeOptions options, Func<IAmazonBedro
         catch (Amazon.BedrockAgent.Model.ResourceNotFoundException) { }
     }
 
-    public async Task<IReadOnlyList<KnowledgeHit>> SearchAsync(KnowledgeLibrary library, Guid agentId, Guid revisionId, string query, CancellationToken ct)
+    public async Task<IReadOnlyList<KnowledgeHit>> SearchAsync(KnowledgeLibrary library, Guid agentId, Guid revisionId, string query, CancellationToken ct, bool forVisitors = false)
     {
+        RetrievalFilter? filter = null;
+        if (forVisitors)
+        {
+            var allowed = library.Sources.Select(s => s.DataSourceId).Where(id => id is not null)
+                .Distinct(StringComparer.Ordinal).ToArray();
+            if (allowed.Length == 0) return [];
+            var matches = allowed.Select(id => new RetrievalFilter
+            {
+                Equals = new() { Key = "_data_source_id", Value = id! }
+            }).ToList();
+            filter = matches.Count == 1 ? matches[0] : new() { OrAll = matches };
+        }
+
         var arn = $"arn:aws:bedrock:{options.Region}:{options.AwsAccountId}:knowledge-base/{library.KnowledgeBaseId}";
         var policy = KnowledgeScope.CreateRetrievePolicy(library.AccountId, agentId, revisionId,
             options.AwsAccountId, options.Region, [new(library.AccountId, agentId, revisionId, arn)]);
@@ -185,14 +255,30 @@ public sealed class BedrockKnowledge(KnowledgeOptions options, Func<IAmazonBedro
             RetrievalQuery = new() { Text = query },
             RetrievalConfiguration = new()
             {
-                ManagedSearchConfiguration = new() { NumberOfResults = 10, RerankingModelType = "MANAGED" }
+                ManagedSearchConfiguration = new() { NumberOfResults = 10, RerankingModelType = "MANAGED", Filter = filter }
             }
         }, ct);
-        return (response.RetrievalResults ?? [])
-            .Where(x => !string.IsNullOrWhiteSpace(x.Content?.Text)
-                && KnowledgeWebsite.IsInScope(library, x.Location?.WebLocation?.Url))
-            .Take(5)
-            .Select(x => new KnowledgeHit(x.Content.Text[..Math.Min(x.Content.Text.Length, 1600)], x.Location.WebLocation.Url))
-            .ToList();
+        var hits = new List<KnowledgeHit>();
+        foreach (var result in response.RetrievalResults ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(result.Content?.Text)) continue;
+            var text = result.Content.Text[..Math.Min(result.Content.Text.Length, 1600)];
+            var location = result.Location;
+            // AWS reserves this metadata key. Matching a URL alone cannot establish provenance for overlapping crawls.
+            var providerId = result.Metadata?.TryGetValue("_data_source_id", out var value) == true && value.IsString()
+                ? value.AsString() : null;
+            if (forVisitors && providerId is null) continue;
+            var sources = providerId is null || !forVisitors
+                ? library.Sources.AsEnumerable()
+                : library.Sources.Where(s => s.DataSourceId == providerId);
+            if (location?.WebLocation?.Url is { } url
+                && sources.FirstOrDefault(source => KnowledgeWebsite.IsInScope(source, url)) is { } website)
+                hits.Add(new(text, url, SourceId: website.Id));
+            else if (options.DocumentsConfigured && location?.S3Location?.Uri is { } uri
+                && sources.FirstOrDefault(source => KnowledgeDocuments.HasCurrentObject(source, options.DocumentBucket, uri)) is { } document)
+                hits.Add(new(text, "", document.Id, document.DocumentName, document.Id));
+            if (hits.Count == 5) break;
+        }
+        return hits;
     }
 }

@@ -80,6 +80,7 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
         var answer = new StringBuilder();
         var display = new StringBuilder();
         var sources = new List<CitationSource>();
+        var sourceIndexes = new Dictionary<(string Url, Guid? Document), int>();
         foreach (var text in acc.Blocks.Where(b => b["type"]?.GetValue<string>() == "text"))
         {
             var content = TypedCitation().Replace(text["text"]?.GetValue<string>() ?? "", "");
@@ -90,14 +91,17 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
             foreach (var citation in citations.OfType<JsonObject>())
             {
                 if (!TryResolveCitation(citation, evidence.Passages, out var hit)) continue;
-                var source = sources.FirstOrDefault(s => s.Url == hit.SourceUrl);
-                if (source is null)
+                var key = (hit.SourceUrl, hit.DocumentId);
+                if (!sourceIndexes.TryGetValue(key, out var index))
                 {
-                    source = new CitationSource(sources.Count + 1, hit.SourceUrl, new Uri(hit.SourceUrl).Host,
-                        hit.Text[..Math.Min(hit.Text.Length, 300)], "knowledge");
-                    sources.Add(source);
+                    index = sources.Count + 1;
+                    var isFile = hit.DocumentId is not null;
+                    sources.Add(new CitationSource(index, hit.SourceUrl,
+                        isFile ? hit.DocumentName ?? "Uploaded document" : new Uri(hit.SourceUrl).Host,
+                        hit.Text[..Math.Min(hit.Text.Length, 300)], isFile && hit.SourceUrl.Length == 0 ? "knowledge-file" : "knowledge"));
+                    sourceIndexes.Add(key, index);
                 }
-                if (blockMarkers.Add(source.Index)) display.Append(CitationRegistry.Marker(source.Index));
+                if (blockMarkers.Add(index)) display.Append(CitationRegistry.Marker(index));
             }
         }
 

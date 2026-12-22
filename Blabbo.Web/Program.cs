@@ -186,10 +186,20 @@ builder.Services.AddSingleton<Amazon.SecurityToken.IAmazonSecurityTokenService>(
         ? new Amazon.SecurityToken.AmazonSecurityTokenServiceClient(aws)
         : new Amazon.SecurityToken.AmazonSecurityTokenServiceClient(federated, aws);
 });
+builder.Services.AddSingleton<Amazon.S3.IAmazonS3>(sp =>
+{
+    var options = sp.GetRequiredService<Blabbo.Core.Knowledge.KnowledgeOptions>();
+    var config = new Amazon.S3.AmazonS3Config { RegionEndpoint = Amazon.RegionEndpoint.GetBySystemName(options.Region) };
+    var federated = sp.GetService<Amazon.Runtime.AWSCredentials>();
+    return federated is null ? new Amazon.S3.AmazonS3Client(config) : new Amazon.S3.AmazonS3Client(federated, config);
+});
+builder.Services.AddScoped<Blabbo.Core.Knowledge.IKnowledgeDocumentStore>(sp => new Blabbo.Core.Knowledge.S3KnowledgeDocumentStore(
+    () => sp.GetRequiredService<Amazon.S3.IAmazonS3>(), sp.GetRequiredService<Blabbo.Core.Knowledge.KnowledgeOptions>()));
 builder.Services.AddScoped<Blabbo.Core.Knowledge.IKnowledgeProvider>(sp => new Blabbo.Core.Knowledge.BedrockKnowledge(
     sp.GetRequiredService<Blabbo.Core.Knowledge.KnowledgeOptions>(),
     () => sp.GetRequiredService<Amazon.BedrockAgent.IAmazonBedrockAgent>(),
     () => sp.GetRequiredService<Amazon.SecurityToken.IAmazonSecurityTokenService>()));
+builder.Services.AddScoped<Blabbo.Core.Knowledge.KnowledgePublicSources>();
 builder.Services.AddScoped<Blabbo.Core.Knowledge.KnowledgeLibraries>();
 builder.Services.AddScoped<Blabbo.Core.Knowledge.KnowledgeAssignments>();
 builder.Services.AddScoped<Blabbo.Core.Knowledge.KnowledgeRetrieval>();

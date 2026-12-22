@@ -202,9 +202,9 @@ public static class HostedChatEndpoints
                             "tool.started" => new ExecutionEvent("status", "Looking up information…"),
                             "text.delta" => new ExecutionEvent("delta",
                                 (message.Data["plainText"] ?? message.Data["text"])?.GetValue<string>()),
-                            "citation" when message.Data["kind"]?.GetValue<string>() == "knowledge" => new ExecutionEvent("citation",
+                            "citation" when message.Data["kind"]?.GetValue<string>() is "knowledge" or "knowledge-file" => new ExecutionEvent("citation",
                                 Citation: new CitationSource(message.Data["index"]!.GetValue<int>(), message.Data["url"]!.GetValue<string>(),
-                                    message.Data["title"]!.GetValue<string>(), message.Data["citedText"]!.GetValue<string>(), "knowledge")),
+                                    message.Data["title"]!.GetValue<string>(), message.Data["citedText"]!.GetValue<string>(), message.Data["kind"]!.GetValue<string>())),
                             "error" => new ExecutionEvent("error", message.Data["message"]?.GetValue<string>()),
                             "message.completed" when message.Data["incomplete"]?.GetValue<bool>() != true => new ExecutionEvent("done"),
                             _ => null

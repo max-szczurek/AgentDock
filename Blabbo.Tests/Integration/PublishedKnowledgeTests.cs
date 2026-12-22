@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Blabbo.Core.Data;
 using Blabbo.Core.Knowledge;
 using Blabbo.Core.Mcp;
@@ -17,14 +18,22 @@ namespace Blabbo.Tests.Integration;
 public sealed partial class KnowledgePreviewTests
 {
     [TestMethod]
-    public async Task PublishedWidgetsAndBothHostedModesUseOnlyApprovedCurrentLibraries()
+    public async Task PublishedWidgetsAndBothHostedModesUseOnlyApprovedCurrentSources()
     {
         TestDb.RequireSql();
         await using var a = await AccountHarness.StartAsync();
         await using var b = await AccountHarness.StartAsync();
         var approved = Library(a.AccountId, "Approved", "https://docs.example.com/approved", "KNOWLEDG11");
+        var sharedSource = approved.Sources.Single();
+        var unapproved = new KnowledgeSource
+        {
+            SeedUrl = sharedSource.SeedUrl + "/internal", VisitorEligible = true,
+            PermissionConfirmedUtc = DateTime.UtcNow, DataSourceId = "SOURCE0002", LastSuccessfulSyncUtc = DateTime.UtcNow
+        };
+        approved.Sources.Add(unapproved);
         var next = Library(a.AccountId, "Pending draft", "https://docs.example.com/draft", "KNOWLEDG12");
         var privateOnly = Library(a.AccountId, "Private preview", "https://docs.example.com/preview", "KNOWLEDG13");
+        privateOnly.Sources.Single().VisitorEligible = false;
         var foreign = Library(b.AccountId, "Other account", "https://docs.example.com/foreign", "KNOWLEDG14");
         a.Db.KnowledgeLibraries.AddRange(approved, next, privateOnly, foreign);
         var agentA = new Agent { AccountId = a.AccountId, Name = "Product docs A", Status = "Enabled" };
@@ -34,7 +43,7 @@ public sealed partial class KnowledgePreviewTests
         a.Db.Agents.AddRange(agentA, agentB);
         await a.Db.SaveChangesAsync();
 
-        var provider = new PublishedSearch();
+        var provider = new PublishedSearch(approved.Id, sharedSource.Id, unapproved);
         var claude = new FakeClaudeGateway();
         var mcp = new KnowledgeMcp();
         var secret = WebHelpers.NewSecret();
@@ -117,10 +126,19 @@ public sealed partial class KnowledgePreviewTests
             await WebHelpers.PublishAgentDraftAsync(ownerA, agentA.Id);
             await WidgetToken(widgetA, agentA.Id);
             var consentCheck = await Ask(widgetA, await ConversationAsync(widgetA), "Read the preview-only library.");
-            Assert.IsFalse(consentCheck.Contains(privateOnly.SeedUrl));
+            Assert.IsFalse(consentCheck.Contains(privateOnly.Sources.Single().SeedUrl));
             Assert.HasCount(0, provider.Calls);
 
-            await Assign(ownerA, agentA.Id, [approved.Id, privateOnly.Id], [approved.Id]);
+            var editPath = $"/Agents/Edit/{agentA.Id}";
+            var edit = await ownerA.GetStringAsync(editPath);
+            var previewSource = privateOnly.Sources.Single();
+            using var forgedApproval = await WebHelpers.PostAsync(ownerA, editPath + "?handler=SaveKnowledge", WebHelpers.Token(edit),
+                new() { ["Input.ConcurrencyStamp"] = AgentPagesTests.Revision(edit), ["libraryIds"] = privateOnly.Id.ToString(),
+                    ["visitorSourceApprovals"] = new KnowledgeSourceApproval(previewSource.Id, privateOnly.SourceSetVersion).FormValue });
+            Assert.AreEqual(HttpStatusCode.Redirect, forgedApproval.StatusCode);
+            StringAssert.Contains(await ownerA.GetStringAsync(editPath), "Choose eligible sources from assigned libraries.");
+
+            await Assign(ownerA, agentA.Id, [approved.Id, privateOnly.Id], [approved.Id], unapproved.Id);
             Assert.IsFalse(await a.Db.Agents.Where(x => x.Id == agentA.Id).Select(x => x.KnowledgeEverPublished).SingleAsync());
             await WebHelpers.PublishAgentDraftAsync(ownerA, agentA.Id);
             await Assign(ownerB, agentB.Id, [foreign.Id], [foreign.Id]);
@@ -152,20 +170,20 @@ public sealed partial class KnowledgePreviewTests
             {
                 var response = await forged.Content.ReadAsStringAsync();
                 Assert.AreEqual(HttpStatusCode.OK, forged.StatusCode, response);
-                StringAssert.Contains(response, approved.SeedUrl);
-                Assert.IsFalse(response.Contains(next.SeedUrl) || response.Contains(foreign.SeedUrl) || response.Contains(privateOnly.SeedUrl));
+                StringAssert.Contains(response, sharedSource.SeedUrl);
+                Assert.IsFalse(response.Contains(next.Sources.Single().SeedUrl) || response.Contains(foreign.Sources.Single().SeedUrl) || response.Contains(privateOnly.Sources.Single().SeedUrl));
             }
             Assert.AreEqual(HttpStatusCode.NotFound, (await widgetB.GetAsync($"/api/widget/v1/conversations/{conversation}/messages")).StatusCode);
             Assert.AreEqual(HttpStatusCode.NotFound, (await wrongWorkspace.PostAsJsonAsync(managedPath + "/turns", new { text = "Read the rules." })).StatusCode);
             Assert.AreEqual(HttpStatusCode.Unauthorized, (await host.PostAsJsonAsync(managedRoot + "/conversations", new { })).StatusCode);
-            StringAssert.Contains(await Ask(widgetB, otherConversation, "Use this account's documentation."), foreign.SeedUrl);
+            StringAssert.Contains(await Ask(widgetB, otherConversation, "Use this account's documentation."), foreign.Sources.Single().SeedUrl);
             Assert.AreEqual((b.AccountId, agentB.Id, agentB.Id, foreign.Id), provider.Calls.Last());
 
             using (var toManaged = await managed.PostAsJsonAsync(managedPath + "/turns", new { text = "What is the receiving rule?", libraryIds = new[] { privateOnly.Id } }))
             {
                 var response = await toManaged.Content.ReadAsStringAsync();
                 Assert.AreEqual(HttpStatusCode.OK, toManaged.StatusCode, response);
-                StringAssert.Contains(response, approved.SeedUrl);
+                StringAssert.Contains(response, sharedSource.SeedUrl);
                 StringAssert.Contains(response, "\"type\":\"citation\"");
             }
             using (var toHost = await host.PostAsJsonAsync(hostRoot + "/turns", new
@@ -177,7 +195,7 @@ public sealed partial class KnowledgePreviewTests
             {
                 var response = await toHost.Content.ReadAsStringAsync();
                 Assert.AreEqual(HttpStatusCode.OK, toHost.StatusCode, response);
-                StringAssert.Contains(response, approved.SeedUrl);
+                StringAssert.Contains(response, sharedSource.SeedUrl);
                 StringAssert.Contains(response, "24 units");
                 Assert.AreEqual("get_stock", mcp.LastTool);
                 Assert.AreEqual(workspace.ToString(), mcp.Arguments!["organization"]!.GetValue<string>());
@@ -186,27 +204,41 @@ public sealed partial class KnowledgePreviewTests
                 Assert.IsFalse(plan.Messages.Any(x => x.ToJsonString().Contains("REPLAYED RETRIEVAL") || x.ToJsonString().Contains("Receiving rule from")));
                 Assert.IsNull(claude.Requests[^1].Tools);
             }
+            Assert.IsFalse(claude.Requests.SelectMany(r => r.Messages).Any(m => m.ToJsonString().Contains(PublishedSearch.PrivatePassage)));
             Assert.IsTrue(provider.Calls.Where(x => x.Account == a.AccountId).All(x => x.Library == approved.Id && x.Revision == agentA.Id));
 
             var historyPath = $"/api/widget/v1/conversations/{conversation}/messages";
-            StringAssert.Contains(await widgetA.GetStringAsync(historyPath), approved.SeedUrl);
+            StringAssert.Contains(await widgetA.GetStringAsync(historyPath), sharedSource.SeedUrl);
+            var beforeChange = provider.Calls.Count;
+            var knowledgeToken = WebHelpers.Token(await ownerA.GetStringAsync("/Knowledge"));
+            foreach (var eligible in new[] { false, true })
+            {
+                using var changed = await WebHelpers.PostAsync(ownerA, "/Knowledge?handler=Visibility", knowledgeToken,
+                    new() { ["libraryId"] = approved.Id.ToString(), ["sourceId"] = sharedSource.Id.ToString(),
+                        ["visitorEligible"] = eligible.ToString() });
+                Assert.AreEqual(HttpStatusCode.Redirect, changed.StatusCode);
+            }
+            Assert.IsFalse((await Ask(widgetA, conversation, "What does the revised library say?")).Contains(sharedSource.SeedUrl));
+            Assert.AreEqual(beforeChange, provider.Calls.Count);
+            Assert.IsFalse((await widgetA.GetStringAsync(historyPath)).Contains(sharedSource.SeedUrl));
+
             await WebHelpers.PublishAgentDraftAsync(ownerA, agentA.Id);
             var oldHistory = await widgetA.GetStringAsync(historyPath);
             StringAssert.Contains(oldHistory, "no longer available");
-            Assert.IsFalse(oldHistory.Contains(approved.SeedUrl));
-            Assert.IsFalse((await managed.GetStringAsync(managedPath)).Contains(approved.SeedUrl));
-            StringAssert.Contains(await Ask(widgetA, conversation, "What does the newly published guide say?"), next.SeedUrl);
+            Assert.IsFalse(oldHistory.Contains(sharedSource.SeedUrl));
+            Assert.IsFalse((await managed.GetStringAsync(managedPath)).Contains(sharedSource.SeedUrl));
+            StringAssert.Contains(await Ask(widgetA, conversation, "What does the newly published guide say?"), next.Sources.Single().SeedUrl);
             Assert.AreEqual((a.AccountId, agentA.Id, agentA.Id, next.Id), provider.Calls.Last());
 
             // A fresh approval must not restore the previously withdrawn answer's citation.
-            await Assign(ownerA, agentA.Id, [approved.Id, next.Id], [approved.Id, next.Id]);
+            await Assign(ownerA, agentA.Id, [approved.Id, next.Id], [approved.Id, next.Id], unapproved.Id);
             await WebHelpers.PublishAgentDraftAsync(ownerA, agentA.Id);
-            Assert.IsFalse((await widgetA.GetStringAsync(historyPath)).Contains(approved.SeedUrl));
+            Assert.IsFalse((await widgetA.GetStringAsync(historyPath)).Contains(sharedSource.SeedUrl));
             claude.Script = (request, ct) => Withdraw(request, ct);
             var withdrawn = await Ask(widgetA, conversation, "Cite the currently indexed rules.");
             StringAssert.Contains(withdrawn, "assigned documentation is unavailable");
             Assert.IsFalse(withdrawn.Contains("event: citation"));
-            Assert.IsFalse((await widgetA.GetStringAsync(historyPath)).Contains(next.SeedUrl));
+            Assert.IsFalse((await widgetA.GetStringAsync(historyPath)).Contains(next.Sources.Single().SeedUrl));
 
             async IAsyncEnumerable<JsonObject> Withdraw(ClaudeRequest request,
                 [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
@@ -230,7 +262,7 @@ public sealed partial class KnowledgePreviewTests
         }
     }
 
-    private static async Task Assign(HttpClient owner, Guid agent, Guid[] libraries, Guid[] visitorLibraries)
+    private static async Task Assign(HttpClient owner, Guid agent, Guid[] libraries, Guid[] visitorLibraries, Guid? excludeSource = null)
     {
         var path = $"/Agents/Edit/{agent}";
         var page = await owner.GetStringAsync(path);
@@ -241,7 +273,14 @@ public sealed partial class KnowledgePreviewTests
             new("requireSources", "true")
         };
         pairs.AddRange(libraries.Select(id => new KeyValuePair<string, string>("libraryIds", id.ToString())));
-        pairs.AddRange(visitorLibraries.Select(id => new KeyValuePair<string, string>("visitorLibraryIds", id.ToString())));
+        foreach (var library in visitorLibraries)
+        {
+            var sourceFields = Regex.Matches(page, $"name=\"visitorSourceApprovals\" value=\"([^\"]+)\"\\s+data-library-id=\"{library:D}\"");
+            var values = sourceFields.Select(match => match.Groups[1].Value)
+                .Where(value => excludeSource is null || !value.StartsWith(excludeSource.Value.ToString("N"), StringComparison.Ordinal)).ToArray();
+            Assert.IsNotEmpty(values, "Expected eligible sources in the agent editor.");
+            pairs.AddRange(values.Select(value => new KeyValuePair<string, string>("visitorSourceApprovals", value)));
+        }
         using var r = await owner.PostAsync(path + "?handler=SaveKnowledge", new FormUrlEncodedContent(pairs));
         Assert.AreEqual(HttpStatusCode.Redirect, r.StatusCode);
         StringAssert.Contains(await owner.GetStringAsync(path), "Knowledge settings saved to draft.");
@@ -279,21 +318,29 @@ public sealed partial class KnowledgePreviewTests
         await Task.CompletedTask;
     }
 
-    private sealed class PublishedSearch : IKnowledgeProvider
+    private sealed class PublishedSearch(Guid sharedLibrary, Guid sharedSource, KnowledgeSource unapproved) : IKnowledgeProvider
     {
+        public const string PrivatePassage = "UNAPPROVED-SOURCE-PASSAGE";
         public List<(Guid Account, Guid Agent, Guid Revision, Guid Library)> Calls { get; } = [];
-        public Task<IReadOnlyList<KnowledgeHit>> SearchAsync(KnowledgeLibrary library, Guid agent, Guid revision, string query, CancellationToken ct)
+        public Task<IReadOnlyList<KnowledgeHit>> SearchAsync(KnowledgeLibrary library, Guid agent, Guid revision, string query, CancellationToken ct, bool forVisitors = false)
         {
             Calls.Add((library.AccountId, agent, revision, library.Id));
-            return Task.FromResult<IReadOnlyList<KnowledgeHit>>([new("Receiving rule from " + library.Name + ": check damaged cartons.", library.SeedUrl)]);
+            Assert.IsTrue(forVisitors);
+            var source = library.Sources.Single();
+            if (library.Id == sharedLibrary) Assert.AreEqual(sharedSource, source.Id);
+            return Task.FromResult<IReadOnlyList<KnowledgeHit>>([
+                new("Receiving rule from " + library.Name + ": check damaged cartons.", source.SeedUrl, SourceId: source.Id),
+                new(PrivatePassage, unapproved.SeedUrl, SourceId: unapproved.Id)
+            ]);
         }
         public Task<string> CreateLibraryAsync(KnowledgeLibrary l, CancellationToken ct) => throw new NotSupportedException();
         public Task<string?> FindLibraryAsync(KnowledgeLibrary l, CancellationToken ct) => throw new NotSupportedException();
         public Task<string?> LibraryStateAsync(string id, CancellationToken ct) => throw new NotSupportedException();
-        public Task<string> CreateSourceAsync(KnowledgeLibrary l, CancellationToken ct) => throw new NotSupportedException();
-        public Task<string> SourceStateAsync(KnowledgeLibrary l, CancellationToken ct) => throw new NotSupportedException();
-        public Task<string> StartAsync(KnowledgeLibrary l, CancellationToken ct) => throw new NotSupportedException();
-        public Task<KnowledgeSync> SyncStateAsync(KnowledgeLibrary l, CancellationToken ct) => throw new NotSupportedException();
+        public Task<string> CreateSourceAsync(KnowledgeLibrary l, KnowledgeSource source, CancellationToken ct) => throw new NotSupportedException();
+        public Task<string> SourceStateAsync(KnowledgeLibrary l, KnowledgeSource source, CancellationToken ct) => throw new NotSupportedException();
+        public Task<string> StartAsync(KnowledgeLibrary l, KnowledgeSource source, CancellationToken ct) => throw new NotSupportedException();
+        public Task<KnowledgeSync> SyncStateAsync(KnowledgeLibrary l, KnowledgeSource source, CancellationToken ct) => throw new NotSupportedException();
+        public Task DeleteSourceAsync(KnowledgeLibrary l, KnowledgeSource source, CancellationToken ct) => throw new NotSupportedException();
         public Task DeleteAsync(string id, CancellationToken ct) => throw new NotSupportedException();
     }
 

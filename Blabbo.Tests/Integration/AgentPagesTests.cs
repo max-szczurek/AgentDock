@@ -47,7 +47,7 @@ public class AgentPagesTests
             StringAssert.Contains(edit, "Draft saved.");
 
             var changed = Form("Renamed bot", "https://b.example.com");
-            changed["Input.ConcurrencyStamp"] = System.Text.RegularExpressions.Regex.Match(edit, "name=\"Input.ConcurrencyStamp\"[^>]*value=\"([^\"]*)\"").Groups[1].Value;
+            changed["Input.ConcurrencyStamp"] = Revision(edit);
             var save = await WebHelpers.PostAsync(c, editUrl, WebHelpers.Token(edit), changed);
             Assert.AreEqual(HttpStatusCode.Redirect, save.StatusCode);
 

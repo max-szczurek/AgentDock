@@ -11,6 +11,7 @@ public class BlabboDbContext(DbContextOptions<BlabboDbContext> options)
     public DbSet<AccountLink> AccountLinks => Set<AccountLink>();
     public DbSet<Account> Accounts => Set<Account>();
     public DbSet<KnowledgeLibrary> KnowledgeLibraries => Set<KnowledgeLibrary>();
+    public DbSet<KnowledgeSource> KnowledgeSources => Set<KnowledgeSource>();
     public DbSet<AgentKnowledgeLibrary> AgentKnowledgeLibraries => Set<AgentKnowledgeLibrary>();
     public DbSet<Agent> Agents => Set<Agent>();
     public DbSet<AgentAllowedOrigin> AgentAllowedOrigins => Set<AgentAllowedOrigin>();
@@ -96,14 +97,30 @@ public class BlabboDbContext(DbContextOptions<BlabboDbContext> options)
             e.Property(x => x.Version).IsRowVersion();
             e.Property(x => x.State).HasMaxLength(16).IsUnicode(false);
             e.Property(x => x.KnowledgeBaseId).HasMaxLength(10).IsUnicode(false);
+            e.Property(x => x.UsageDayUtc).HasColumnType("date");
+        });
+        builder.Entity<KnowledgeSource>(e =>
+        {
+            e.ToTable("KnowledgeSource");
+            e.HasKey(x => new { x.AccountId, x.LibraryId, x.Id });
+            e.HasOne<KnowledgeLibrary>().WithMany(x => x.Sources)
+                .HasForeignKey(x => new { x.AccountId, Id = x.LibraryId }).OnDelete(DeleteBehavior.Cascade);
+            e.Property(x => x.Kind).HasMaxLength(16).IsUnicode(false);
+            e.Property(x => x.SeedUrl).HasMaxLength(1024);
+            e.Property(x => x.PublicDocumentUrl).HasMaxLength(1024);
+            e.Property(x => x.DocumentName).HasMaxLength(200);
+            e.Property(x => x.DocumentKey).HasMaxLength(256).IsUnicode(false);
+            e.Property(x => x.PreviousDocumentKey).HasMaxLength(256).IsUnicode(false);
+            e.Property(x => x.DocumentState).HasMaxLength(16).IsUnicode(false);
+            e.Property(x => x.SyncFailure).HasMaxLength(200);
             e.Property(x => x.DataSourceId).HasMaxLength(10).IsUnicode(false);
             e.Property(x => x.IngestionJobId).HasMaxLength(10).IsUnicode(false);
-            e.Property(x => x.UsageDayUtc).HasColumnType("date");
         });
         builder.Entity<AgentKnowledgeLibrary>(e =>
         {
             e.ToTable("AgentKnowledgeLibrary");
             e.HasKey(x => new { x.AccountId, x.AgentId, x.LibraryId });
+            e.Property(x => x.VisitorSourcesJson).HasMaxLength(256);
             e.HasOne<KnowledgeLibrary>().WithMany().HasForeignKey(x => new { x.AccountId, Id = x.LibraryId });
             e.HasOne<Agent>().WithMany().HasForeignKey(x => new { x.AccountId, Id = x.AgentId })
                 .HasPrincipalKey(a => new { a.AccountId, a.Id }).OnDelete(DeleteBehavior.NoAction);

@@ -217,8 +217,10 @@ public sealed partial class KnowledgePreviewTests
 
     private static KnowledgeLibrary Library(Guid owner, string name, string url, string id) => new()
     {
-        AccountId = owner, Name = name, SeedUrl = url, KnowledgeBaseId = id, State = "Ready",
-        SyncRequestId = Guid.NewGuid(), PermissionConfirmedUtc = DateTime.UtcNow, UsageDayUtc = DateTime.UtcNow.Date
+        AccountId = owner, Name = name, KnowledgeBaseId = id, State = "Ready",
+        Sources = [new() { SeedUrl = url, PermissionConfirmedUtc = DateTime.UtcNow, VisitorEligible = true,
+            DataSourceId = "SOURCE0001", LastSuccessfulSyncUtc = DateTime.UtcNow }],
+        SyncRequestId = Guid.NewGuid(), UsageDayUtc = DateTime.UtcNow.Date
     };
 
     private static async Task<Guid> ConversationAsync(HttpClient c)
@@ -253,7 +255,7 @@ public sealed partial class KnowledgePreviewTests
         public bool ReturnNoHits { get; set; }
         public List<(Guid Library, Guid Agent, Guid Revision, string Query)> Calls { get; } = [];
 
-        public Task<IReadOnlyList<KnowledgeHit>> SearchAsync(KnowledgeLibrary library, Guid agent, Guid revision, string query, CancellationToken ct)
+        public Task<IReadOnlyList<KnowledgeHit>> SearchAsync(KnowledgeLibrary library, Guid agent, Guid revision, string query, CancellationToken ct, bool forVisitors = false)
         {
             Calls.Add((library.Id, agent, revision, query));
             Assert.AreEqual(allowed, library.Id);
@@ -263,10 +265,11 @@ public sealed partial class KnowledgePreviewTests
         public Task<string> CreateLibraryAsync(KnowledgeLibrary library, CancellationToken ct) => throw new NotSupportedException();
         public Task<string?> FindLibraryAsync(KnowledgeLibrary library, CancellationToken ct) => throw new NotSupportedException();
         public Task<string?> LibraryStateAsync(string id, CancellationToken ct) => throw new NotSupportedException();
-        public Task<string> CreateSourceAsync(KnowledgeLibrary library, CancellationToken ct) => throw new NotSupportedException();
-        public Task<string> SourceStateAsync(KnowledgeLibrary library, CancellationToken ct) => throw new NotSupportedException();
-        public Task<string> StartAsync(KnowledgeLibrary library, CancellationToken ct) => throw new NotSupportedException();
-        public Task<KnowledgeSync> SyncStateAsync(KnowledgeLibrary library, CancellationToken ct) => throw new NotSupportedException();
+        public Task<string> CreateSourceAsync(KnowledgeLibrary library, KnowledgeSource source, CancellationToken ct) => throw new NotSupportedException();
+        public Task<string> SourceStateAsync(KnowledgeLibrary library, KnowledgeSource source, CancellationToken ct) => throw new NotSupportedException();
+        public Task<string> StartAsync(KnowledgeLibrary library, KnowledgeSource source, CancellationToken ct) => throw new NotSupportedException();
+        public Task<KnowledgeSync> SyncStateAsync(KnowledgeLibrary library, KnowledgeSource source, CancellationToken ct) => throw new NotSupportedException();
+        public Task DeleteSourceAsync(KnowledgeLibrary l, KnowledgeSource source, CancellationToken ct) => throw new NotSupportedException();
         public Task DeleteAsync(string id, CancellationToken ct) => throw new NotSupportedException();
     }
 }

@@ -39,7 +39,8 @@ public sealed class KnowledgeOptions
     public bool Allows(Guid accountId) => Configured && PilotAccounts.Contains(accountId);
 }
 
-public sealed record KnowledgeHit(string Text, string SourceUrl, Guid? DocumentId = null, string? DocumentName = null);
+public sealed record KnowledgeHit(string Text, string SourceUrl, Guid? DocumentId = null, string? DocumentName = null,
+    Guid? SourceId = null);
 public sealed record KnowledgeSync(string State, long Indexed, long Failed);
 
 public interface IKnowledgeProvider
@@ -53,7 +54,7 @@ public interface IKnowledgeProvider
     Task<KnowledgeSync> SyncStateAsync(KnowledgeLibrary library, KnowledgeSource source, CancellationToken ct);
     Task DeleteAsync(string id, CancellationToken ct);
     Task DeleteSourceAsync(KnowledgeLibrary library, KnowledgeSource source, CancellationToken ct);
-    Task<IReadOnlyList<KnowledgeHit>> SearchAsync(KnowledgeLibrary library, Guid agentId, Guid revisionId, string query, CancellationToken ct);
+    Task<IReadOnlyList<KnowledgeHit>> SearchAsync(KnowledgeLibrary library, Guid agentId, Guid revisionId, string query, CancellationToken ct, bool forVisitors = false);
 }
 
 public sealed class BedrockKnowledge(KnowledgeOptions options, Func<IAmazonBedrockAgent> provider,
@@ -221,8 +222,21 @@ public sealed class BedrockKnowledge(KnowledgeOptions options, Func<IAmazonBedro
         catch (Amazon.BedrockAgent.Model.ResourceNotFoundException) { }
     }
 
-    public async Task<IReadOnlyList<KnowledgeHit>> SearchAsync(KnowledgeLibrary library, Guid agentId, Guid revisionId, string query, CancellationToken ct)
+    public async Task<IReadOnlyList<KnowledgeHit>> SearchAsync(KnowledgeLibrary library, Guid agentId, Guid revisionId, string query, CancellationToken ct, bool forVisitors = false)
     {
+        RetrievalFilter? filter = null;
+        if (forVisitors)
+        {
+            var allowed = library.Sources.Select(s => s.DataSourceId).Where(id => id is not null)
+                .Distinct(StringComparer.Ordinal).ToArray();
+            if (allowed.Length == 0) return [];
+            var matches = allowed.Select(id => new RetrievalFilter
+            {
+                Equals = new() { Key = "_data_source_id", Value = id! }
+            }).ToList();
+            filter = matches.Count == 1 ? matches[0] : new() { OrAll = matches };
+        }
+
         var arn = $"arn:aws:bedrock:{options.Region}:{options.AwsAccountId}:knowledge-base/{library.KnowledgeBaseId}";
         var policy = KnowledgeScope.CreateRetrievePolicy(library.AccountId, agentId, revisionId,
             options.AwsAccountId, options.Region, [new(library.AccountId, agentId, revisionId, arn)]);
@@ -241,7 +255,7 @@ public sealed class BedrockKnowledge(KnowledgeOptions options, Func<IAmazonBedro
             RetrievalQuery = new() { Text = query },
             RetrievalConfiguration = new()
             {
-                ManagedSearchConfiguration = new() { NumberOfResults = 10, RerankingModelType = "MANAGED" }
+                ManagedSearchConfiguration = new() { NumberOfResults = 10, RerankingModelType = "MANAGED", Filter = filter }
             }
         }, ct);
         var hits = new List<KnowledgeHit>();
@@ -250,11 +264,19 @@ public sealed class BedrockKnowledge(KnowledgeOptions options, Func<IAmazonBedro
             if (string.IsNullOrWhiteSpace(result.Content?.Text)) continue;
             var text = result.Content.Text[..Math.Min(result.Content.Text.Length, 1600)];
             var location = result.Location;
-            if (location?.WebLocation?.Url is { } url && library.Sources.Any(source => KnowledgeWebsite.IsInScope(source, url)))
-                hits.Add(new(text, url));
+            // AWS reserves this metadata key. Matching a URL alone cannot establish provenance for overlapping crawls.
+            var providerId = result.Metadata?.TryGetValue("_data_source_id", out var value) == true && value.IsString()
+                ? value.AsString() : null;
+            if (forVisitors && providerId is null) continue;
+            var sources = providerId is null || !forVisitors
+                ? library.Sources.AsEnumerable()
+                : library.Sources.Where(s => s.DataSourceId == providerId);
+            if (location?.WebLocation?.Url is { } url
+                && sources.FirstOrDefault(source => KnowledgeWebsite.IsInScope(source, url)) is { } website)
+                hits.Add(new(text, url, SourceId: website.Id));
             else if (options.DocumentsConfigured && location?.S3Location?.Uri is { } uri
-                && library.Sources.FirstOrDefault(source => KnowledgeDocuments.HasCurrentObject(source, options.DocumentBucket, uri)) is { } document)
-                hits.Add(new(text, "", document.Id, document.DocumentName));
+                && sources.FirstOrDefault(source => KnowledgeDocuments.HasCurrentObject(source, options.DocumentBucket, uri)) is { } document)
+                hits.Add(new(text, "", document.Id, document.DocumentName, document.Id));
             if (hits.Count == 5) break;
         }
         return hits;

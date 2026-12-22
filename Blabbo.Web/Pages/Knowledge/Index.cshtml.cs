@@ -88,8 +88,11 @@ public sealed class IndexModel(ICurrentAccountAccessor accounts, KnowledgeOption
             ? libraries.DeleteDocumentAsync(account, libraryId, sourceId, token)
             : throw new KnowledgeInputException("Confirm removal of the document."), ct);
 
-    public Task<IActionResult> OnPostSyncAsync(Guid libraryId, CancellationToken ct) =>
-        ChangeAsync((account, token) => libraries.AdvanceAsync(account, libraryId, synchronize: true, delete: false, token), ct);
+    public Task<IActionResult> OnPostVisibilityAsync(Guid libraryId, Guid sourceId, bool visitorEligible, CancellationToken ct) =>
+        ChangeAsync((account, token) => libraries.SetSourceVisibilityAsync(account, libraryId, sourceId, visitorEligible, token), ct);
+
+    public Task<IActionResult> OnPostSyncAsync(Guid libraryId, Guid? sourceId, CancellationToken ct) =>
+        ChangeAsync((account, token) => libraries.AdvanceAsync(account, libraryId, synchronize: true, delete: false, token, sourceId), ct);
 
     public Task<IActionResult> OnPostRefreshAsync(Guid libraryId, CancellationToken ct) =>
         ChangeAsync((account, token) => libraries.AdvanceAsync(account, libraryId, synchronize: false, delete: false, token), ct);

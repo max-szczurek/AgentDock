@@ -87,6 +87,7 @@
             <span class="badge">@library.State</span>
         </div>
         <h3>Sources</h3>
+        <p class="muted">Eligible sources also need approval in each agent’s draft. Changing visibility withdraws the library’s current visitor approvals.</p>
         <ul>
             @foreach (var source in library.Sources.OrderBy(x => x.DocumentName ?? x.SeedUrl))
             {
@@ -176,6 +177,30 @@
                         <span class="muted">@(source.LastSuccessfulSyncUtc is { } indexed
                             ? $"Last indexed {indexed:yyyy-MM-dd HH:mm} UTC" : "Awaiting first sync")</span>
                     }
+                    <span class="badge">@(source.VisitorEligible ? "Eligible for visitors" : "Preview only")</span>
+                    @if (source.SyncFailure is { } sourceFailure)
+                    {
+                        <p class="error">@sourceFailure</p>
+                    }
+                    @if (editable && source.DocumentState != "Removing")
+                    {
+                        <form method="post" asp-page-handler="Visibility">
+                            <input type="hidden" name="libraryId" value="@library.Id" />
+                            <input type="hidden" name="sourceId" value="@source.Id" />
+                            <button type="submit" class="link" name="visitorEligible" value="@(!source.VisitorEligible ? "true" : "false")">
+                                @(source.VisitorEligible ? "Make preview only" : "Allow selection for visitors")
+                            </button>
+                        </form>
+                    }
+                    @if (editable && source.DocumentState != "Uploading")
+                    {
+                        <form method="post" asp-page-handler="Sync">
+                            <input type="hidden" name="libraryId" value="@library.Id" />
+                            <input type="hidden" name="sourceId" value="@source.Id" />
+                            <button type="submit" class="link">@(source.SyncFailure is not null ? "Retry source"
+                                : source.DocumentState == "Removing" ? "Sync removal" : source.LastSuccessfulSyncUtc != null ? "Refresh source" : "Sync source")</button>
+                        </form>
+                    }
                 </li>
             }
         </ul>
@@ -195,7 +220,7 @@
                     </select>
                     <p class="muted">For the whole site, enter its home page.</p>
                     <label><input type="checkbox" name="permission" value="true" required /> I have permission to index this public content.</label>
-                    <p class="muted">After adding a source, sync the library and approve it again on any published agent that shares it with visitors.</p>
+                    <p class="muted">Adding a source withdraws the library’s visitor approvals. Sync the library, then review the visitor sources for each published agent.</p>
                     <button type="submit" class="secondary">Add website</button>
                 </form>
             </details>
@@ -208,7 +233,7 @@
                     <input type="hidden" name="libraryId" value="@library.Id" />
                     <label for="upload-@library.Id">Document</label>
                     <input id="upload-@library.Id" name="file" type="file" accept="@Model.AcceptedFiles" required />
-                    <p class="muted">@Model.AcceptedFileDescription Documents stay private until you approve the updated library for a published agent.</p>
+                    <p class="muted">@Model.AcceptedFileDescription Documents start as preview only. To share a document, make it eligible and approve it in each agent’s draft.</p>
                     <label><input type="checkbox" name="permission" value="true" required /> I have permission to index this document.</label>
                     <button type="submit" class="secondary">Upload document</button>
                 </form>
@@ -250,7 +275,8 @@
             <input type="hidden" name="libraryId" value="@library.Id" />
             @if (library.State is "Syncing" or "Deleting")
             {
-                <button type="submit" asp-page-handler="Refresh">Check progress</button>
+                <button type="submit" asp-page-handler="Refresh">@(library.SyncSourceId is not null && library.State == "Syncing"
+                    ? "Check source progress" : "Check progress")</button>
             }
             else if (library.Sources.Count > 0 && !library.Sources.Any(s => s.DocumentState == "Uploading"))
             {

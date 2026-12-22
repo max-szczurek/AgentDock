@@ -217,7 +217,9 @@ public sealed partial class KnowledgePreviewTests
 
     private static KnowledgeLibrary Library(Guid owner, string name, string url, string id) => new()
     {
-        AccountId = owner, Name = name, Sources = [new() { SeedUrl = url, PermissionConfirmedUtc = DateTime.UtcNow }], KnowledgeBaseId = id, State = "Ready",
+        AccountId = owner, Name = name, KnowledgeBaseId = id, State = "Ready",
+        Sources = [new() { SeedUrl = url, PermissionConfirmedUtc = DateTime.UtcNow, VisitorEligible = true,
+            DataSourceId = "SOURCE0001", LastSuccessfulSyncUtc = DateTime.UtcNow }],
         SyncRequestId = Guid.NewGuid(), UsageDayUtc = DateTime.UtcNow.Date
     };
 
@@ -253,7 +255,7 @@ public sealed partial class KnowledgePreviewTests
         public bool ReturnNoHits { get; set; }
         public List<(Guid Library, Guid Agent, Guid Revision, string Query)> Calls { get; } = [];
 
-        public Task<IReadOnlyList<KnowledgeHit>> SearchAsync(KnowledgeLibrary library, Guid agent, Guid revision, string query, CancellationToken ct)
+        public Task<IReadOnlyList<KnowledgeHit>> SearchAsync(KnowledgeLibrary library, Guid agent, Guid revision, string query, CancellationToken ct, bool forVisitors = false)
         {
             Calls.Add((library.Id, agent, revision, query));
             Assert.AreEqual(allowed, library.Id);

@@ -144,6 +144,37 @@ public sealed class KnowledgePagesTests
             if (!live)
             {
                 Assert.AreEqual(2, fake.Searches);
+                var sources = first.Db.KnowledgeSources.Where(x => x.LibraryId == library.Id);
+                var original = await sources.AsNoTracking().ToListAsync();
+                var selected = original.Single(x => x.SeedUrl == Url);
+                var sibling = original.Single(x => x.SeedUrl == SecondUrl);
+                var sourceFields = new Dictionary<string, string>(fields) { ["sourceId"] = selected.Id.ToString() };
+                StringAssert.Contains(await a.GetStringAsync("/Knowledge"), "Refresh source");
+                await Check(b, tokenB, "Visibility", new(sourceFields) { ["visitorEligible"] = "true" }, HttpStatusCode.NotFound);
+                await Check(b, tokenB, "Sync", sourceFields, HttpStatusCode.NotFound);
+                await Check(a, tokenA, "Sync", new(fields) { ["sourceId"] = Guid.NewGuid().ToString() }, HttpStatusCode.NotFound);
+                await AgeSelectedAttempt();
+                fake.Starts.Clear();
+                fake.FailNextSync = true;
+                await Check(a, tokenA, "Sync", sourceFields, HttpStatusCode.Redirect);
+                StringAssert.Contains(await a.GetStringAsync("/Knowledge"), "Check source progress");
+                await Check(a, tokenA, "Refresh", fields, HttpStatusCode.Redirect);
+                StringAssert.Contains(await a.GetStringAsync("/Knowledge"), "Retry source");
+                Assert.AreEqual("Failed", await first.Db.KnowledgeLibraries.Where(x => x.Id == library.Id).Select(x => x.State).SingleAsync());
+                var cooldown = await Check(a, tokenA, "Sync", sourceFields, HttpStatusCode.OK);
+                StringAssert.Contains(cooldown, "Wait five minutes between sync attempts");
+                await AgeSelectedAttempt();
+                await Check(a, tokenA, "Sync", sourceFields, HttpStatusCode.Redirect);
+                await Check(a, tokenA, "Refresh", fields, HttpStatusCode.Redirect);
+                Assert.AreEqual("Ready", await first.Db.KnowledgeLibraries.Where(x => x.Id == library.Id).Select(x => x.State).SingleAsync());
+                CollectionAssert.AreEqual(new[] { selected.Id, selected.Id }, fake.Starts);
+                var afterRetry = await sources.AsNoTracking().ToListAsync();
+                Assert.IsNull(afterRetry.Single(x => x.Id == selected.Id).SyncFailure);
+                Assert.AreEqual(sibling.LastSuccessfulSyncUtc, afterRetry.Single(x => x.Id == sibling.Id).LastSuccessfulSyncUtc);
+
+                Task AgeSelectedAttempt() => sources.Where(x => x.Id == selected.Id)
+                    .ExecuteUpdateAsync(s => s.SetProperty(x => x.LastSyncAttemptUtc, DateTime.UtcNow.AddMinutes(-6)));
+
                 await Check(a, tokenA, "Delete", new(fields) { ["confirm"] = "true" }, HttpStatusCode.Redirect);
                 await Check(a, tokenA, "Refresh", fields, HttpStatusCode.Redirect);
                 Assert.IsFalse(await first.Db.KnowledgeLibraries.AnyAsync(x => x.AccountId == first.AccountId));
@@ -220,16 +251,27 @@ public sealed class KnowledgePagesTests
     {
         private bool deleted;
         public int Searches { get; private set; }
+        public bool FailNextSync { get; set; }
+        public List<Guid> Starts { get; } = [];
         public Task<string> CreateLibraryAsync(KnowledgeLibrary l, CancellationToken ct) => Task.FromResult("TESTONLY01");
         public Task<string?> FindLibraryAsync(KnowledgeLibrary l, CancellationToken ct) => Task.FromResult<string?>("TESTONLY01");
         public Task<string?> LibraryStateAsync(string id, CancellationToken ct) => Task.FromResult(deleted ? null : "ACTIVE");
         public Task<string> CreateSourceAsync(KnowledgeLibrary l, KnowledgeSource source, CancellationToken ct) => Task.FromResult(source.SeedUrl == Url ? "SOURCE0001" : "SOURCE0002");
         public Task<string> SourceStateAsync(KnowledgeLibrary l, KnowledgeSource source, CancellationToken ct) => Task.FromResult("AVAILABLE");
-        public Task<string> StartAsync(KnowledgeLibrary l, KnowledgeSource source, CancellationToken ct) => Task.FromResult("INGEST0001");
-        public Task<KnowledgeSync> SyncStateAsync(KnowledgeLibrary l, KnowledgeSource source, CancellationToken ct) => Task.FromResult(new KnowledgeSync("COMPLETE", 1, 0));
+        public Task<string> StartAsync(KnowledgeLibrary l, KnowledgeSource source, CancellationToken ct)
+        {
+            Starts.Add(source.Id);
+            return Task.FromResult("INGEST0001");
+        }
+        public Task<KnowledgeSync> SyncStateAsync(KnowledgeLibrary l, KnowledgeSource source, CancellationToken ct)
+        {
+            var result = FailNextSync ? new KnowledgeSync("FAILED", 0, 1) : new KnowledgeSync("COMPLETE", 1, 0);
+            FailNextSync = false;
+            return Task.FromResult(result);
+        }
         public Task DeleteSourceAsync(KnowledgeLibrary l, KnowledgeSource source, CancellationToken ct) => throw new NotSupportedException();
         public Task DeleteAsync(string id, CancellationToken ct) { deleted = true; return Task.CompletedTask; }
-        public Task<IReadOnlyList<KnowledgeHit>> SearchAsync(KnowledgeLibrary l, Guid agentId, Guid revisionId, string query, CancellationToken ct)
+        public Task<IReadOnlyList<KnowledgeHit>> SearchAsync(KnowledgeLibrary l, Guid agentId, Guid revisionId, string query, CancellationToken ct, bool forVisitors = false)
         {
             Searches++;
             return Task.FromResult<IReadOnlyList<KnowledgeHit>>([new("Retrieved evidence", Url), new("Federation evidence", SecondUrl)]);

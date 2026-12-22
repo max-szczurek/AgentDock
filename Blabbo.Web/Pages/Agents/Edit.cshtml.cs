@@ -157,13 +157,16 @@ public class EditModel(IAgentService agents, AgentDraftService drafts, IAnthropi
         return Page();
     }
 
-    public async Task<IActionResult> OnPostSaveKnowledgeAsync(Guid id, Guid[] libraryIds, Guid[] visitorLibraryIds, bool requireSources, CancellationToken ct)
+    public async Task<IActionResult> OnPostSaveKnowledgeAsync(Guid id, Guid[] libraryIds, string[] visitorSourceApprovals, bool requireSources, CancellationToken ct)
     {
         var account = await accounts.GetAsync(ct);
         if (account == null || !knowledgeOptions.Allows(account.Id)) return NotFound();
         if (await agents.GetAsync(account.Id, id, ct) is not { DraftOfId: null }) return NotFound();
         if (!ModelState.IsValid) return BadRequest();
-        var errors = await knowledge.SaveAsync(account.Id, id, ToInput(Input).ConcurrencyStamp, libraryIds, requireSources, ct, visitorLibraryIds);
+        var approvals = visitorSourceApprovals.Select(KnowledgeSourceApproval.Parse).ToArray();
+        if (approvals.Any(a => a is null)) return BadRequest();
+        var errors = await knowledge.SaveAsync(account.Id, id, ToInput(Input).ConcurrencyStamp, libraryIds,
+            requireSources, ct, approvals.OfType<KnowledgeSourceApproval>());
         Message = errors.Count == 0 ? "Knowledge settings saved to draft." : string.Join(" ", errors);
         return RedirectToPage(new { id, section = "knowledge" });
     }

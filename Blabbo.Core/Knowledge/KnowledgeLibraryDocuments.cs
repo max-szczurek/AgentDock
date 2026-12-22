@@ -53,7 +53,7 @@ public sealed partial class KnowledgeLibraries
     {
         RequireUploadAccess(accountId);
         if (!permission) throw new KnowledgeInputException("Confirm you have permission to index this content.");
-        var library = await EditableDocumentLibraryAsync(accountId, libraryId, ct);
+        var library = await EditableLibraryAsync(accountId, libraryId, ct);
         var source = replaces is { } id ? FindDocument(library, id) : new KnowledgeSource
         {
             AccountId = accountId, LibraryId = library.Id, Kind = KnowledgeSource.Document
@@ -81,6 +81,8 @@ public sealed partial class KnowledgeLibraries
         source.DocumentState = "Uploading";
         source.PermissionConfirmedUtc = Now;
         source.LastSuccessfulSyncUtc = null;
+        source.LastSyncAttemptUtc = null;
+        source.SyncFailure = null;
         if (isNew) library.Sources.Add(source);
 
         await BeginDocumentChangeAsync(library, ct);
@@ -110,9 +112,11 @@ public sealed partial class KnowledgeLibraries
     public async Task DeleteDocumentAsync(Guid accountId, Guid libraryId, Guid sourceId, CancellationToken ct)
     {
         RequireUploadAccess(accountId);
-        var library = await EditableDocumentLibraryAsync(accountId, libraryId, ct);
+        var library = await EditableLibraryAsync(accountId, libraryId, ct);
         var source = FindDocument(library, sourceId);
         source.DocumentState = "Removing";
+        source.LastSyncAttemptUtc = null;
+        source.SyncFailure = null;
 
         await BeginDocumentChangeAsync(library, ct);
         try
@@ -161,7 +165,7 @@ public sealed partial class KnowledgeLibraries
         if (state == "CREATING") return false;
         if (state != "AVAILABLE")
         {
-            Fail(library, "Bedrock could not remove a document source. Retry the sync.");
+            FailSource(library, source, "Bedrock could not remove a document source. Retry the sync.");
             return false;
         }
         if (source.IngestionJobId is null)
@@ -173,7 +177,7 @@ public sealed partial class KnowledgeLibraries
         if (sync.State is "STARTING" or "IN_PROGRESS" or "STOPPING") return false;
         if (sync.State != "COMPLETE" || sync.Failed > 0)
         {
-            Fail(library, "Bedrock could not remove the indexed document. Retry the sync.");
+            FailSource(library, source, "Bedrock could not remove the indexed document. Retry the sync.");
             return false;
         }
         await provider.DeleteSourceAsync(library, source, ct);
@@ -193,7 +197,7 @@ public sealed partial class KnowledgeLibraries
         if (source.PreviousDocumentKey is { } previous) await DocumentStore.DeleteAsync(previous, ct);
     }
 
-    private async Task<KnowledgeLibrary> EditableDocumentLibraryAsync(Guid accountId, Guid libraryId, CancellationToken ct)
+    private async Task<KnowledgeLibrary> EditableLibraryAsync(Guid accountId, Guid libraryId, CancellationToken ct)
     {
         var library = await Owned(accountId).Include(x => x.Sources).SingleOrDefaultAsync(x => x.Id == libraryId, ct)
             ?? throw new KeyNotFoundException();

@@ -10,6 +10,7 @@ public sealed class KnowledgeLibrary
     public string State { get; set; } = "New";
     public string? KnowledgeBaseId { get; set; }
     public Guid? SyncRequestId { get; set; }
+    public Guid? SyncSourceId { get; set; }
     public DateTime? LastSyncAttemptUtc { get; set; }
     public DateTime? LastSuccessfulSyncUtc { get; set; }
     public string? Failure { get; set; }
@@ -38,6 +39,9 @@ public sealed class KnowledgeSource
     public string? PreviousDocumentKey { get; set; }
     public string? DocumentState { get; set; }
     public DateTime PermissionConfirmedUtc { get; set; }
+    public bool VisitorEligible { get; set; }
+    public DateTime? LastSyncAttemptUtc { get; set; }
+    public string? SyncFailure { get; set; }
     public string? DataSourceId { get; set; }
     public string? IngestionJobId { get; set; }
     public DateTime? LastSuccessfulSyncUtc { get; set; }
@@ -51,4 +55,5 @@ public sealed class AgentKnowledgeLibrary
     public Guid LibraryId { get; set; }
     public Guid? VisitorGrantId { get; set; }
     public int VisitorSourceSetVersion { get; set; }
+    public string? VisitorSourcesJson { get; set; }
 }

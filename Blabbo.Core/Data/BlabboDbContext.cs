@@ -112,6 +112,7 @@ public class BlabboDbContext(DbContextOptions<BlabboDbContext> options)
             e.Property(x => x.DocumentKey).HasMaxLength(256).IsUnicode(false);
             e.Property(x => x.PreviousDocumentKey).HasMaxLength(256).IsUnicode(false);
             e.Property(x => x.DocumentState).HasMaxLength(16).IsUnicode(false);
+            e.Property(x => x.SyncFailure).HasMaxLength(200);
             e.Property(x => x.DataSourceId).HasMaxLength(10).IsUnicode(false);
             e.Property(x => x.IngestionJobId).HasMaxLength(10).IsUnicode(false);
         });
@@ -119,6 +120,7 @@ public class BlabboDbContext(DbContextOptions<BlabboDbContext> options)
         {
             e.ToTable("AgentKnowledgeLibrary");
             e.HasKey(x => new { x.AccountId, x.AgentId, x.LibraryId });
+            e.Property(x => x.VisitorSourcesJson).HasMaxLength(256);
             e.HasOne<KnowledgeLibrary>().WithMany().HasForeignKey(x => new { x.AccountId, Id = x.LibraryId });
             e.HasOne<Agent>().WithMany().HasForeignKey(x => new { x.AccountId, Id = x.AgentId })
                 .HasPrincipalKey(a => new { a.AccountId, a.Id }).OnDelete(DeleteBehavior.NoAction);

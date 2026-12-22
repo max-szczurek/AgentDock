@@ -1,5 +1,6 @@
 using System.Data;
 using Blabbo.Core.Data;
+using Blabbo.Core.Knowledge;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -114,10 +115,18 @@ public sealed class AgentDraftService(BlabboDbContext db, IAgentService agents, 
                 && l.Id == a.LibraryId && l.SourceSetVersion != a.VisitorSourceSetVersion), ct))
             return AgentResult.Fail("A library's sources changed. Review and save visitor approval before publishing.");
 
-        if (await db.AgentKnowledgeLibraries.AnyAsync(a => a.AccountId == accountId && a.AgentId == working.Id
-            && a.VisitorGrantId != null && !db.KnowledgeLibraries.Any(l => l.AccountId == accountId
-                && l.Id == a.LibraryId && l.State == "Ready" && l.KnowledgeBaseId != null), ct))
-            return AgentResult.Fail("Sync the libraries approved for visitors before publishing.");
+        var approvals = await db.AgentKnowledgeLibraries.AsNoTracking()
+            .Where(a => a.AccountId == accountId && a.AgentId == working.Id && a.VisitorGrantId != null).ToListAsync(ct);
+        foreach (var approval in approvals)
+        {
+            var library = await db.KnowledgeLibraries.AsNoTracking().Include(l => l.Sources)
+                .SingleOrDefaultAsync(l => l.AccountId == accountId && l.Id == approval.LibraryId, ct);
+            var sourceIds = KnowledgeSourceApproval.ReadIds(approval.VisitorSourcesJson);
+            if (library is null || library.State != "Ready" || library.KnowledgeBaseId is null || sourceIds.Length == 0
+                || sourceIds.Any(id => !library.Sources.Any(s => s.Id == id && s.VisitorEligible
+                    && s.DataSourceId != null && (s.DocumentState is null or "Stored"))))
+                return AgentResult.Fail("Sync the sources approved for visitors before publishing.");
+        }
 
         if (await AssignmentsUnavailableAsync(working, ct))
             return AgentResult.Fail("A selected skill, connection, tool or knowledge library is no longer available. Review the draft assignments.");
@@ -251,7 +260,8 @@ public sealed class AgentDraftService(BlabboDbContext db, IAgentService agents, 
         db.AgentKnowledgeLibraries.AddRange(knowledge.Select(a => new AgentKnowledgeLibrary
         {
             AccountId = destination.AccountId, AgentId = destination.Id, LibraryId = a.LibraryId,
-            VisitorGrantId = a.VisitorGrantId, VisitorSourceSetVersion = a.VisitorSourceSetVersion
+            VisitorGrantId = a.VisitorGrantId, VisitorSourceSetVersion = a.VisitorSourceSetVersion,
+            VisitorSourcesJson = a.VisitorSourcesJson
         }));
 
         var skills = await db.AgentSkills.AsNoTracking().Where(s => s.AgentId == source.Id).ToListAsync(ct);

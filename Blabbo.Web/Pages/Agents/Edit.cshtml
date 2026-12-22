@@ -248,17 +248,26 @@
         <input type="hidden" name="Input.ConcurrencyStamp" value="@Model.Input.ConcurrencyStamp" />
         <fieldset id="knowledge" class="card wide">
             <legend>Knowledge</legend>
-            <p class="muted">Select the libraries to use in owner Preview. Approve each library whose excerpts may appear in published chat. <a asp-page="/Knowledge/Index">Manage libraries</a></p>
+            <p class="muted">Select the libraries to use in owner Preview. Approve each eligible source whose excerpts may appear in published chat. <a asp-page="/Knowledge/Index">Manage libraries</a></p>
             @foreach (var library in Model.AvailableLibraries.Where(l => l.State != "Deleting"))
             {
                 <label class="check">
                     <input type="checkbox" name="libraryIds" value="@library.Id" checked="@Model.SelectedKnowledge.Libraries.Contains(library.Id)" />
                     @library.Name <span class="muted">· @library.State</span>
                 </label>
-                <label class="check">
-                    <input type="checkbox" name="visitorLibraryIds" value="@library.Id" checked="@(Model.SelectedKnowledge.VisitorLibraries?.Contains(library.Id) == true)" />
-                    Allow published widget and hosted visitors to receive excerpts from @library.Name
-                </label>
+                @foreach (var source in library.Sources.Where(s => s.VisitorEligible && s.DocumentState != "Removing").OrderBy(s => s.DocumentName ?? s.SeedUrl))
+                {
+                    var approval = new Blabbo.Core.Knowledge.KnowledgeSourceApproval(source.Id, library.SourceSetVersion);
+                    <label class="check">
+                        <input type="checkbox" name="visitorSourceApprovals" value="@approval.FormValue"
+                               data-library-id="@library.Id" checked="@(Model.SelectedKnowledge.VisitorSources?.Contains(approval) == true)" />
+                        Allow visitors to use @(source.DocumentName ?? source.SeedUrl)
+                    </label>
+                }
+                @if (!library.Sources.Any(s => s.VisitorEligible && s.DocumentState != "Removing"))
+                {
+                    <p class="muted">No sources in this library are eligible for visitor approval.</p>
+                }
             }
             <label class="check">
                 <input type="checkbox" name="requireSources" value="true" checked="@Model.SelectedKnowledge.Required" />

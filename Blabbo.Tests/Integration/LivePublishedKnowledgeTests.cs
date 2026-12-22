@@ -23,17 +23,19 @@ public sealed partial class KnowledgePreviewTests
         TestDb.RequireSql();
         var apiKey = Environment.GetEnvironmentVariable("BLABBO_CLAUDE_API_KEY");
         var kb = Environment.GetEnvironmentVariable("BLABBO_TEST_WEBSITE_KB");
+        var websiteSource = Environment.GetEnvironmentVariable("BLABBO_TEST_WEBSITE_SOURCE");
         var privateKb = Environment.GetEnvironmentVariable("BLABBO_TEST_PRIVATE_KB");
         var otherKb = Environment.GetEnvironmentVariable("BLABBO_TEST_OTHER_KB");
         var retrievalRole = Environment.GetEnvironmentVariable("BLABBO_TEST_KNOWLEDGE_RETRIEVAL_ROLE");
         var serviceRole = Environment.GetEnvironmentVariable("BLABBO_TEST_KNOWLEDGE_SERVICE_ROLE");
-        if (new[] { apiKey, kb, privateKb, otherKb, retrievalRole, serviceRole }.Any(string.IsNullOrWhiteSpace))
+        if (new[] { apiKey, kb, websiteSource, privateKb, otherKb, retrievalRole, serviceRole }.Any(string.IsNullOrWhiteSpace))
             Assert.Inconclusive("Configure the opt-in live Claude key and three disposable Bedrock fixtures.");
 
         const string docUrl = "https://github.com/max-szczurek/blabbo";
         await using var owner = await AccountHarness.StartAsync();
         await using var second = await AccountHarness.StartAsync();
         var document = Library(owner.AccountId, "Approved Blabbo README", docUrl, kb!);
+        document.Sources.Single().DataSourceId = websiteSource;
         var draftOnly = Library(owner.AccountId, "Other library under the same owner", docUrl, privateKb!);
         var foreign = Library(second.AccountId, "Different owner library", docUrl, otherKb!);
         owner.Db.KnowledgeLibraries.AddRange(document, draftOnly, foreign);

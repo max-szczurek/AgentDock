@@ -125,12 +125,33 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
         var current = await assignments.LoadAsync(working, ct);
         var ids = attached ? current.Libraries.Append(libraryId) : current.Libraries.Where(id => id != libraryId);
         var selected = ids.Distinct().ToArray();
+        var eligible = await db.KnowledgeSources.Where(s => s.AccountId == accountId && selected.Contains(s.LibraryId)
+            && s.VisitorEligible).Select(s => s.Id).ToListAsync(ct);
         var errors = await assignments.SaveAsync(accountId, agentId, working.ConcurrencyStamp, selected,
-            current.Required && selected.Length != 0, ct, current.VisitorLibraries?.Intersect(selected));
+            current.Required && selected.Length != 0, ct, current.VisitorSources?.Where(approval => eligible.Contains(approval.SourceId)));
         if (errors.Count != 0) throw new KnowledgeInputException(string.Join(" ", errors));
     }
 
-    public async Task AdvanceAsync(Guid accountId, Guid libraryId, bool synchronize, bool delete, CancellationToken ct)
+    public async Task SetSourceVisibilityAsync(Guid accountId, Guid libraryId, Guid sourceId, bool visitorEligible,
+        CancellationToken ct)
+    {
+        RequirePilot(accountId);
+        var library = await EditableLibraryAsync(accountId, libraryId, ct);
+        var source = library.Sources.SingleOrDefault(s => s.Id == sourceId && s.DocumentState != "Removing")
+            ?? throw new KeyNotFoundException();
+        if (source.VisitorEligible == visitorEligible) return;
+        source.VisitorEligible = visitorEligible;
+        library.SourceSetVersion++;
+        try { await db.SaveChangesAsync(ct); }
+        catch (DbUpdateConcurrencyException)
+        {
+            db.ChangeTracker.Clear();
+            throw new KnowledgeInputException("The library changed. Reload it before continuing.");
+        }
+    }
+
+    public async Task AdvanceAsync(Guid accountId, Guid libraryId, bool synchronize, bool delete, CancellationToken ct,
+        Guid? sourceId = null)
     {
         RequirePilot(accountId);
         var library = await Owned(accountId).Include(x => x.Sources).SingleOrDefaultAsync(x => x.Id == libraryId, ct)
@@ -139,14 +160,22 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
         if (delete) library.State = "Deleting";
         if (!delete && synchronize && library.State is "New" or "Ready" or "Failed")
         {
-            if (library.Sources.Any(source => source.DocumentState == "Uploading"))
+            var sources = library.Sources.Where(s => sourceId is null || s.Id == sourceId).ToArray();
+            if (sourceId is not null && sources.Length == 0) throw new KeyNotFoundException();
+            if (sources.Any(source => source.DocumentState == "Uploading"))
                 throw new KnowledgeInputException("Finish uploading or remove the incomplete document before syncing.");
-            if (library.LastSyncAttemptUtc > Now.AddMinutes(-5))
-                throw new KnowledgeInputException("Wait five minutes between sync attempts.");
+            if (sources.Any(source => source.LastSyncAttemptUtc > Now.AddMinutes(-5)))
+                throw new KnowledgeInputException("Wait five minutes between sync attempts for the same source.");
             library.SyncRequestId = Guid.NewGuid();
-            foreach (var source in library.Sources)
+            library.SyncSourceId = sourceId;
+            var now = Now;
+            foreach (var source in sources)
+            {
                 source.IngestionJobId = null;
-            library.LastSyncAttemptUtc = Now;
+                source.LastSyncAttemptUtc = now;
+                source.SyncFailure = null;
+            }
+            library.LastSyncAttemptUtc = now;
             library.State = "Syncing";
         }
         if (library.State is not ("Syncing" or "Deleting")) return;
@@ -170,8 +199,10 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
         }
         catch (KnowledgeInputException ex)
         {
-            library.Failure = ex.Message;
-            library.State = library.State == "Deleting" ? "Deleting" : "Failed";
+            if (library.State == "Deleting") library.Failure = ex.Message;
+            else if (library.Sources.SingleOrDefault(s => s.Id == library.SyncSourceId) is { } source)
+                FailSource(library, source, ex.Message);
+            else Fail(library, ex.Message);
         }
         catch (AmazonServiceException ex)
         {
@@ -226,7 +257,8 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
             case "ACTIVE": break;
             default: Fail(library, "Bedrock could not prepare the library. Delete it and create a new one if retry fails."); return;
         }
-        foreach (var source in library.Sources.OrderBy(s => s.Id).ToList())
+        foreach (var source in library.Sources.Where(s => library.SyncSourceId is null || s.Id == library.SyncSourceId)
+            .OrderBy(s => s.Id).ToList())
         {
             if (source.DocumentState == "Removing")
             {
@@ -236,14 +268,29 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
             if (source.CompletedSyncRequestId == library.SyncRequestId) continue;
             if (!await SynchronizeSourceAsync(library, source, ct)) return;
         }
-        library.LastSuccessfulSyncUtc = Now;
-        library.State = library.Sources.Count == 0 ? "New" : "Ready";
+        var failed = library.Sources.FirstOrDefault(s => s.SyncFailure != null);
+        if (failed is not null)
+            Fail(library, failed.SyncFailure!);
+        else if (library.Sources.Count > 0 && library.Sources.All(s => s.LastSuccessfulSyncUtc != null
+            && (s.DocumentState is null or "Stored")))
+        {
+            library.LastSuccessfulSyncUtc = Now;
+            library.State = "Ready";
+        }
+        else library.State = "New";
     }
 
     private async Task<bool> SynchronizeSourceAsync(KnowledgeLibrary library, KnowledgeSource source, CancellationToken ct)
     {
         if (source.Kind == KnowledgeSource.Website && source.IngestionJobId is null && options.AllowPublicWebsites)
-            await PublicSources.VerifyHostAsync(new Uri(source.SeedUrl), ct);
+        {
+            try { await PublicSources.VerifyHostAsync(new Uri(source.SeedUrl), ct); }
+            catch (KnowledgeInputException ex)
+            {
+                FailSource(library, source, ex.Message);
+                return false;
+            }
+        }
         if (source.DataSourceId is null)
         {
             source.DataSourceId = await provider.CreateSourceAsync(library, source, ct);
@@ -253,9 +300,9 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
         if (state == "CREATING") return false;
         if (state != "AVAILABLE")
         {
-            Fail(library, source.Kind == KnowledgeSource.Document
+            FailSource(library, source, source.Kind == KnowledgeSource.Document
                 ? "Bedrock could not prepare a document source."
-                : $"Bedrock could not prepare {new Uri(source.SeedUrl).Host}.");
+                : "Bedrock could not prepare this website source.");
             return false;
         }
         if (source.IngestionJobId is null)
@@ -267,21 +314,27 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
         if (sync.State is "STARTING" or "IN_PROGRESS" or "STOPPING") return false;
         if (sync.State != "COMPLETE" || sync.Failed > 0)
         {
-            Fail(library, source.Kind == KnowledgeSource.Document
+            FailSource(library, source, source.Kind == KnowledgeSource.Document
                 ? "Bedrock could not index a document. Check the file or replace it and try again."
-                : $"The website sync failed for {new Uri(source.SeedUrl).Host}. Check its crawler rules.");
+                : "The website sync failed. Check its crawler rules.");
             return false;
         }
         if (source.LastSuccessfulSyncUtc is null && sync.Indexed == 0)
         {
-            Fail(library, source.Kind == KnowledgeSource.Document
+            FailSource(library, source, source.Kind == KnowledgeSource.Document
                 ? "Bedrock indexed no text from a document. Check the file and try again."
-                : $"No pages were indexed for {new Uri(source.SeedUrl).Host}. Check that the URL is public and crawlable.");
+                : "No pages were indexed. Check that the URL is public and crawlable.");
             return false;
         }
         source.LastSuccessfulSyncUtc = Now;
         source.CompletedSyncRequestId = library.SyncRequestId;
         return true;
+    }
+
+    private static void FailSource(KnowledgeLibrary library, KnowledgeSource source, string message)
+    {
+        source.SyncFailure = message;
+        Fail(library, message);
     }
 
     private static void Fail(KnowledgeLibrary library, string message)
@@ -306,10 +359,23 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
 
         var available = Owned(accountId).Where(x => x.Id == libraryId && x.State == "Ready" && x.KnowledgeBaseId != null
             && db.AgentKnowledgeLibraries.Any(a => a.AccountId == accountId && a.AgentId == revisionId && a.LibraryId == x.Id
-                && (visitorGrant == null || a.VisitorGrantId == visitorGrant && a.VisitorSourceSetVersion == x.SourceSetVersion))
+                && (visitorGrant == null || a.VisitorGrantId == visitorGrant && a.VisitorSourcesJson != null
+                    && a.VisitorSourceSetVersion == x.SourceSetVersion))
             && db.Agents.Any(a => a.AccountId == accountId && a.Id == revisionId && a.DeletedUtc == null
                 && (a.DraftOfId == agentId || (a.DraftOfId == null && a.Id == agentId))));
         var library = await available.AsNoTracking().Include(x => x.Sources).SingleOrDefaultAsync(ct) ?? throw new KeyNotFoundException();
+        if (visitorGrant is { } grant)
+        {
+            var json = await db.AgentKnowledgeLibraries.AsNoTracking()
+                .Where(a => a.AccountId == accountId && a.AgentId == revisionId && a.LibraryId == library.Id
+                    && a.VisitorGrantId == grant && a.VisitorSourceSetVersion == library.SourceSetVersion)
+                .Select(a => a.VisitorSourcesJson).SingleOrDefaultAsync(ct);
+            var approved = KnowledgeSourceApproval.ReadIds(json).ToHashSet();
+            library.Sources = library.Sources.Where(s => s.VisitorEligible && s.DataSourceId != null
+                && (s.DocumentState is null or "Stored") && approved.Contains(s.Id)).ToList();
+            if (library.Sources.Count == 0) throw new KeyNotFoundException();
+        }
+
         var day = Now.Date;
         await using (var transaction = await db.Database.BeginTransactionAsync(ct))
         {
@@ -335,7 +401,7 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
         IReadOnlyList<KnowledgeHit> hits;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(20));
-        try { hits = await provider.SearchAsync(library, agentId, revisionId, query, timeout.Token); }
+        try { hits = await provider.SearchAsync(library, agentId, revisionId, query, timeout.Token, forVisitors: visitorGrant != null); }
         catch (AmazonServiceException ex)
         {
             log.LogWarning("Knowledge retrieval failed with AWS error {Code} and request {RequestId}", ex.ErrorCode, ex.RequestId);
@@ -360,9 +426,11 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
         var verified = new List<KnowledgeHit>();
         foreach (var hit in hits)
         {
+            var sources = visitorGrant is null ? library.Sources.AsEnumerable()
+                : library.Sources.Where(s => s.Id == hit.SourceId);
             if (hit.DocumentId is { } id)
             {
-                if (options.DocumentsConfigured && library.Sources.FirstOrDefault(s => s.Id == id
+                if (options.DocumentsConfigured && sources.FirstOrDefault(s => s.Id == id
                     && s.Kind == KnowledgeSource.Document && s.DocumentState == "Stored") is { } document)
                     verified.Add(hit with
                     {
@@ -370,7 +438,7 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
                         DocumentName = document.DocumentName
                     });
             }
-            else if (library.Sources.Any(source => KnowledgeWebsite.IsInScope(source, hit.SourceUrl)))
+            else if (sources.Any(source => KnowledgeWebsite.IsInScope(source, hit.SourceUrl)))
                 verified.Add(hit with { DocumentName = null });
         }
         log.LogInformation("Bedrock retrieval completed in {ElapsedMilliseconds} ms with {PassageCount} eligible passages.",

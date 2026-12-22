@@ -29,7 +29,12 @@ public sealed class LiveUploadTests
     private const string Replacement = "The parcel shipping policy reference phrase is COPPER-TERN-641.";
 
     [TestMethod]
-    public async Task UploadedDocumentCanBeCitedReplacedAndRemoved()
+    public Task UploadedDocumentCanBeCitedReplacedAndRemoved() => RunUploadAsync(testApproval: false);
+
+    [TestMethod]
+    public Task PublishedWidgetUsesOnlyTheApprovedLiveSource() => RunUploadAsync(testApproval: true);
+
+    private static async Task RunUploadAsync(bool testApproval)
     {
         TestDb.RequireSql();
         var service = Environment.GetEnvironmentVariable("BLABBO_TEST_UPLOAD_SERVICE");
@@ -102,14 +107,40 @@ public sealed class LiveUploadTests
             {
                 BucketName = bucket, Key = initial.DocumentKey, ExpectedBucketOwner = awsAccount
             })).ServerSideEncryptionMethod);
+            if (testApproval)
+            {
+                using var secondUpload = await Upload(ownerClient, ownerToken, libraryId, "internal-shipping.txt", Replacement);
+                Assert.AreEqual(HttpStatusCode.Redirect, secondUpload.StatusCode, await secondUpload.Content.ReadAsStringAsync());
+                var internalSource = (await ReadLibrary()).Sources.Single(x => x.Id != initial.Id);
+                await SetVisibility(internalSource.Id, true);
+            }
+
             await SyncTo("Ready");
             var kb = (await ReadLibrary()).KnowledgeBaseId!;
             Console.WriteLine("Initial upload indexed and stored with S3 encryption.");
 
-            await ApproveAndPublish();
+            await ApproveAndPublish(initial.Id);
             var conversation = await OpenWidgetConversation();
             var first = await Ask(widget, conversation);
-            AssertCitation(first, "shipping.txt", Original);
+            if (!testApproval) AssertCitation(first, "shipping.txt", Original);
+            if (testApproval)
+            {
+                var raw = await RawRetrieve(kb, awsAccount, retrieval!, agent.Id);
+                Console.WriteLine("Bedrock result metadata keys: " + string.Join(", ", raw.SelectMany(hit => hit.Metadata?.Keys.AsEnumerable() ?? []).Distinct()));
+                AssertCitation(first, "shipping.txt", Original);
+                Assert.IsTrue(raw.Any(hit => hit.Content.Text.Contains(Original)), "The approved document is indexed.");
+                Assert.IsTrue(raw.Any(hit => hit.Content.Text.Contains(Replacement)), "The unapproved document is also indexed.");
+                Assert.IsFalse(first.Contains("internal-shipping.txt") || first.Contains(Replacement));
+                Assert.IsFalse(claude.Requests.SelectMany(request => request.Messages)
+                    .Any(message => message.ToJsonString().Contains(Replacement)));
+
+                await SetVisibility(initial.Id, false);
+                var history = await widget.GetStringAsync($"/api/widget/v1/conversations/{conversation}/messages");
+                Assert.IsFalse(history.Contains(Original) || history.Contains("shipping.txt"));
+                Assert.IsFalse((await Ask(widget, conversation)).Contains("event: citation"));
+                Console.WriteLine("Two sources indexed in the same library; only the approved one reached the model and appeared in citations.");
+                return;
+            }
             using (var response = await Upload(ownerClient, ownerToken, libraryId, "revised-shipping.md", Replacement, initial.Id))
                 Assert.AreEqual(HttpStatusCode.Redirect, response.StatusCode, await response.Content.ReadAsStringAsync());
             var next = (await ReadLibrary()).Sources.Single();
@@ -121,7 +152,7 @@ public sealed class LiveUploadTests
             Assert.IsFalse((await Ask(widget, conversation)).Contains("event: citation"));
             await SyncTo("Ready");
             Assert.IsFalse((await Ask(widget, conversation)).Contains("event: citation"), "Replacement must require new visitor approval.");
-            await ApproveAndPublish();
+            await ApproveAndPublish(next.Id);
             conversation = await OpenWidgetConversation();
             var second = await Ask(widget, conversation);
             AssertCitation(second, "revised-shipping.md", Replacement);
@@ -162,14 +193,29 @@ public sealed class LiveUploadTests
                 Assert.AreEqual(HttpStatusCode.Redirect, response.StatusCode, await response.Content.ReadAsStringAsync());
             }
 
-            async Task ApproveAndPublish()
+            async Task SetVisibility(Guid source, bool eligible)
             {
+                using var changed = await WebHelpers.PostAsync(ownerClient, "/Knowledge?handler=Visibility", ownerToken,
+                    new() { ["libraryId"] = libraryId.ToString(), ["sourceId"] = source.ToString(),
+                        ["visitorEligible"] = eligible.ToString() });
+                Assert.AreEqual(HttpStatusCode.Redirect, changed.StatusCode, await changed.Content.ReadAsStringAsync());
+            }
+
+            async Task ApproveAndPublish(Guid source)
+            {
+                var current = await ReadLibrary();
+                if (!current.Sources.Single(x => x.Id == source).VisitorEligible)
+                {
+                    await SetVisibility(source, true);
+                    current = await ReadLibrary();
+                }
                 var edit = $"/Agents/Edit/{agent.Id}";
                 var page = await ownerClient.GetStringAsync(edit);
                 using var saved = await WebHelpers.PostAsync(ownerClient, edit + "?handler=SaveKnowledge", WebHelpers.Token(page), new()
                 {
                     ["Input.ConcurrencyStamp"] = WebHelpers.FieldValue(page, "Input.ConcurrencyStamp"),
-                    ["libraryIds"] = libraryId.ToString(), ["visitorLibraryIds"] = libraryId.ToString(), ["requireSources"] = "true"
+                    ["libraryIds"] = libraryId.ToString(), ["requireSources"] = "true",
+                    ["visitorSourceApprovals"] = new KnowledgeSourceApproval(source, current.SourceSetVersion).FormValue
                 });
                 Assert.AreEqual(HttpStatusCode.Redirect, saved.StatusCode);
                 await WebHelpers.PublishAgentDraftAsync(ownerClient, agent.Id);

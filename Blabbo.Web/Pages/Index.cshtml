@@ -34,7 +34,7 @@ else
         var live = a.Status == "Enabled";
         var changed = Model.DraftIds.Contains(a.Id);
         var state = live ? (changed ? "Live with changes" : "Live") : a.HasPublished ? (changed ? "Disabled with changes" : "Disabled") : "Draft";
-        <article class="card agent-card" data-agent-id="@a.Id">
+        <article class="card agent-card" id="agent-@a.Id" data-agent-id="@a.Id">
             <div class="agent-card-state"><span class="agent-icon" aria-hidden="true">@(string.IsNullOrWhiteSpace(a.Name) ? "A" : a.Name[..1].ToUpperInvariant())</span>
                 <span class="badge @(live ? "ok" : "") @(!a.HasPublished || changed ? "warn" : "")">@state</span>
             </div>

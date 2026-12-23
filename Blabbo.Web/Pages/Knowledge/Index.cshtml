@@ -88,7 +88,7 @@
         string.Join('|', library.Sources.OrderBy(x => x.Id).Select(x =>
             $"{x.Id}:{x.SyncQueued}:{x.CompletedSyncRequestId}:{x.LastSuccessfulSyncUtc:o}:{x.SyncFailure}")));
     var assigned = Model.Agents.Where(x => Model.Assignments.Any(a => a.AgentId == x.Id && a.LibraryId == library.Id)).ToList();
-    <section class="card" data-knowledge-library="@library.Id" data-sync-status="@syncStatus" data-track-sync="@(tracking ? "true" : null)">
+    <section class="card" id="library-@library.Id" data-knowledge-library="@library.Id" data-sync-status="@syncStatus" data-track-sync="@(tracking ? "true" : null)">
         <div class="row-between">
             <h2>@library.Name</h2>
             <span class="badge" role="status" data-sync-display="state">@state</span>

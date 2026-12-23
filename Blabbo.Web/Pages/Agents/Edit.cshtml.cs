@@ -4,13 +4,14 @@ using Blabbo.Core.Knowledge;
 using Blabbo.Core.Runtime;
 using Blabbo.Core.Services;
 using Blabbo.Web.Services;
+using Blabbo.Web.Widget;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 
 namespace Blabbo.Web.Pages.Agents;
 
 public class EditModel(IAgentService agents, AgentDraftService drafts, IAnthropicCredentialService credentials, ICurrentAccountAccessor accounts, IWebSearchProbe searchProbe, ISkillService skillService,
-    KnowledgeOptions knowledgeOptions, KnowledgeLibraries libraries, KnowledgeAssignments knowledge) : PageModel
+    KnowledgeOptions knowledgeOptions, KnowledgeLibraries libraries, KnowledgeAssignments knowledge, IConfiguration config) : PageModel
 {
     public class Form
     {
@@ -74,6 +75,8 @@ public class EditModel(IAgentService agents, AgentDraftService drafts, IAnthropi
     public bool CanDiscard { get; private set; }
     public IReadOnlyList<KnowledgeLibrary> AvailableLibraries { get; private set; } = [];
     public KnowledgeSelection SelectedKnowledge { get; private set; } = new([], false);
+    public bool UsesPublicWidget { get; private set; }
+    public bool CanTestWidgetHere { get; private set; }
     public bool HasDraft { get; private set; }
     public bool IsLive { get; private set; }
     public bool HasKey { get; private set; }
@@ -181,13 +184,13 @@ public class EditModel(IAgentService agents, AgentDraftService drafts, IAnthropi
         return RedirectToPage(new { id });
     }
 
-    public async Task<IActionResult> OnPostPublishAsync(Guid id, CancellationToken ct)
+    public async Task<IActionResult> OnPostPublishAsync(Guid id, string? section, CancellationToken ct)
     {
         var account = await accounts.GetAsync(ct);
         if (account == null) return Forbid();
         var result = await drafts.PublishAsync(account.Id, id, ToInput(Input).ConcurrencyStamp, ct);
         Message = result.Success ? "Changes published." : string.Join(" ", result.Errors);
-        return RedirectToPage(new { id });
+        return RedirectToPage(new { id, section = section == "knowledge" ? section : null });
     }
 
     private async Task LoadDraftAsync(Agent root, CancellationToken ct)
@@ -221,6 +224,10 @@ public class EditModel(IAgentService agents, AgentDraftService drafts, IAnthropi
             KnowledgeEnabled = true;
             AvailableLibraries = await libraries.ListAsync(accountId, ct);
             SelectedKnowledge = await knowledge.LoadAsync(agent, ct);
+            UsesPublicWidget = agent.IdentityMode == "Public" && !HostedChatEndpoints.IsHostedAgent(config, agentId.Value);
+            CanTestWidgetHere = UsesPublicWidget
+                && OriginNormalizer.TryNormalize($"{Request.Scheme}://{Request.Host}", out var origin, out _)
+                && agent.Origins.Any(allowed => allowed.Origin == origin);
         }
         var assigned = await skillService.ForAgentAsync(accountId, agent?.Id ?? agentId.Value, ct);
         AssignedSkillIds = assigned.Select(a => a.Id).ToList();

@@ -27,6 +27,7 @@ public static class WidgetEndpoints
     public static void MapWidget(this WebApplication app)
     {
         app.MapGet("/embed/{agentId:guid}", EmbedAsync).AllowAnonymous();
+        app.MapGet("/widget/test/{agentId:guid}", TestPublishedAsync).AllowAnonymous();
         app.MapMethods("/api/widget/v1/agents/{agentId:guid}/config", ["GET", "OPTIONS"], ConfigAsync).AllowAnonymous();
         app.MapPost("/api/widget/v1/agents/{agentId:guid}/sessions", CreateSessionAsync).AllowAnonymous();
 
@@ -67,6 +68,27 @@ public static class WidgetEndpoints
             <script src="/widget/v1/embed.js"></script></body></html>
             """;
         return Results.Content(html, "text/html", Encoding.UTF8);
+    }
+
+    private static async Task<IResult> TestPublishedAsync(Guid agentId, HttpContext ctx, BlabboDbContext db,
+        IConfiguration config, CancellationToken ct)
+    {
+        var agent = await LoadAgentAsync(db, agentId, ct);
+        if (agent is not { Status: "Enabled", HasPublished: true, DraftOfId: null, IdentityMode: "Public" }
+            || HostedChatEndpoints.IsHostedAgent(config, agentId)
+            || !OriginNormalizer.TryNormalize($"{ctx.Request.Scheme}://{ctx.Request.Host}", out var origin, out _)
+            || !agent.Origins.Any(allowed => allowed.Origin == origin)) return Results.NotFound();
+
+        ctx.Response.Headers["Content-Security-Policy"] = BuildCsp([], preview: true);
+        ctx.Response.Headers["Referrer-Policy"] = "no-referrer";
+        ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
+        ctx.Response.Headers["Cache-Control"] = "no-store";
+        return Results.Content($$"""
+            <!DOCTYPE html>
+            <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+            <title>Test published chat</title></head>
+            <body><script src="/widget/v1/blabbo.js" data-agent-id="{{agentId:D}}" data-mode="fullscreen" async></script></body></html>
+            """, "text/html", Encoding.UTF8);
     }
 
     private static async Task<IResult> ConfigAsync(Guid agentId, HttpContext ctx, BlabboDbContext db, IVisitorSessionService sessions, CancellationToken ct)

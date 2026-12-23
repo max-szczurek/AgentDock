@@ -97,6 +97,12 @@ pre { padding: 12px; border: 1px solid var(--line); border-radius: 8px; backgrou
 .checklist li.ok::before, .checklist li.todo::before { color: var(--green); content: "✓"; position: absolute; left: 0; }
 .checklist li.todo::before { content: "○"; color: var(--yellow); }
 .checklist li.done { color: var(--muted); }
+.knowledge-checklist { border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; margin: 8px 0 16px; }
+.knowledge-checklist h2 { font-size: 1rem; margin: 0; }
+.knowledge-checklist .checklist { margin: 6px 0 0; }
+.knowledge-checklist [aria-current=step] > span { font-weight: 650; }
+.knowledge-next-action { margin-top: 2px; }
+#publish-box, #knowledge-libraries, [data-knowledge-library], .agent-card { scroll-margin-top: 80px; }
 .split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; align-items: start; }
 textarea.mono { font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
 .preview { border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; background: var(--surface); min-height: 200px; max-height: 640px; overflow: auto; }

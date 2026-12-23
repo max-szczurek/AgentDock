@@ -46,6 +46,7 @@
         <p class="muted">Saved draft · @Model.Input.DefaultFamily · @Model.AssignedSkillIds.Count assigned skills</p>
         <form method="post" asp-page-handler="Publish" asp-route-id="@Model.AgentId" data-saved-only>
             <input type="hidden" name="Input.ConcurrencyStamp" value="@Model.Input.ConcurrencyStamp" />
+            <input type="hidden" name="section" id="section-on-publish" value="@Request.Query["section"]" />
             <button type="submit">Publish draft</button>
         </form>
         @if (Model.CanDiscard)
@@ -248,33 +249,36 @@
         <input type="hidden" name="Input.ConcurrencyStamp" value="@Model.Input.ConcurrencyStamp" />
         <fieldset id="knowledge" class="card wide">
             <legend>Knowledge</legend>
+            <partial name="_KnowledgeChecklist" model="Model" />
             <p class="muted">Select the libraries to use in owner Preview. Approve each eligible source whose excerpts may appear in published chat. <a asp-page="/Knowledge/Index">Manage libraries</a></p>
-            @foreach (var library in Model.AvailableLibraries.Where(l => l.State != "Deleting"))
-            {
-                <label class="check">
-                    <input type="checkbox" name="libraryIds" value="@library.Id" checked="@Model.SelectedKnowledge.Libraries.Contains(library.Id)" />
-                    @library.Name <span class="muted">· @library.State</span>
-                </label>
-                @foreach (var source in library.Sources.Where(s => s.VisitorEligible && s.DocumentState != "Removing").OrderBy(s => s.DocumentName ?? s.SeedUrl))
+            <div id="knowledge-libraries">
+                @foreach (var library in Model.AvailableLibraries.Where(l => l.State != "Deleting"))
                 {
-                    var approval = new Blabbo.Core.Knowledge.KnowledgeSourceApproval(source.Id, library.SourceSetVersion);
                     <label class="check">
-                        <input type="checkbox" name="visitorSourceApprovals" value="@approval.FormValue"
-                               data-library-id="@library.Id" checked="@(Model.SelectedKnowledge.VisitorSources?.Contains(approval) == true)" />
-                        Allow visitors to use @(source.DocumentName ?? source.SeedUrl)
+                        <input type="checkbox" name="libraryIds" value="@library.Id" checked="@Model.SelectedKnowledge.Libraries.Contains(library.Id)" />
+                        @library.Name <span class="muted">· @library.State</span>
                     </label>
+                    @foreach (var source in library.Sources.Where(s => s.VisitorEligible && s.DocumentState != "Removing").OrderBy(s => s.DocumentName ?? s.SeedUrl))
+                    {
+                        var approval = new Blabbo.Core.Knowledge.KnowledgeSourceApproval(source.Id, library.SourceSetVersion);
+                        <label class="check">
+                            <input type="checkbox" name="visitorSourceApprovals" value="@approval.FormValue"
+                                   data-library-id="@library.Id" checked="@(Model.SelectedKnowledge.VisitorSources?.Contains(approval) == true)" />
+                            Allow visitors to use @(source.DocumentName ?? source.SeedUrl)
+                        </label>
+                    }
+                    @if (!library.Sources.Any(s => s.VisitorEligible && s.DocumentState != "Removing"))
+                    {
+                        <p class="muted">No sources in this library are eligible for visitor approval.</p>
+                    }
                 }
-                @if (!library.Sources.Any(s => s.VisitorEligible && s.DocumentState != "Removing"))
-                {
-                    <p class="muted">No sources in this library are eligible for visitor approval.</p>
-                }
-            }
+            </div>
             <label class="check">
                 <input type="checkbox" name="requireSources" value="true" checked="@Model.SelectedKnowledge.Required" />
                 Require an assigned source for answers
             </label>
             <p class="muted">Publish the draft to apply changes to visitor access. Approve only material you are comfortable sharing with anyone who can use this agent.</p>
-            <button type="submit">Save knowledge to draft</button>
+            <button type="submit" id="save-knowledge">Save knowledge to draft</button>
         </fieldset>
     </form>
 }

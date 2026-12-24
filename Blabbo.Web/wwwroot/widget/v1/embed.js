@@ -182,7 +182,8 @@
   function applyCitations(root, sources) {
     var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     var nodes = [];
-    while (walker.nextNode()) if (walker.currentNode.nodeValue.indexOf('\u27E6') >= 0) nodes.push(walker.currentNode);
+    while (walker.nextNode()) if (walker.currentNode.nodeValue.indexOf('\u27E6') >= 0 &&
+          !walker.currentNode.parentElement.closest('code, pre, a')) nodes.push(walker.currentNode);
     nodes.forEach(function (n) {
       var frag = document.createDocumentFragment(), text = n.nodeValue, last = 0, m;
       MARKER.lastIndex = 0;
@@ -208,19 +209,32 @@
     });
   }
 
-  function renderMarkdown(target, text, sources) {
+  // Knowledge links come exclusively from validated citation metadata. Apply the
+  // same restriction during streaming until the full source list is known.
+  var formattingOnly = {
+    ALLOWED_TAGS: ['p', 'br', 'strong', 'em', 'del', 'ul', 'ol', 'li', 'blockquote', 'pre', 'code',
+      'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr', 'table', 'thead', 'tbody', 'tr', 'th', 'td'],
+    ALLOWED_ATTR: [], ALLOW_DATA_ATTR: false, ALLOW_ARIA_ATTR: false
+  };
+  var safeRenderer = window.marked && new marked.Renderer();
+  if (safeRenderer) safeRenderer.html = function () { return ''; };
+
+  function renderMarkdown(target, text, sources, streaming) {
     var knowledge = sources && Object.values(sources).some(isKnowledgeCitation);
+    var restricted = streaming || knowledge;
+    var citations = restricted ? [] : Array.from(text.matchAll(fileMarker));
+    text = text.replace(fileMarker, '');
     target.classList.toggle('knowledge-answer', !!knowledge);
-    if (knowledge) {
+    target.classList.toggle('plain-answer', !window.marked || !window.DOMPurify);
+    if (!window.marked || !window.DOMPurify) {
       target.textContent = text;
       applyCitations(target, sources);
       return;
     }
-    var citations = Array.from(text.matchAll(fileMarker));
-    text = text.replace(fileMarker, '');
-    var html = window.marked ? marked.parse(text, { gfm: true, breaks: true, async: false }) : null;
-    if (html == null || !window.DOMPurify) { target.textContent = text.replace(MARKER, ''); return; }
-    target.innerHTML = DOMPurify.sanitize(html, {
+    var options = { gfm: true, breaks: true, async: false };
+    if (restricted) options.renderer = safeRenderer;
+    var html = marked.parse(text, options);
+    target.innerHTML = DOMPurify.sanitize(html, restricted ? formattingOnly : {
       FORBID_TAGS: ['img', 'style', 'form', 'input', 'button', 'textarea', 'select', 'iframe', 'object', 'embed', 'svg', 'math', 'link', 'meta'],
       FORBID_ATTR: ['style', 'srcset'],
       ALLOWED_URI_REGEXP: /^(?:https?:|mailto:)/i
@@ -568,9 +582,13 @@
     setBusy(true);
     var botEl = null, raw = '', raf = 0, stopped = false, chip = null, toolChip = null, sources = {}, nSources = 0;
 
-    function paint() { raf = 0; if (botEl) { renderMarkdown(botEl, raw, sources); scroll(); } }
+    function paint() { raf = 0; if (botEl) { renderMarkdown(botEl, raw, sources, true); scroll(); } }
     function finish(opts) {
-      if (raf) { cancelAnimationFrame(raf); paint(); }
+      if (raf) cancelAnimationFrame(raf);
+      if (botEl) {
+        renderMarkdown(botEl, raw, sources, !!(opts && opts.incomplete));
+        scroll();
+      }
       if (nSources) {
         var block = sourcesBlock(Object.keys(sources).map(function (k) { return sources[k]; }).sort(function (a, b) { return a.index - b.index; }));
         if (block) { els.msgs.appendChild(block); scroll(); }

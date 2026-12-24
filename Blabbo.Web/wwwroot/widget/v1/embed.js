@@ -370,6 +370,7 @@
       els.model = sel; hd.appendChild(sel);
     }
     var nb = el('button', null, 'New'); nb.title = 'New conversation'; nb.id = 'new-conv';
+    els.newConversation = nb;
     nb.addEventListener('click', newConversation);
     hd.appendChild(nb);
     if (inFrame && !preview && !state.fullscreen) {
@@ -405,7 +406,11 @@
       if (els.input.clientWidth) resizeInput();
     });
     els.send = el('button', null, 'Send'); els.send.id = 'send';
-    els.send.addEventListener('click', function () { state.busy ? stop() : send(); });
+    els.send.addEventListener('click', function (event) {
+      // The second click of a double-click on Send must not activate Stop.
+      if (event.detail > 1) return;
+      if (state.busy) stop(); else send();
+    });
     ft.appendChild(els.input); ft.appendChild(els.send);
 
     if (cfg.attachmentPolicy?.enabled && cfg.attachmentPolicy.allowedTypes.length) {
@@ -452,6 +457,9 @@
     els.send.classList.toggle('stop', b);
     if (els.model) els.model.disabled = b;
     els.input.disabled = b;
+    els.newConversation.disabled = b;
+    app.querySelectorAll('.attachment-picker').forEach(function (button) { button.disabled = b; });
+    if (!b) state.ctrl = null;
     els.msgs.classList.toggle('busy', b);
     if (!b) els.input.focus();
   }
@@ -520,18 +528,18 @@
     loadHistory().then(function () { state.fresh = false; });
   }
 
-  function ensureConversation() {
+  function ensureConversation(signal) {
     if (state.convId) return Promise.resolve(state.convId);
-    return api('/conversations', { method: 'POST' }).then(function (r) {
+    return api('/conversations', { method: 'POST', signal: signal }).then(function (r) {
       if (!r.ok) throw new Error('conversation ' + r.status);
       return r.json();
     }).then(function (d) { state.convId = d.id; set(K.conv, d.id); return d.id; });
   }
 
   function stop() {
-    if (!state.busy) return;
+    if (!state.busy || state.ctrl.signal.aborted) return;
     if (state.convId) api('/conversations/' + state.convId + '/cancel', { method: 'POST' }).catch(function () {});
-    if (state.ctrl) state.ctrl.abort();
+    state.ctrl.abort();
   }
 
   function approvalCard(a) {
@@ -557,7 +565,6 @@
     card.classList.add('decided');
     card.querySelector('.approval-actions').replaceChildren(el('span', 'muted', approve ? 'Approved' : 'Declined'));
     runStream(function () {
-      state.ctrl = new AbortController();
       return api('/conversations/' + state.convId + '/approvals/' + id, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ approve: approve }), signal: state.ctrl.signal
       });
@@ -579,8 +586,8 @@
     suggestScreens(text);
     var userEl = addMsg('user', text, { attachments: files });
     runStream(function () {
-      return ensureConversation().then(function (cid) {
-        state.ctrl = new AbortController();
+      return ensureConversation(state.ctrl.signal).then(function (cid) {
+        state.ctrl.signal.throwIfAborted();
         var body = { text: text, attachmentIds: files.map(function (file) { return file.id; }) };
         if (els.model) body.model = els.model.value;
         return api('/conversations/' + cid + '/turns', {
@@ -598,11 +605,22 @@
 
   // Runs one streamed request (a chat turn or an approval decision) and renders its events.
   function runStream(request, onReject) {
+    state.ctrl = new AbortController();
     setBusy(true);
+    var progress = el('div', 'reply-progress');
+    progress.setAttribute('role', 'status');
+    var label = el('span', null, 'Preparing reply');
+    var dots = el('span', 'reply-dots');
+    dots.setAttribute('aria-hidden', 'true');
+    dots.append(el('i'), el('i'), el('i'));
+    progress.append(label, dots);
+    els.msgs.appendChild(progress);
+    scroll();
     var botEl = null, raw = '', raf = 0, stopped = false, chip = null, toolChip = null, sources = {}, nSources = 0;
 
     function paint() { raf = 0; if (botEl) { renderMarkdown(botEl, raw, sources, true); scroll(); } }
     function finish(opts) {
+      progress.remove();
       if (raf) cancelAnimationFrame(raf);
       if (botEl) {
         renderMarkdown(botEl, raw, sources, !!(opts && opts.incomplete));
@@ -625,7 +643,12 @@
       }
       var reader = r.body.getReader(), dec = new TextDecoder(), buf = '';
       function handle(name, data) {
-        if (name === 'text.delta') {
+        if (name === 'turn.progress') {
+          if (data.stage === 'writing') label.textContent = 'Writing answer';
+          if (data.stage === 'checking') label.textContent = 'Checking sources';
+        } else if (name === 'text.delta') {
+          if (!data.text) return;
+          progress.remove();
           if (!botEl) { botEl = addMsg('assistant', ''); botEl.classList.add('streaming'); }
           raw += data.text;
           if (!raf) raf = requestAnimationFrame(paint);
@@ -650,6 +673,7 @@
           if (toolChip) toolChip.textContent = data.name + ' failed: ' + (data.message || 'unavailable');
           toolChip = null;
         } else if (name === 'approval.required') {
+          progress.remove();
           approvalCard(data);
         } else if (name === 'approval.decided') {
           note(data.status === 'Expired' ? 'That request expired.' : 'Request declined.');
@@ -657,6 +681,7 @@
           if (data.stopReason === 'cancelled') stopped = true;
           else if (data.stopReason !== 'awaiting_approval') toHost({ type: 'agentdock:unread' });
         } else if (name === 'error') {
+          progress.remove();
           if (botEl) botEl.classList.add('incomplete');
           note(data.message || 'Something went wrong.', 'err');
           stopped = !!botEl;
@@ -681,7 +706,11 @@
       }
       return pump();
     }).catch(function (e) {
-      if (e && e.name === 'AbortError') { finish({ incomplete: !!botEl }); return; }
+      if (e && e.name === 'AbortError') {
+        if (!botEl) note('Response stopped.');
+        finish({ incomplete: !!botEl });
+        return;
+      }
       note('Connection problem. Please try again.', 'err');
       finish({ incomplete: !!botEl });
     });

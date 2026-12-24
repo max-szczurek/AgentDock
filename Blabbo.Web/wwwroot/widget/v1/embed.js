@@ -343,6 +343,7 @@
 
     var hd = el('div', 'hd');
     hd.appendChild(el('h1', null, a.title));
+    if (pageSession) hd.appendChild(manualLink());
     if (cfg.modelSelector) {
       var sel = el('select');
       sel.setAttribute('aria-label', 'Model');
@@ -660,7 +661,18 @@
     });
   }
 
-  function fail(msg) { app.replaceChildren(el('div', 'note', msg)); }
+  function manualLink() {
+    var link = el('a', 'manual-link', 'User manual');
+    link.href = '/help/user-manual.md';
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    return link;
+  }
+
+  function fail(msg) {
+    app.replaceChildren(el('div', 'note', msg));
+    if (pageSession) app.appendChild(manualLink());
+  }
 
   function boot() {
     if (preview) {

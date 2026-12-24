@@ -37,6 +37,9 @@ h2 { font-size: 1.2rem; letter-spacing: -.02em; }
 .welcome-logo { display: block; margin-bottom: 1rem; border-radius: 18px; }
 .welcome-actions, .site-footer { display: flex; flex-wrap: wrap; gap: .65rem 1rem; }
 .site-footer { margin-top: 1.5rem; font-size: .875rem; }
+body:has(> .site-help-fallback) .container { padding-bottom: max(100px, env(safe-area-inset-bottom)); }
+.site-help-fallback { position: fixed; right: 20px; bottom: 20px; z-index: 11; }
+body:has(> [data-blabbo-page-session]) .site-help-fallback { display: none; }
 .sidebar-toggle { display: none; }
 .sidebar nav { display: grid; gap: 4px; }
 .navlink { padding: 9px 10px; display: flex; gap: 10px; align-items: center; color: var(--muted); border-radius: 8px; text-decoration: none; font-size: 14px; font-weight: 600; }

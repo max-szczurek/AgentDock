@@ -26,6 +26,7 @@
     var a = cfg.appearance;
     var host = document.createElement('div');
     host.setAttribute('data-blabbo', agentId);
+    if (pageSession) host.setAttribute('data-blabbo-page-session', '');
     host.setAttribute('data-agentdock', agentId); // Legacy host selectors.
     var root = host.attachShadow({ mode: 'closed' });
     var side = a.position === 'bottom-left' ? 'left' : 'right';
@@ -46,6 +47,8 @@
     btn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + (ICONS[a.iconPreset] || ICONS.chat) + '</svg><span class="dot"></span>';
     var dot = btn.querySelector('.dot');
     var panel = document.createElement('div'); panel.className = 'panel';
+    panel.id = 'blabbo-panel';
+    btn.setAttribute('aria-controls', panel.id);
     root.appendChild(style);
     root.appendChild(panel);
     if (!fullscreen) root.appendChild(btn);
@@ -85,6 +88,7 @@
         panel.appendChild(frame);
       }
       panel.classList.add('open'); btn.setAttribute('aria-expanded', 'true'); dot.style.display = 'none';
+      if (pageSession) frame.focus();
     }
     function close() {
       if (fullscreen) return;

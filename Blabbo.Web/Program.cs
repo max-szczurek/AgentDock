@@ -43,6 +43,8 @@ builder.Services.AddRazorPages(o =>
 builder.Services.AddAuthorization(o =>
 {
     o.FallbackPolicy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build();
+    o.AddPolicy(ManagementAuth.NameOfScheme, p => p.AddAuthenticationSchemes(ManagementAuth.NameOfScheme)
+        .RequireAuthenticatedUser().RequireClaim("management_account"));
     o.AddPolicy(VisitorAuth.Policy, p => p.AddAuthenticationSchemes(VisitorAuth.Scheme).RequireAuthenticatedUser());
 });
 
@@ -83,6 +85,9 @@ builder.Services.AddSingleton<AccountEmailQueue>();
 builder.Services.AddHostedService(services => services.GetRequiredService<AccountEmailQueue>());
 
 var auth = builder.Services.AddAuthentication();
+auth.AddScheme<AuthenticationSchemeOptions, ManagementAuth>(ManagementAuth.NameOfScheme, null);
+builder.Services.AddScoped<Blabbo.Core.Services.ManagementKeys>();
+builder.Services.AddScoped<Blabbo.Core.Services.ManagementAgents>();
 auth.AddScheme<Microsoft.AspNetCore.Authentication.AuthenticationSchemeOptions, VisitorTokenHandler>(VisitorAuth.Scheme, null);
 var googleId = config.BlabboValue("BLABBO_GOOGLE_CLIENT_ID");
 var googleSecret = config.BlabboValue("BLABBO_GOOGLE_CLIENT_SECRET");
@@ -114,7 +119,12 @@ if (!string.IsNullOrWhiteSpace(googleId) && !string.IsNullOrWhiteSpace(googleSec
 builder.Services.AddSingleton<Blabbo.Web.Help.HelpSessions>();
 builder.Services.ConfigureApplicationCookie(o =>
 {
-    o.Events.OnSigningIn = e => Blabbo.Web.Help.HelpSessions.Rotate(e.HttpContext);
+    o.Events.OnSigningIn = e =>
+    {
+        // Security stamp and sliding cookie renewals must not extend key issuance eligibility.
+        e.Properties.Items["blabbo.login"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
+        return Blabbo.Web.Help.HelpSessions.Rotate(e.HttpContext);
+    };
     o.Events.OnSigningOut = e => Blabbo.Web.Help.HelpSessions.Rotate(e.HttpContext);
     o.LoginPath = "/Account/Login";
     o.AccessDeniedPath = "/Account/Denied";
@@ -274,6 +284,7 @@ app.UseAuthorization();
 
 app.MapRazorPages();
 app.MapWidget();
+app.MapManagement();
 app.MapHostedChat();
 app.MapHostedExecution();
 app.MapHostedIntegrations();

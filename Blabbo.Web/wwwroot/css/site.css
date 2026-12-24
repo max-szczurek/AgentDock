@@ -201,3 +201,10 @@ textarea.mono { font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
 .auth-links { display: flex; flex-wrap: wrap; gap: .5rem 1rem; }
 .auth-card dt { font-weight: 600; }
 .auth-card dd { margin: 0 0 .8rem; }
+
+#issued-key { color: var(--fg); width: min(92vw, 540px); }
+#issued-key::backdrop { background: rgb(2 6 23 / 76%); }
+#issued-value { margin-bottom: 14px; font-family: ui-monospace, monospace; }
+#issued-key [hidden] { display: none; }
+#key-result { min-height: 1.6em; }
+#issue-key { max-width: 32rem; }

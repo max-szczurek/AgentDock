@@ -1,0 +1,75 @@
+@page
+@model Blabbo.Web.Pages.Settings.ApiKeysModel
+@{ ViewData["Title"] = "Personal API keys"; }
+<header class="page-heading row-between">
+    <h1>Personal API keys</h1>
+    <a asp-page="/Settings/Index">Back to settings</a>
+</header>
+<section class="card wide">
+    <h2>Create a key</h2>
+    <p>Use a personal key for server-side automation with the Blabbo management API.
+        <strong>Each key grants full access to every management operation available to your account, including future changes and deletions.</strong></p>
+    <p class="muted">Keep it out of browser code, chat and source control. Agents use separate Anthropic and hosted integration keys.</p>
+    @if (Model.Fresh)
+    {
+        <form method="post" asp-page-handler="Create" id="issue-key" autocomplete="off">
+            <label for="label">Key name</label>
+            <input id="label" name="label" required maxlength="80" placeholder="For example, deployment automation" />
+            <label for="days">Expires after</label>
+            <select name="days" id="days">
+                <option value="7">7 days</option>
+                <option value="30" selected>30 days</option>
+                <option value="90">90 days</option>
+                <option value="365">1 year</option>
+                <option value="0">No expiration</option>
+            </select>
+            <button type="submit" disabled>Create API key</button>
+            <p role="alert" id="issue-error"></p>
+        </form>
+        <noscript>Enable JavaScript to receive your key securely.</noscript>
+        <dialog id="issued-key" class="card" aria-labelledby="issued-heading">
+            <h2 id="issued-heading">Save your key now</h2>
+            <p>This is the only time you can view or copy this key. Store it in a secret manager before closing.</p>
+            <partial name="_PasswordHeading" model='("issued-value", "Personal API key", "key")' />
+            <input id="issued-value" type="password" readonly autocomplete="off" spellcheck="false" />
+            <button type="button" id="copy-key">Copy key</button>
+            <button type="button" id="check-key" class="secondary">Test key</button>
+            <p role="status" id="key-result"></p>
+            <div class="row-between">
+                <button type="button" class="link" id="undo-key">Revoke this key</button>
+                <button type="button" id="done-key">Done</button>
+            </div>
+        </dialog>
+    }
+    else
+    {
+        <p>For security, create a key within 10 minutes of signing in. You can revoke existing keys at any time.</p>
+        <a class="btn" asp-page="/Account/Login" asp-route-returnUrl="/Settings/ApiKeys">Sign in again</a>
+    }
+</section>
+<section class="card wide" style="margin-top:24px">
+    <h2>Your keys</h2>
+    <p class="muted">Times are UTC. To rotate a key, create its replacement, update your application, then revoke the old key.</p>
+    @if (Model.Keys.Count == 0) { <p>You haven’t created any personal keys yet.</p> }
+    @foreach (var key in Model.Keys)
+    {
+        var status = key.RevokedUtc != null ? "Revoked" : key.ExpiresUtc <= Model.Now ? "Expired" : "Active";
+        <hr />
+        <div class="row-between">
+            <div style="overflow-wrap:anywhere">
+                <strong>@key.Label</strong> <code>••••••@key.Suffix</code>
+                <span class="badge @(status == "Active" ? "ok" : "")">@status</span>
+                <p class="muted">Created @key.CreatedUtc.ToString("u") · Last used @(key.LastUsedUtc?.ToString("u") ?? "never")</p>
+                <p class="muted">@(key.RevokedUtc is DateTime revoked ? $"Revoked {revoked:u}" : $"Expires {key.ExpiresUtc?.ToString("u") ?? "never"}")</p>
+            </div>
+            @if (status == "Active")
+            {
+                <form method="post" asp-page-handler="Revoke" class="revoke-key">
+                    <input type="hidden" name="id" value="@key.Id" />
+                    <button type="submit" class="link">Revoke</button>
+                </form>
+            }
+        </div>
+    }
+</section>
+@section Scripts { <script src="~/js/personal-keys.js" asp-append-version="true" defer></script> }

@@ -87,6 +87,7 @@ public static class BlabboSitemap
         Add("connections.edit", "Choose a connection", "edit a connection|edit connection|update a connection", Path("/Connections/Index") + "#edit-connections");
         Add("http.edit", "Choose an HTTP tool", "edit an http tool|edit http tool", Path("/HttpTools/Index") + "#edit-http");
         Add("hosted.edit", "Choose an integration", "edit an integration|edit a hosted integration|rotate integration key", Path("/HostedIntegrations/Index") + "#edit-hosted");
+        Add("personal-keys", "Personal API keys", "personal api key|management key|blabbo api key|revoke a key", Path("/Settings/ApiKeys"));
         Add("settings", "Settings · Anthropic API key", "api key|anthropic key|account settings|credentials|anthropic api|settings", Path("/Settings/Index"));
         Add("skills", "Skills", "skills|skill|upload a skill", Path("/Skills/Index"));
         Add("connections", "Connections", "connection|connections|mcp|mcp server", Path("/Connections/Index"));

@@ -69,6 +69,7 @@
     && Guid.TryParse(Configuration["Blabbo:Help:AgentId"], out var helpAgentId)
     && helpAgentId != Guid.Empty)
 {
+    <a class="btn site-help-fallback" href="~/help/user-manual.md">Get help</a>
     <script src="~/widget/v1/blabbo.js" asp-append-version="true" data-agent-id="@helpAgentId"
             data-page-session="true" referrerpolicy="no-referrer" async></script>
 }

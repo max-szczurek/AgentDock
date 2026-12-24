@@ -27,15 +27,15 @@ Use this system prompt.
 
 Use a short welcome message that tells visitors what they can ask and reminds them to leave out passwords and keys. Set per-visitor, IP and daily limits appropriate for sharing the deployment's knowledge capacity with other agents. Open **Preview** and make sure the manual can answer a known question. Turn on **Allow selection for visitors** for the manual, save its **Allow visitors to use** approval on the agent, and publish the draft. Keep the shared-layout embed off until the published verification succeeds.
 
-## Initial manual revision
+## Manual revision
 
-The first upload uses the manual from `43f3bab9613a63141e35fab68587d714abecd4cc`. Its SHA-256 is `5a301d441338bcdcf9fbef91ee77cb8bc524660fb8e4cc272a6a1e3cc00bc5fb`.
+The launch upload uses the manual from `29f82e0730ea55bb44456a62122e4a85e358f8a3`. Its SHA-256 is `4fd2dac1e9b75383434c800a88b8dc99271d8a2cf8fe8f272e9b890ddab78003`.
 
 ## Deploy the site launcher
 
 The app settings `Blabbo__Help__AgentId` and `Blabbo__Help__Enabled` control the shared-layout embed. Configure the ID of the published public agent and set the switch to `true` to show it. The launcher keeps a fresh anonymous session per page. Users can reopen the panel on the same page. Moving to a new page starts a new chat. The app may retain stored transcripts according to the [privacy policy](https://blabbo.dev/privacy).
 
-Verify the live revision in [health](https://blabbo.dev/health). Open signed-out and signed-in pages, including a narrow mobile viewport, and check the bottom-right launcher. Ask a supported question and look for a manual citation. Verify Haiku is used and there is no model picker or tool action. A **User manual** link in the footer is available independently of chat.
+Verify the live revision in [health](https://blabbo.dev/health). Open signed-out and signed-in pages, including a narrow mobile viewport, and check the bottom-right launcher. Ask a supported question and look for a manual citation. Verify Haiku is used and there is no model picker or tool action. The **User manual** link is in the chat header and site footer. If the launcher cannot load, **Get help** opens the manual directly.
 
 Roll back the launcher by disabling `Blabbo__Help__Enabled`. To also stop direct visitor chat, use **Disable** for Blabbo Help in the dashboard.
 

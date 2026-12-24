@@ -29,8 +29,11 @@ public sealed class AgentInput
     public byte[]? ConcurrencyStamp { get; set; }
 }
 
+public sealed record AppearanceDiff(AppearanceSettings Before, AppearanceSettings After);
+
 public sealed record AgentResult(bool Success, IReadOnlyList<string> Errors, Agent? Agent, bool Conflict = false)
 {
+    public AppearanceDiff? AppearanceChange { get; init; }
     public static AgentResult Fail(params string[] errors) => new(false, errors, null);
 }
 

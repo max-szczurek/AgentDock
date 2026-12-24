@@ -1,0 +1,172 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Blabbo management API",
+    "version": "1.0.0"
+  },
+  "servers": [
+    {
+      "url": "https://blabbo.dev/api/v1"
+    }
+  ],
+  "security": [
+    {
+      "personalKey": []
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "personalKey": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  },
+  "paths": {
+    "/auth/check": {
+      "get": {
+        "operationId": "checkKey",
+        "summary": "Validate the current management key",
+        "responses": {
+          "401": {
+            "description": "Invalid or expired key"
+          },
+          "429": {
+            "description": "Rate limited"
+          },
+          "204": {
+            "description": "Key accepted"
+          }
+        }
+      }
+    },
+    "/agents": {
+      "get": {
+        "operationId": "listAgents",
+        "summary": "List root agents",
+        "responses": {
+          "401": {
+            "description": "Invalid or expired key"
+          },
+          "429": {
+            "description": "Rate limited"
+          },
+          "200": {
+            "description": "List root agents",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid pagination"
+          }
+        },
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 1,
+              "minimum": 1,
+              "maximum": 1000000
+            }
+          },
+          {
+            "name": "size",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        ]
+      }
+    },
+    "/agents/{id}": {
+      "get": {
+        "operationId": "getAgent",
+        "summary": "Read selected draft and published settings",
+        "responses": {
+          "401": {
+            "description": "Invalid or expired key"
+          },
+          "429": {
+            "description": "Rate limited"
+          },
+          "200": {
+            "description": "Read selected draft and published settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Agent not found"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/agents/{id}/changes": {
+      "get": {
+        "operationId": "getChanges",
+        "summary": "List differences in selected settings",
+        "responses": {
+          "401": {
+            "description": "Invalid or expired key"
+          },
+          "429": {
+            "description": "Rate limited"
+          },
+          "200": {
+            "description": "List differences in selected settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Agent not found"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

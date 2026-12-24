@@ -29,10 +29,10 @@ public sealed class AgentDraftService(BlabboDbContext db, IAgentService agents, 
         return result;
     }
 
-    public Task<AgentResult> SaveAsync(Guid accountId, Guid id, AgentInput input, CancellationToken ct) =>
-        RetryDeadlockAsync(() => SaveSettingsAsync(accountId, id, input, ct), ct);
+    public Task<AgentResult> SaveAsync(Guid accountId, Guid id, AgentInput input, CancellationToken ct, string? actor = null) =>
+        RetryDeadlockAsync(() => SaveSettingsAsync(accountId, id, input, ct, actor), ct);
 
-    private async Task<AgentResult> SaveSettingsAsync(Guid accountId, Guid id, AgentInput input, CancellationToken ct)
+    private async Task<AgentResult> SaveSettingsAsync(Guid accountId, Guid id, AgentInput input, CancellationToken ct, string? actor)
     {
         if (AgentService.Validate(input, out _, out _) is { Count: > 0 } errors)
             return new AgentResult(false, errors, null);
@@ -45,6 +45,7 @@ public sealed class AgentDraftService(BlabboDbContext db, IAgentService agents, 
 
         var working = draft ?? (root.HasPublished ? await ForkAsync(root, ct) : root);
         input.Enabled = false;
+        var previous = AppearanceSettings.FromJson(working.AppearanceJson);
         var requestedRevision = input.ConcurrencyStamp;
         AgentResult result;
         try
@@ -62,8 +63,18 @@ public sealed class AgentDraftService(BlabboDbContext db, IAgentService agents, 
             db.ChangeTracker.Clear();
             return result;
         }
+        if (actor != null)
+        {
+            db.ManagementEvents.Add(new ManagementEvent
+            {
+                AccountId = accountId, ActorId = actor, ResourceId = id, CreatedUtc = time.GetUtcNow().UtcDateTime,
+                Operation = previous == input.Appearance ? "draft.saved" : "draft.appearance.changed"
+            });
+            await db.SaveChangesAsync(ct);
+        }
         await transaction.CommitAsync(ct);
-        return result with { Agent = root };
+        return result with { Agent = root, AppearanceChange = previous == input.Appearance
+            ? null : new AppearanceDiff(previous, input.Appearance) };
     }
 
     public Task<IReadOnlyList<string>> SaveAssignmentsAsync(

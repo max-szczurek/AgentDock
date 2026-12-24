@@ -10,7 +10,7 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 
 namespace Blabbo.Web.Pages.Agents;
 
-public class EditModel(IAgentService agents, AgentDraftService drafts, IAnthropicCredentialService credentials, ICurrentAccountAccessor accounts, IWebSearchProbe searchProbe, ISkillService skillService,
+public class EditModel(ManagementAgents management, IAgentService agents, AgentDraftService drafts, IAnthropicCredentialService credentials, ICurrentAccountAccessor accounts, IWebSearchProbe searchProbe, ISkillService skillService,
     KnowledgeOptions knowledgeOptions, KnowledgeLibraries libraries, KnowledgeAssignments knowledge, IConfiguration config) : PageModel
 {
     public class Form
@@ -143,7 +143,7 @@ public class EditModel(IAgentService agents, AgentDraftService drafts, IAnthropi
         else if (id == null)
             result = await drafts.CreateAsync(account.Id, input, ct);
         else
-            result = await drafts.SaveAsync(account.Id, id.Value, input, ct);
+            result = await management.SaveAsync(account, id.Value, input, ct);
 
         if (result.Success)
         {

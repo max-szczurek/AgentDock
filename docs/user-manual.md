@@ -6,6 +6,7 @@ Blabbo lets you configure a Claude agent, test a private draft, and publish it a
 
 - [Quick answers for common settings](#quick-answers-for-common-settings)
 - [Create and secure your account](#create-and-secure-your-account)
+- [Manage personal API keys](#manage-personal-api-keys)
 - [Set up your Anthropic key](#set-up-your-anthropic-key)
 - [Create, preview and publish an agent](#create-preview-and-publish-an-agent)
 - [Configure models and web search](#configure-models-and-web-search)
@@ -45,6 +46,17 @@ Blabbo lets you configure a Claude agent, test a private draft, and publish it a
 **Use both methods with one account.** If you already have a Blabbo password and Google returns the same address, **Connect Google** may ask for your current Blabbo password before linking. Select **Confirm and connect** to complete the link. If you started with Google and want to add a password, sign in, open **Security → Add password**, and complete the requested Google verification and password setup. Check **Security** for **Google** and **Password** status. Linking proves control of the existing account. Typing the same email address by itself does not grant access or combine workspaces. If you signed in with a different Google account, sign out and select the original account. Treat plus aliases and other email spellings as distinct sign-in addresses.
 
 **Recover a password.** Choose **Forgot password?** from **Sign in** or **Reset password** in **Security**. Enter your existing email address and select **Send instructions**. The page deliberately gives a generic response. Follow the newest link from your inbox, set a new password, then sign in. If your account uses Google only, continue with Google and use **Add password** if you want a second sign-in method. For an expired or already used link, start again. Check spelling, spam and inbox filters before requesting repeated messages. Sign out when leaving a shared computer. Keep passwords, recovery URLs and API keys out of chats and public issues.
+
+## Manage personal API keys
+
+Use [Settings → Personal API keys](https://blabbo.dev/Settings/ApiKeys) for server-side automation of your Blabbo account. Blabbo Help works without a personal key. Anthropic keys pay for model calls. Hosted integration keys connect a backend to a specific hosted integration. Keep all three kinds of credentials separate.
+
+1. Sign in again if prompted. Key creation requires a sign-in within the last ten minutes.
+2. Enter a descriptive name for the application. Choose an expiration of 7, 30, 90 or 365 days, or no expiration. The default is 30 days. Every key has full access to all management operations, including future write and delete operations. There are no restricted scopes.
+3. Choose **Create API key**. In the one-time dialog use **Show key** or **Copy key**, save it in a secret manager, and use **Test key** to check authentication. **Done**, Escape, reloading or leaving the page permanently dismisses the secret. The list shows only the last six characters, status and UTC timestamps.
+4. If you lose a key, create its replacement, update your server, test it and choose **Revoke** beside the old key. Revoke a suspected leak immediately. Revocation stops subsequent requests using that key. It leaves other keys active.
+
+Send the key only through an HTTPS Authorization header using the Bearer scheme. Never put it in a URL, chat, browser application, widget, screenshot or repository. The first management operations are read-only. GET /api/v1/auth/check returns 204 for a valid key and 401 for a rejected key. GET /api/v1/agents lists your agents. Append /{id} for selected settings and /{id}/changes for differences in those settings. See the [management reference](https://github.com/max-szczurek/blabbo/blob/main/docs/management.md) for examples and coverage.
 
 ## Set up your Anthropic key
 

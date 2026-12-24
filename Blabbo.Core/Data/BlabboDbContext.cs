@@ -8,6 +8,8 @@ namespace Blabbo.Core.Data;
 public class BlabboDbContext(DbContextOptions<BlabboDbContext> options)
     : IdentityDbContext<IdentityUser>(options), IDataProtectionKeyContext
 {
+    public DbSet<ManagementKey> ManagementKeys => Set<ManagementKey>();
+    public DbSet<ManagementEvent> ManagementEvents => Set<ManagementEvent>();
     public DbSet<AccountLink> AccountLinks => Set<AccountLink>();
     public DbSet<Account> Accounts => Set<Account>();
     public DbSet<KnowledgeLibrary> KnowledgeLibraries => Set<KnowledgeLibrary>();

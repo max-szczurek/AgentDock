@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Blabbo.Core.Data;
 using Blabbo.Core.Knowledge;
 using Blabbo.Core.Runtime;
@@ -15,6 +16,145 @@ namespace Blabbo.Tests.Integration;
 
 public sealed partial class KnowledgePreviewTests
 {
+    [TestMethod]
+    public async Task ReplacementChecklistTracksEachAgentsPublishedApproval()
+    {
+        TestDb.RequireSql();
+        await using var owner = await AccountHarness.StartAsync();
+        var initialSync = Guid.NewGuid();
+        var library = new KnowledgeLibrary
+        {
+            AccountId = owner.AccountId, Name = "Shared equipment guides", State = "Ready", KnowledgeBaseId = "KNOWLEDG01",
+            LastSuccessfulSyncUtc = DateTime.UtcNow, SyncRequestId = initialSync
+        };
+        var original = Document("old-shipping.md", "SOURCE0001");
+        var untouched = Document("sorting.md", "SOURCE0002");
+        library.Sources.AddRange([original, untouched]);
+        var first = CreateAgent("Shipping desk");
+        var second = CreateAgent("Support desk");
+        owner.Db.AddRange(library, first, second);
+        await owner.Db.SaveChangesAsync();
+
+        var secret = WebHelpers.NewSecret();
+        await using var app = new AppFactory("Staging", new()
+        {
+            ["BLABBO_DEV_LOGIN_SECRET"] = secret, ["BLABBO_DEV_LOGIN_EMAILS"] = owner.Email,
+            ["BLABBO_KEYVAULT_KEY_ID"] = "https://unused.invalid/keys/test"
+        }, services =>
+        {
+            services.RemoveAll<IKeyWrapper>();
+            services.AddSingleton<IKeyWrapper>(new LocalKeyWrapper());
+            services.RemoveAll<IAnthropicModelsClient>();
+            services.AddSingleton<IAnthropicModelsClient>(new FakeModelsClient());
+            services.RemoveAll<IClaudeGateway>();
+            services.AddSingleton<IClaudeGateway>(new FakeClaudeGateway { Script = (request, _) => PublishedAnswer(request) });
+            services.AddSingleton<IKnowledgeProvider>(new FailedReplacementProvider(original.Id, untouched.Id));
+            services.AddSingleton(new KnowledgeOptions
+            {
+                AwsAccountId = "123456789012", ServiceRoleArn = "arn:aws:iam::123456789012:role/service",
+                RetrievalRoleArn = "arn:aws:iam::123456789012:role/retrieve", PilotAccounts = [owner.AccountId],
+                DocumentBucket = "blabbo-knowledge-123456789012-us-east-1-an"
+            });
+        });
+
+        using var editor = app.NewClient();
+        using var firstVisitor = app.NewClient();
+        using var secondVisitor = app.NewClient();
+        try
+        {
+            await WebHelpers.LoginAsync(editor, owner.Email, secret);
+            await using (var scope = app.Services.CreateAsyncScope())
+                Assert.IsTrue((await scope.ServiceProvider.GetRequiredService<IAnthropicCredentialService>()
+                    .SaveKeyAsync(owner.AccountId, "sk-ant-api03-SOURCESTATUSTEST-aaaaaaaaaaaaaaaaaaaa")).Success);
+            foreach (var agent in new[] { first, second })
+            {
+                await Assign(editor, agent.Id, [library.Id], [library.Id]);
+                await WebHelpers.PublishAgentDraftAsync(editor, agent.Id);
+                await Check(agent, "Live");
+            }
+            await WidgetToken(firstVisitor, first.Id);
+            await WidgetToken(secondVisitor, second.Id);
+
+            original.ApprovalVersion++;
+            original.DocumentName = "updated-shipping.md";
+            original.DocumentKey = "fixtures/updated-shipping.md";
+            original.LastSuccessfulSyncUtc = null;
+            library.ReplacementSourceId = original.Id;
+            library.SourceSetVersion++;
+            library.State = "Syncing";
+            library.SyncRequestId = Guid.NewGuid();
+            library.SyncSourceId = original.Id;
+            await owner.Db.SaveChangesAsync();
+            await Check(first, "Indexing", "Check replacement indexing");
+            await Check(second, "Indexing", "Check replacement indexing");
+
+            library.State = "Failed";
+            original.SyncFailure = "Synthetic ingestion failure";
+            await owner.Db.SaveChangesAsync();
+            await Check(first, "Check source", "Check replacement indexing");
+            await Check(second, "Check source", "Check replacement indexing");
+
+            original.SyncFailure = null;
+            original.LastSuccessfulSyncUtc = DateTime.UtcNow;
+            original.CompletedSyncRequestId = library.SyncRequestId;
+            library.ReplacementSourceId = null;
+            library.State = "Ready";
+            await owner.Db.SaveChangesAsync();
+            await Check(first, "Needs approval", $"#knowledge-source-approval-{original.Id}");
+            await Check(second, "Needs approval");
+            await Assign(editor, first.Id, [library.Id], [library.Id]);
+            await Check(first, "Ready to publish", "Review and publish the draft");
+            await Check(second, "Needs approval");
+            Assert.IsFalse((await Ask(firstVisitor, await ConversationAsync(firstVisitor), "shipping")).Contains("event: citation"));
+
+            await WebHelpers.PublishAgentDraftAsync(editor, first.Id);
+            await Check(first, "Live");
+            await Check(second, "Needs approval", $"#knowledge-source-approval-{original.Id}");
+            var updated = await Ask(firstVisitor, await ConversationAsync(firstVisitor), "shipping");
+            StringAssert.Contains(updated, "updated-shipping.md");
+            Assert.IsFalse(updated.Contains("old-shipping.md"), updated);
+            var withheld = await Ask(secondVisitor, await ConversationAsync(secondVisitor), "shipping");
+            Assert.IsFalse(withheld.Contains("event: citation"), withheld);
+            foreach (var visitor in new[] { firstVisitor, secondVisitor })
+                StringAssert.Contains(await Ask(visitor, await ConversationAsync(visitor), "sorting"), "sorting.md");
+        }
+        finally
+        {
+            await owner.Db.AgentKnowledgeLibraries.Where(l => l.AccountId == owner.AccountId).ExecuteDeleteAsync();
+            await owner.Db.KnowledgeLibraries.Where(l => l.AccountId == owner.AccountId).ExecuteDeleteAsync();
+        }
+
+        Agent CreateAgent(string name)
+        {
+            var agent = new Agent { AccountId = owner.AccountId, Name = name, Status = "Enabled" };
+            agent.Origins.Add(new() { AccountId = owner.AccountId, AgentId = agent.Id, Origin = Origin });
+            return agent;
+        }
+
+        KnowledgeSource Document(string name, string providerId) => new()
+        {
+            DocumentName = name, DocumentKey = $"fixtures/{name}", Kind = KnowledgeSource.Document, DocumentState = "Stored",
+            DataSourceId = providerId, LastSuccessfulSyncUtc = library.LastSuccessfulSyncUtc,
+            CompletedSyncRequestId = initialSync, VisitorEligible = true
+        };
+
+        async Task Check(Agent agent, string replacementStatus, string? nextAction = null)
+        {
+            var html = await editor.GetStringAsync($"/Agents/Edit/{agent.Id}?section=knowledge");
+            CheckSource(original, replacementStatus);
+            CheckSource(untouched, "Live");
+            if (nextAction is not null)
+                StringAssert.Contains(Regex.Match(html, "aria-current=\"step\"[^>]*>(.*?)</li>", RegexOptions.Singleline).Groups[1].Value, nextAction);
+
+            void CheckSource(KnowledgeSource source, string status)
+            {
+                var row = Regex.Match(html, $"data-knowledge-source=\"{source.Id}\"[^>]*>(.*?)</li>", RegexOptions.Singleline);
+                Assert.IsTrue(row.Success, $"The editor lists {source.DocumentName} for {agent.Name}.");
+                StringAssert.Contains(row.Groups[1].Value, $">{status}</span>");
+            }
+        }
+    }
+
     [TestMethod]
     public async Task ReplacementRechecksInFlightEvidenceAndKeepsUntouchedSourceAfterFailure()
     {
@@ -175,8 +315,10 @@ public sealed partial class KnowledgePreviewTests
             Assert.IsTrue(forVisitors);
             if (library.State != "Ready") Assert.AreEqual(untouchedId, library.Sources.Single().Id);
             // Simulate an obsolete response from the connector so the application also exercises its own filtering.
+            var shipping = library.Sources.SingleOrDefault(s => s.Id == originalId)?.DocumentName ?? "old-shipping.md";
             var hit = query == "sorting" ? new KnowledgeHit("UNTOUCHED-SORTING-PASSAGE", "", untouchedId, "sorting.md", untouchedId)
-                : new KnowledgeHit("OLD-SHIPPING-PASSAGE", "", originalId, "old-shipping.md", originalId);
+                : new KnowledgeHit(shipping == "old-shipping.md" ? "OLD-SHIPPING-PASSAGE" : "UPDATED-SHIPPING-PASSAGE",
+                    "", originalId, shipping, originalId);
             return Task.FromResult<IReadOnlyList<KnowledgeHit>>([hit]);
         }
         public Task<string> CreateLibraryAsync(KnowledgeLibrary library, CancellationToken ct) => throw new NotSupportedException();

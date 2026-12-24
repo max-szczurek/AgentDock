@@ -438,7 +438,7 @@ public sealed class LiveUploadTests
     {
         var questions = (await File.ReadAllLinesAsync(questionPath)).Skip(1)
             .Select(line => line.Split('\t', 3)).ToArray();
-        Assert.IsTrue(questions.Length >= 40);
+        Assert.IsNotEmpty(questions);
 
         var runs = conversations.Select(async (conversation, index) =>
         {

@@ -274,6 +274,11 @@ app.MapWidget();
 app.MapHostedChat();
 app.MapHostedExecution();
 app.MapHostedIntegrations();
+app.MapGet("/help/user-manual.md", () =>
+    Results.Stream(typeof(Program).Assembly.GetManifestResourceStream("Blabbo.UserManual.md")!,
+        contentType: "text/plain; charset=utf-8"))
+    .AllowAnonymous();
+
 var buildRevision = typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
 app.MapGet("/health", async (HttpContext context, BlabboDbContext db, CancellationToken ct) =>
 {

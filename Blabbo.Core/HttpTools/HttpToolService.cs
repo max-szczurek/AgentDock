@@ -21,7 +21,7 @@ public interface IHttpToolService
     Task<HttpTool?> GetAsync(Guid accountId, Guid id, CancellationToken ct = default);
     Task<HttpToolSaveResult> SaveAsync(Guid accountId, Guid? id, HttpToolDraft draft, CancellationToken ct = default);
     Task<HttpToolDeleteResult> DeleteAsync(Guid accountId, Guid id, bool removeFromAll, CancellationToken ct = default);
-    Task<HttpToolTestResult?> TestAsync(Guid accountId, Guid id, string? sampleInputJson, CancellationToken ct = default);
+    Task<HttpToolTestResult?> TestAsync(Guid accountId, Guid id, string? sampleInputJson, CancellationToken ct = default, int? expectedVersion = null);
     Task<IReadOnlyList<HttpToolAssignmentView>> GetAssignmentsAsync(Guid accountId, Guid agentId, CancellationToken ct = default);
     Task<IReadOnlyList<string>> SaveAssignmentsAsync(Guid accountId, Guid agentId, IReadOnlyList<HttpToolAssignmentInput> assigned, CancellationToken ct = default);
 }
@@ -90,10 +90,11 @@ public sealed class HttpToolService(BlabboDbContext db, IConnectionService conne
         return new(true, true, []);
     }
 
-    public async Task<HttpToolTestResult?> TestAsync(Guid accountId, Guid id, string? sampleInputJson, CancellationToken ct = default)
+    public async Task<HttpToolTestResult?> TestAsync(Guid accountId, Guid id, string? sampleInputJson, CancellationToken ct = default, int? expectedVersion = null)
     {
         var tool = await GetAsync(accountId, id, ct);
         if (tool == null) return null;
+        if (expectedVersion.HasValue && tool.Version != expectedVersion.Value) return Rejected("Tool changed. Review it before testing.");
         if (!HttpToolRules.TryParseExecution(tool.ExecutionConfigJson, out var exec)) return Rejected("The tool's configuration is invalid.");
 
         JsonObject args;

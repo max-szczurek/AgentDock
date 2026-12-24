@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using Blabbo.Core.Runtime;
@@ -49,6 +51,8 @@ public static class ManagementApi
         var api = app.MapGroup("/api/v1").RequireAuthorization(ManagementAuth.NameOfScheme);
         api.MapAgentWrites();
         api.MapKnowledge();
+        api.MapToolManagement();
+        api.MapGet("/agents/{id:guid}/bindings", (Guid id, HttpContext ctx) => ManagementBindings.ReadAsync(Account(ctx), id, ctx));
         api.MapGet("/agents/{id:guid}/preview", async (Guid id, HttpContext ctx, ManagementAgents agents, CancellationToken ct) =>
         {
             if (await agents.GetAsync(Account(ctx), id, ct) is not { } agent) return Results.NotFound(new { error = "not_found" });
@@ -85,4 +89,17 @@ public static class ManagementApi
         ctx.Response.Headers.ETag = result.Tag;
         return changes ? Results.Ok(result.Changes()) : Results.Ok(result);
     }
+}
+
+internal static class ManagementJson
+{
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase, MaxDepth = 8, AllowDuplicateProperties = false,
+        RespectRequiredConstructorParameters = true, RespectNullableAnnotations = true,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
+    };
+
+    internal static T Parse<T>(ReadOnlySpan<byte> bytes) where T : class =>
+        JsonSerializer.Deserialize<T>(bytes, Json) ?? throw new JsonException();
 }

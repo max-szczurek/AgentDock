@@ -2,7 +2,7 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Serialization;
+using static Blabbo.Web.Services.ManagementJson;
 using Blabbo.Core.Data;
 using Blabbo.Core.Knowledge;
 using Blabbo.Core.Services;
@@ -21,16 +21,6 @@ internal static class ManagementKnowledge
     private sealed record Search(Guid AgentId, string Query);
     private sealed record Source(string Kind, bool Permission, string? Title = null, string? Text = null,
         string? Url = null, int Depth = 0, bool CrawlHost = false);
-
-    private static readonly JsonSerializerOptions Json = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase, MaxDepth = 8, AllowDuplicateProperties = false,
-        RespectRequiredConstructorParameters = true, RespectNullableAnnotations = true,
-        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
-    };
-
-    internal static T Parse<T>(ReadOnlySpan<byte> bytes) where T : class =>
-        JsonSerializer.Deserialize<T>(bytes, Json) ?? throw new JsonException();
 
     public static void MapKnowledge(this RouteGroupBuilder api)
     {

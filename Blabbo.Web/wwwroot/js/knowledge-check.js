@@ -33,30 +33,6 @@ window.blabboCheckKnowledge = async function (key, report) {
     return manage(method, library + suffix, body, current.etag);
   }
 
-  // A visitor uses only a fresh public widget session, without a console cookie or management header.
-  async function ask(id, text) {
-    async function post(path, data, token) {
-      const headers = { 'Content-Type': 'application/json' };
-      if (token) headers.Authorization = 'Bearer ' + token;
-      const response = await fetch('/api/widget/v1/' + path, { method: 'POST', headers,
-        body: JSON.stringify(data), credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(90000) });
-      if (!response.ok) throw Error('HTTP ' + response.status);
-      return response;
-    }
-    const session = await (await post('agents/' + id + '/sessions', { hostOrigin: location.origin })).json();
-    const conversation = await (await post('conversations', {}, session.token)).json();
-    const response = await post('conversations/' + conversation.id + '/turns', { text }, session.token);
-    const stream = await response.text();
-    ensure(!stream.toUpperCase().includes(privateCode));
-    const events = [...stream.matchAll(/^event: ([^\r\n]+)\r?\ndata: (.+)$/gm)]
-      .map(m => ({ type: m[1], data: JSON.parse(m[2]) }));
-    ensure(events.some(e => e.type === 'message.completed'));
-    return {
-      text: events.filter(e => e.type === 'text.delta').map(e => e.data.text).join(''),
-      citations: events.filter(e => e.type === 'citation').map(e => e.data)
-    };
-  }
-
   async function remove(path, isLibrary) {
     if (!path) return true;
     for (let i = 0; i < 40; i++) {
@@ -121,11 +97,11 @@ window.blabboCheckKnowledge = async function (key, report) {
     ensure(published.required && published.visitorSources.length === 1 && published.visitorSources[0].sourceId === approved.id);
     await manage('POST', agent + '/enable', undefined, agentTag);
     progress('Testing approved answer and citation without cookies');
-    const yes = await ask(created.id, publicQuestion);
+    const yes = await window.blabboVisitorCheck(created.id, publicQuestion, privateCode);
     ensure(yes.text.toUpperCase().includes(publicCode) && yes.citations.length === 1 &&
       yes.citations[0].title === approved.name && yes.citations[0].citedText.includes(publicCode));
     progress('Testing the withheld question in a new visitor session');
-    const no = await ask(created.id, privateQuestion);
+    const no = await window.blabboVisitorCheck(created.id, privateQuestion, privateCode);
     ensure(no.citations.length === 0 && no.text.includes('find an answer in the assigned documentation'));
     result = 'Owner found Maple Observatory. Visitors received the Cedar Point code and citation, and no answer or citation for Maple Observatory.';
   } catch (error) {

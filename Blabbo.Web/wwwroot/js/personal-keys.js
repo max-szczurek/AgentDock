@@ -67,12 +67,19 @@
   const publish = byId('run-publish');
   const done = byId('done-key');
   dialog.addEventListener('cancel', e => { if (done.disabled) e.preventDefault(); });
+  const tools = byId('run-tools');
   const knowledge = byId('run-knowledge');
   function busy(value, keepOpen = false) {
-    test.disabled = revoke.disabled = publish.disabled = value;
+    test.disabled = revoke.disabled = publish.disabled = tools.disabled = value;
     if (knowledge) knowledge.disabled = value;
     done.disabled = keepOpen;
   }
+  tools.onclick = async () => {
+    busy(true, true);
+    try {
+      await window.blabboCheckTools(field.value, message => { status.textContent = message; });
+    } finally { busy(false); }
+  };
   if (knowledge) knowledge.onclick = async () => {
     busy(true, true);
     try {
@@ -156,6 +163,7 @@
     finally {
       erase();
       field.hidden = byId('copy-key').hidden = test.hidden = revoke.hidden = true;
+      byId('tool-check').hidden = true;
       byId('publish-check').hidden = true;
       if (knowledge) byId('knowledge-check').hidden = true;
       dialog.querySelector('.password-heading').hidden = true;

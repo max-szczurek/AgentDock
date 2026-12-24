@@ -48,7 +48,11 @@ public sealed partial class ManagementWriteTests
         var services = builder.Services;
         services.AddScoped<BlabboDbContext>(_ => new FixtureDb(options));
         services.AddSingleton(TimeProvider.System);
-        services.AddSingleton<SlidingWindowLimiter>();
+        Blabbo.Core.ServiceCollectionExtensions.AddBlabboCore(services);
+        services.AddSingleton<Blabbo.Core.Security.IKeyWrapper, Blabbo.Core.Security.LocalKeyWrapper>();
+        services.AddSingleton<ProbeRunner>();
+        services.AddSingleton<Blabbo.Core.HttpTools.IHttpToolRunner>(sp => sp.GetRequiredService<ProbeRunner>());
+        services.AddSingleton<Blabbo.Core.Mcp.IMcpGateway, Discovery>();
         services.AddScoped<ManagementKeys>();
         services.AddScoped<ManagementAgents>();
         services.AddScoped<IAgentService, AgentService>();

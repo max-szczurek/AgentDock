@@ -171,7 +171,10 @@ public sealed partial class KnowledgePreviewTests
             StringAssert.Contains(await chat.Content.ReadAsStringAsync(), docUrl);
 
             var usage = await owner.Db.KnowledgeLibraries.AsNoTracking().Where(l => l.AccountId == owner.AccountId || l.AccountId == second.AccountId)
-                .ToDictionaryAsync(l => l.Id, l => l.RetrievalCount);
+                .Select(l => new { l.Id, Requests = owner.Db.KnowledgeLibraryUsage
+                    .Where(usage => usage.AccountId == l.AccountId && usage.LibraryId == l.Id)
+                    .Select(usage => (int?)usage.Requests).SingleOrDefault() ?? 0 })
+                .ToDictionaryAsync(l => l.Id, l => l.Requests);
             Console.WriteLine($"Live benchmark retrieval {retrievalChecks}/20, cited answers {validAnswers}/20, unsupported {unsupportedOkay}/5, elapsed {sw.Elapsed.TotalSeconds:F1}s");
             Console.WriteLine($"Usage model={measured.Model} calls={measured.Calls} input={measured.Input} output={measured.Output} cacheRead={measured.CacheRead} cacheWrite={measured.CacheWrite} retrieves={usage[document.Id]}");
             Assert.AreEqual(0, usage[draftOnly.Id]);

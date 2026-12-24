@@ -11,6 +11,7 @@ public class BlabboDbContext(DbContextOptions<BlabboDbContext> options)
     public DbSet<AccountLink> AccountLinks => Set<AccountLink>();
     public DbSet<Account> Accounts => Set<Account>();
     public DbSet<KnowledgeLibrary> KnowledgeLibraries => Set<KnowledgeLibrary>();
+    public DbSet<KnowledgeLibraryUsage> KnowledgeLibraryUsage => Set<KnowledgeLibraryUsage>();
     public DbSet<KnowledgeSource> KnowledgeSources => Set<KnowledgeSource>();
     public DbSet<AgentKnowledgeLibrary> AgentKnowledgeLibraries => Set<AgentKnowledgeLibrary>();
     public DbSet<Agent> Agents => Set<Agent>();
@@ -98,6 +99,13 @@ public class BlabboDbContext(DbContextOptions<BlabboDbContext> options)
             e.Property(x => x.State).HasMaxLength(16).IsUnicode(false);
             e.Property(x => x.KnowledgeBaseId).HasMaxLength(10).IsUnicode(false);
             e.Property(x => x.UsageDayUtc).HasColumnType("date");
+        });
+        builder.Entity<KnowledgeLibraryUsage>(e =>
+        {
+            e.ToTable("KnowledgeLibraryUsage");
+            e.HasKey(x => new { x.AccountId, x.LibraryId });
+            e.Property(x => x.DayUtc).HasColumnType("date");
+            e.HasOne<KnowledgeLibrary>().WithMany().HasForeignKey(x => new { x.AccountId, Id = x.LibraryId }).OnDelete(DeleteBehavior.Cascade);
         });
         builder.Entity<KnowledgeSource>(e =>
         {

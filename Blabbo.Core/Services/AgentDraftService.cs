@@ -110,21 +110,16 @@ public sealed class AgentDraftService(BlabboDbContext db, IAgentService agents, 
         var working = draft ?? root;
         if (!Current(working, revision)) return Stale();
 
-        if (await db.AgentKnowledgeLibraries.AnyAsync(a => a.AccountId == accountId && a.AgentId == working.Id
-            && a.VisitorGrantId != null && db.KnowledgeLibraries.Any(l => l.AccountId == accountId
-                && l.Id == a.LibraryId && l.SourceSetVersion != a.VisitorSourceSetVersion), ct))
-            return AgentResult.Fail("A library's sources changed. Review and save visitor approval before publishing.");
-
         var approvals = await db.AgentKnowledgeLibraries.AsNoTracking()
             .Where(a => a.AccountId == accountId && a.AgentId == working.Id && a.VisitorGrantId != null).ToListAsync(ct);
         foreach (var approval in approvals)
         {
             var library = await db.KnowledgeLibraries.AsNoTracking().Include(l => l.Sources)
                 .SingleOrDefaultAsync(l => l.AccountId == accountId && l.Id == approval.LibraryId, ct);
-            var sourceIds = KnowledgeSourceApproval.ReadIds(approval.VisitorSourcesJson);
-            if (library is null || library.State != "Ready" || library.KnowledgeBaseId is null || sourceIds.Length == 0
-                || sourceIds.Any(id => !library.Sources.Any(s => s.Id == id && s.VisitorEligible
-                    && s.DataSourceId != null && (s.DocumentState is null or "Stored"))))
+            var grants = KnowledgeSourceGrant.Read(approval.VisitorSourceGrantsJson);
+            if (library is null || grants.Length == 0 || grants.Any(grant => !library.Sources.Any(s => s.VisitorEligible && grant.Covers(s))))
+                return AgentResult.Fail("A library's sources changed. Review and save visitor approval before publishing.");
+            if (KnowledgeVisitorAccess.ReadSources(library, approval.VisitorSourceGrantsJson).Count != grants.Length)
                 return AgentResult.Fail("Sync the sources approved for visitors before publishing.");
         }
 
@@ -152,7 +147,7 @@ public sealed class AgentDraftService(BlabboDbContext db, IAgentService agents, 
 
         root.HasPublished = true;
         root.KnowledgeEverPublished |= await db.AgentKnowledgeLibraries.AnyAsync(a =>
-            a.AccountId == accountId && a.AgentId == root.Id && a.VisitorGrantId != null, ct);
+            a.AccountId == accountId && a.AgentId == root.Id && a.VisitorSourceGrantsJson != null, ct);
         if (draft != null)
         {
             await ClearAssignmentsAsync(draft.Id, ct);
@@ -261,7 +256,7 @@ public sealed class AgentDraftService(BlabboDbContext db, IAgentService agents, 
         {
             AccountId = destination.AccountId, AgentId = destination.Id, LibraryId = a.LibraryId,
             VisitorGrantId = a.VisitorGrantId, VisitorSourceSetVersion = a.VisitorSourceSetVersion,
-            VisitorSourcesJson = a.VisitorSourcesJson
+            VisitorSourcesJson = a.VisitorSourcesJson, VisitorSourceGrantsJson = a.VisitorSourceGrantsJson
         }));
 
         var skills = await db.AgentSkills.AsNoTracking().Where(s => s.AgentId == source.Id).ToListAsync(ct);

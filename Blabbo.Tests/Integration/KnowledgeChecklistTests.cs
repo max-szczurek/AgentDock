@@ -83,7 +83,7 @@ public sealed class KnowledgeChecklistTests
             var editor = await owner.GetStringAsync(edit);
             StringAssert.Contains(editor, "Allow visitors to use Shared.md");
             Assert.IsFalse(editor.Contains("Allow visitors to use Private.md"));
-            await SaveKnowledge(new KnowledgeSourceApproval(approved.Id, library.SourceSetVersion));
+            await SaveKnowledge(new KnowledgeSourceApproval(approved.Id, approved.ApprovalVersion));
             await CheckStep("Review and publish the draft");
             await WebHelpers.PublishAgentDraftAsync(owner, agentId);
             await CheckStep("Enable the agent from its dashboard card");
@@ -99,6 +99,7 @@ public sealed class KnowledgeChecklistTests
             Assert.AreEqual(HttpStatusCode.NotFound, (await visitor.GetAsync($"https://other.example.com{publicTest}")).StatusCode);
 
             library.SourceSetVersion++;
+            approved.ApprovalVersion++;
             await account.Db.SaveChangesAsync();
             await CheckStep("Review changed sources and save approvals to draft");
         }

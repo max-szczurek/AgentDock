@@ -185,7 +185,7 @@ public sealed partial class AgentService(BlabboDbContext db, TimeProvider time) 
 
     public async Task<bool> DeleteAsync(Guid accountId, Guid agentId, CancellationToken ct = default)
     {
-        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await using var transaction = db.Database.CurrentTransaction == null ? await db.Database.BeginTransactionAsync(ct) : null;
         var now = time.GetUtcNow().UtcDateTime;
         var deleted = await db.Agents.Where(a => a.Id == agentId && a.AccountId == accountId
                 && a.DeletedUtc == null && a.DraftOfId == null)
@@ -201,7 +201,7 @@ public sealed partial class AgentService(BlabboDbContext db, TimeProvider time) 
         await db.VisitorSessions.Where(s => s.AccountId == accountId && s.RevokedUtc == null
                 && (s.AgentId == agentId || db.Agents.Any(a => a.Id == s.AgentId && a.DraftOfId == agentId)))
             .ExecuteUpdateAsync(update => update.SetProperty(s => s.RevokedUtc, now), ct);
-        await transaction.CommitAsync(ct);
+        if (transaction != null) await transaction.CommitAsync(ct);
         return true;
     }
 

@@ -156,7 +156,7 @@ public sealed class ManagementTests
         Assert.IsTrue(list.Contains(own.Id.ToString()) && !list.Contains(other.Id.ToString()) && !list.Contains(draft.Id.ToString()));
         var detail = await api.GetStringAsync($"/api/v1/agents/{own.Id}");
         Assert.IsTrue(detail.Contains("draft") && !detail.Contains("private-a"));
-        Assert.AreEqual("[\"appearance\"]", await api.GetStringAsync($"/api/v1/agents/{own.Id}/changes"));
+        Assert.AreEqual("[\"systemPrompt\",\"appearance\"]", await api.GetStringAsync($"/api/v1/agents/{own.Id}/changes"));
         foreach (var id in new[] { other.Id, draft.Id, Guid.NewGuid() })
         {
             Assert.AreEqual(HttpStatusCode.NotFound, (await api.GetAsync($"/api/v1/agents/{id}")).StatusCode);

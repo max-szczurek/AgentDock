@@ -59,6 +59,8 @@ public sealed class ManagementKeys(BlabboDbContext db, TimeProvider clock)
         return true;
     }
 
+    public Guid? AuthenticatedKey { get; private set; }
+
     public async Task<Guid?> AuthenticateAsync(string secret, CancellationToken ct)
     {
         if (secret.Length != Prefix.Length + 97 || !secret.StartsWith(Prefix, StringComparison.Ordinal)
@@ -72,6 +74,7 @@ public sealed class ManagementKeys(BlabboDbContext db, TimeProvider clock)
         key.LastUsedUtc = now;
         try { await db.SaveChangesAsync(ct); }
         catch (DbUpdateConcurrencyException) { return null; }
+        AuthenticatedKey = key.Id;
         return key.AccountId;
     }
 }

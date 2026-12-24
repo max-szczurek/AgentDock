@@ -64,15 +64,73 @@
   }
   const test = byId('check-key');
   const revoke = byId('undo-key');
+  const publish = byId('run-publish');
+  const done = byId('done-key');
+  dialog.addEventListener('cancel', e => { if (done.disabled) e.preventDefault(); });
+  publish.onclick = async () => {
+    publish.disabled = test.disabled = revoke.disabled = done.disabled = true;
+    const name = 'API verification ' + crypto.randomUUID().slice(0, 8);
+    let path, tag, step = 'create agent';
+    async function call(method, url, data, revision, expected) {
+      const headers = { Authorization: 'Bearer ' + field.value };
+      if (method !== 'GET') headers['Idempotency-Key'] = crypto.randomUUID();
+      if (revision) headers['If-Match'] = revision;
+      if (data) headers['Content-Type'] = 'application/json';
+      const opts = { method, headers, body: JSON.stringify(data), cache: 'no-store', credentials: 'omit', redirect: 'error' };
+      // The same request ID makes one transport retry safe even if the first response was lost.
+      const send = () => fetch(url, opts);
+      const response = await send().catch(send);
+      if (response.status !== expected) throw Error();
+      if (expected === 412 || expected === 204) return;
+      tag = response.headers.get('ETag');
+      return response.json();
+    }
+    try {
+      status.textContent = 'Creating a disabled test agent…';
+      const created = await call('POST', '/api/v1/agents', { name, appearance: { title: 'Original' } }, null, 201);
+      path = '/api/v1/agents/' + encodeURIComponent(created.id);
+      step = 'publish original';
+      await call('POST', path + '/publish', undefined, tag, 200);
+      const original = tag;
+      status.textContent = 'Checking that the draft stays private…';
+      step = 'save draft';
+      await call('PATCH', path + '/draft', { appearance: { title: 'Revised' } }, tag, 200);
+      step = 'verify draft isolation';
+      const draft = await call('GET', path, undefined, null, 200);
+      if (draft.enabled || draft.published.appearance.title !== 'Original' || draft.draft.appearance.title !== 'Revised') throw Error();
+      step = 'reject stale revision';
+      await call('POST', path + '/publish', undefined, original, 412);
+      status.textContent = 'Publishing and checking the saved title…';
+      step = 'publish draft';
+      await call('POST', path + '/publish', undefined, tag, 200);
+      step = 'verify publication';
+      const saved = await call('GET', path, undefined, null, 200);
+      if (saved.enabled || saved.draft || saved.published.appearance.title !== 'Revised') throw Error();
+      status.textContent = 'Draft stayed private. Stale publish rejected. Published title verified.';
+    } catch {
+      status.textContent = 'Test failed at “' + step + '”.';
+    } finally {
+      try {
+        if (path && tag) {
+          await call('DELETE', path, undefined, tag, 204);
+          const check = await fetch(path, { headers: { Authorization: 'Bearer ' + field.value },
+            credentials: 'omit', cache: 'no-store', redirect: 'error' });
+          if (check.status !== 404) throw Error();
+          status.textContent += ' Test agent removed.';
+        } else throw Error();
+      } catch { status.textContent += ' Check Agents for “' + name + '” and remove it if present.'; }
+      publish.disabled = test.disabled = revoke.disabled = done.disabled = false;
+    }
+  };
   test.onclick = async () => {
-    test.disabled = revoke.disabled = true;
+    publish.disabled = test.disabled = revoke.disabled = true;
     try { status.textContent = await check() === 204 ? 'Key accepted by the management API.' : 'Key check failed.'; }
     catch { status.textContent = 'Could not reach the management API.'; }
-    finally { test.disabled = revoke.disabled = false; }
+    finally { publish.disabled = test.disabled = revoke.disabled = false; }
   };
   revoke.onclick = async () => {
     if (!confirmRevoke()) return;
-    test.disabled = revoke.disabled = true;
+    publish.disabled = test.disabled = revoke.disabled = true;
     const body = new FormData(form);
     body.set('id', id);
     try {
@@ -86,6 +144,7 @@
     finally {
       erase();
       field.hidden = byId('copy-key').hidden = test.hidden = revoke.hidden = true;
+      byId('publish-check').hidden = true;
       dialog.querySelector('.password-heading').hidden = true;
     }
   };

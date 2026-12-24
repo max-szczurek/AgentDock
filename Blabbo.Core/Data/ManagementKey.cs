@@ -26,6 +26,9 @@ public sealed class ManagementEvent
     public required Guid AccountId { get; init; }
     [MaxLength(450)] public required string ActorId { get; init; }
     [MaxLength(64)] public required string Operation { get; init; }
+    public Guid? RequestId { get; init; }
+    [Column(TypeName = "binary(32)")] public byte[]? RequestHash { get; init; }
+    [Column(TypeName = "varchar(100)")] public string? ResultTag { get; init; }
     public required Guid ResourceId { get; init; }
     public DateTime CreatedUtc { get; init; }
 }

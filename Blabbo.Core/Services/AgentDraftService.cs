@@ -19,13 +19,13 @@ public sealed class AgentDraftService(BlabboDbContext db, IAgentService agents, 
 
     public async Task<AgentResult> CreateAsync(Guid accountId, AgentInput input, CancellationToken ct)
     {
-        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await using var transaction = await BeginAsync(IsolationLevel.ReadCommitted, ct);
         input.Enabled = false;
         var result = await agents.CreateAsync(accountId, input, ct);
         if (!result.Success) return result;
         result.Agent!.HasPublished = false;
         await db.SaveChangesAsync(ct);
-        await transaction.CommitAsync(ct);
+        if (transaction != null) await transaction.CommitAsync(ct);
         return result;
     }
 
@@ -59,7 +59,7 @@ public sealed class AgentDraftService(BlabboDbContext db, IAgentService agents, 
         }
         if (!result.Success)
         {
-            await transaction.RollbackAsync(ct);
+            if (transaction != null) await transaction.RollbackAsync(ct);
             db.ChangeTracker.Clear();
             return result;
         }
@@ -72,7 +72,7 @@ public sealed class AgentDraftService(BlabboDbContext db, IAgentService agents, 
             });
             await db.SaveChangesAsync(ct);
         }
-        await transaction.CommitAsync(ct);
+        if (transaction != null) await transaction.CommitAsync(ct);
         return result with { Agent = root, AppearanceChange = previous == input.Appearance
             ? null : new AppearanceDiff(previous, input.Appearance) };
     }
@@ -96,14 +96,14 @@ public sealed class AgentDraftService(BlabboDbContext db, IAgentService agents, 
         var errors = await save(working.Id);
         if (errors.Count > 0)
         {
-            await transaction.RollbackAsync(ct);
+            if (transaction != null) await transaction.RollbackAsync(ct);
             db.ChangeTracker.Clear();
             return errors;
         }
         working.UpdatedUtc = time.GetUtcNow().UtcDateTime;
         db.Entry(working).Property(a => a.UpdatedUtc).IsModified = true;
         await db.SaveChangesAsync(ct);
-        await transaction.CommitAsync(ct);
+        if (transaction != null) await transaction.CommitAsync(ct);
         return [];
     }
 
@@ -151,7 +151,7 @@ public sealed class AgentDraftService(BlabboDbContext db, IAgentService agents, 
         var result = await agents.UpdateAsync(accountId, root.Id, input, ct);
         if (!result.Success)
         {
-            await transaction.RollbackAsync(ct);
+            if (transaction != null) await transaction.RollbackAsync(ct);
             db.ChangeTracker.Clear();
             return result;
         }
@@ -171,7 +171,7 @@ public sealed class AgentDraftService(BlabboDbContext db, IAgentService agents, 
                 || draft != null && s.AgentId == working.Id))
             .ExecuteUpdateAsync(u => u.SetProperty(s => s.RevokedUtc, now), ct);
         await db.SaveChangesAsync(ct);
-        await transaction.CommitAsync(ct);
+        if (transaction != null) await transaction.CommitAsync(ct);
         return result;
     }
 
@@ -191,15 +191,18 @@ public sealed class AgentDraftService(BlabboDbContext db, IAgentService agents, 
             await db.VisitorSessions.Where(s => s.AccountId == accountId && s.AgentId == draft.Id && s.RevokedUtc == null)
                 .ExecuteUpdateAsync(u => u.SetProperty(s => s.RevokedUtc, now), ct);
             await db.SaveChangesAsync(ct);
-            await transaction.CommitAsync(ct);
+            if (transaction != null) await transaction.CommitAsync(ct);
             return new AgentResult(true, [], root);
         }, ct);
 
-    private Task<IDbContextTransaction> BeginAsync(IsolationLevel isolation, CancellationToken ct) =>
-        db.Database.BeginTransactionAsync(isolation, ct);
+    // Management writes own a serializable transaction spanning the precondition,
+    // draft operation, activity record and retry receipt. Only the owner may commit or retry.
+    private async Task<IDbContextTransaction?> BeginAsync(IsolationLevel isolation, CancellationToken ct) =>
+        db.Database.CurrentTransaction == null ? await db.Database.BeginTransactionAsync(isolation, ct) : null;
 
     private async Task<T> RetryDeadlockAsync<T>(Func<Task<T>> operation, CancellationToken ct)
     {
+        if (db.Database.CurrentTransaction != null) return await operation();
         for (var attempt = 0; ; attempt++)
         {
             try
@@ -217,7 +220,9 @@ public sealed class AgentDraftService(BlabboDbContext db, IAgentService agents, 
     }
 
     private Task<Agent?> LockRootAsync(Guid accountId, Guid id, CancellationToken ct) =>
-        db.Agents.FromSqlInterpolated($"SELECT * FROM dbo.Agent WITH (UPDLOCK, ROWLOCK) WHERE Id = {id} AND AccountId = {accountId} AND DraftOfId IS NULL AND DeletedUtc IS NULL")
+        (db.Database.IsSqlServer()
+            ? db.Agents.FromSqlInterpolated($"SELECT * FROM dbo.Agent WITH (UPDLOCK, ROWLOCK) WHERE Id = {id} AND AccountId = {accountId} AND DraftOfId IS NULL AND DeletedUtc IS NULL")
+            : db.Agents.Where(a => a.Id == id && a.AccountId == accountId && a.DraftOfId == null && a.DeletedUtc == null))
             .Include(a => a.Origins).SingleOrDefaultAsync(ct);
 
     private static bool Current(Agent agent, byte[]? revision) =>

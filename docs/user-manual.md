@@ -52,11 +52,17 @@ Blabbo lets you configure a Claude agent, test a private draft, and publish it a
 Use [Settings → Personal API keys](https://blabbo.dev/Settings/ApiKeys) for server-side automation of your Blabbo account. Blabbo Help works without a personal key. Anthropic keys pay for model calls. Hosted integration keys connect a backend to a specific hosted integration. Keep all three kinds of credentials separate.
 
 1. Sign in again if prompted. Key creation requires a sign-in within the last ten minutes.
-2. Enter a descriptive name for the application. Choose an expiration of 7, 30, 90 or 365 days, or no expiration. The default is 30 days. Every key has full access to all management operations, including future write and delete operations. There are no restricted scopes.
+2. Enter a descriptive name for the application. Choose an expiration of 7, 30, 90 or 365 days, or no expiration. The default is 30 days. Every key has full access to all management operations, including publishing and deleting agents. There are no restricted scopes.
 3. Choose **Create API key**. In the one-time dialog use **Show key** or **Copy key**, save it in a secret manager, and use **Test key** to check authentication. **Done**, Escape, reloading or leaving the page permanently dismisses the secret. The list shows only the last six characters, status and UTC timestamps.
 4. If you lose a key, create its replacement, update your server, test it and choose **Revoke** beside the old key. Revoke a suspected leak immediately. Revocation stops subsequent requests using that key. It leaves other keys active.
 
-Send the key only through an HTTPS Authorization header using the Bearer scheme. Never put it in a URL, chat, browser application, widget, screenshot or repository. The first management operations are read-only. GET /api/v1/auth/check returns 204 for a valid key and 401 for a rejected key. GET /api/v1/agents lists your agents. Append /{id} for selected settings and /{id}/changes for differences in those settings. See the [management reference](https://github.com/max-szczurek/blabbo/blob/main/docs/management.md) for examples and coverage.
+Send the key only through an HTTPS Authorization header using the Bearer scheme. Never put it in a URL, chat, browser application, widget, screenshot or repository. Personal keys can create, edit, publish, duplicate, enable, disable and delete agents. GET /api/v1/auth/check returns 204 for a valid key and 401 for a rejected key. GET /api/v1/agents lists your agents. Append /{id} for selected settings and /{id}/changes for differences in those settings. See the [management reference](https://github.com/max-szczurek/blabbo/blob/main/docs/management.md) for examples and coverage.
+
+### Update and publish an agent through the API
+
+Read GET /api/v1/agents/{id} and save its quoted ETag. Send PATCH /api/v1/agents/{id}/draft with just the settings you want to change. Include the ETag in If-Match and a new UUID in Idempotency-Key. Review the private draft and all pending assignments. Publish the entire draft with POST /api/v1/agents/{id}/publish using the saved draft’s ETag and another new UUID. Publishing preserves the current enabled or disabled state. On a 412 error, reload and resolve competing edits. After a lost response, retry the identical request with its original UUID. The [management reference](https://github.com/max-szczurek/blabbo/blob/main/docs/management.md) includes a complete example.
+
+For a practice run, choose **Test draft publishing → Run publish test** while creating a personal key. Keep the dialog open. Blabbo creates a temporary disabled agent, checks draft isolation, rejects a stale publish, publishes the reviewed title, then removes the test agent. If cleanup fails, the dialog identifies the agent to check in **Agents**.
 
 ## Set up your Anthropic key
 

@@ -2,7 +2,7 @@
 
 **Embed a Claude assistant in a website or run it behind your own application API.** Blabbo is a multi-tenant .NET 10 service that manages agent instructions, model access, tool execution, and streaming replies. Each agent runs on its owner's Anthropic account.
 
-[Run locally](docs/operations.md) · [Integrate your backend](docs/hosted-integrations.md) · [Explore the runtime](Blabbo.Core/Runtime) · [Read the tests](Blabbo.Tests)
+[User manual](docs/user-manual.md) · [Run locally](docs/operations.md) · [Integrate your backend](docs/hosted-integrations.md) · [Explore the runtime](Blabbo.Core/Runtime) · [Read the tests](Blabbo.Tests)
 
 ## How Blabbo answers a question about the current page
 

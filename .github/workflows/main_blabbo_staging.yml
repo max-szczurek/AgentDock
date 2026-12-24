@@ -7,6 +7,7 @@ on:
       - 'Blabbo.Web/**'
       - 'Blabbo.Core/**'
       - 'Blabbo.Tests/**'
+      - 'docs/user-manual.md'
       - '.github/workflows/main_blabbo_staging.yml'
   pull_request:
     branches: [main]
@@ -14,6 +15,7 @@ on:
       - 'Blabbo.Web/**'
       - 'Blabbo.Core/**'
       - 'Blabbo.Tests/**'
+      - 'docs/user-manual.md'
       - '.github/workflows/main_blabbo_staging.yml'
   workflow_dispatch:
 

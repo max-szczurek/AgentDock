@@ -1,0 +1,254 @@
+# Blabbo user manual
+
+Blabbo lets you configure a Claude agent, test a private draft, and publish it as a chat widget or serve it through your own application backend. The account that owns the agent supplies the Anthropic API key. This manual covers the workspace at [blabbo.dev](https://blabbo.dev/Welcome). Navigation labels may vary when a feature is unavailable on your account.
+
+## Contents
+
+- [Create and secure your account](#create-and-secure-your-account)
+- [Set up your Anthropic key](#set-up-your-anthropic-key)
+- [Create, preview and publish an agent](#create-preview-and-publish-an-agent)
+- [Configure models and web search](#configure-models-and-web-search)
+- [Write instructions and use skills](#write-instructions-and-use-skills)
+- [Build a knowledge library](#build-a-knowledge-library)
+- [Approve knowledge and publish it](#approve-knowledge-and-publish-it)
+- [Connect MCP servers and HTTP APIs](#connect-mcp-servers-and-http-apis)
+- [Build an HTTP tool](#build-an-http-tool)
+- [Choose tools for an embedded agent](#choose-tools-for-an-embedded-agent)
+- [Embed chat on a website](#embed-chat-on-a-website)
+- [Configure chat attachments](#configure-chat-attachments)
+- [Use a hosted integration](#use-a-hosted-integration)
+- [Inspect history and operate safely](#inspect-history-and-operate-safely)
+- [Troubleshoot common problems](#troubleshoot-common-problems)
+- [Glossary](#glossary)
+
+## Create and secure your account
+
+**Email and password.** Open **Sign in → Create an account**. Enter your email address and choose **Send verification email**. Open the email and follow its link. If prompted, enter and confirm your new password of at least 15 characters, then choose **Save password**. Return to **Sign in** and enter the verified email and password. A Gmail address can be used for email and password sign-in. Blabbo verifies mailbox ownership before activating password sign-in. The show/hide button beside a password field only changes how that field displays on your screen.
+
+**Continue with Google.** Pick the intended Google account. Blabbo can accept a verified Gmail address from Google directly. Depending on the address and account state, Blabbo may ask you to verify the mailbox by email. Google sign-in can work without setting a Blabbo password. Blabbo does not request Gmail, Drive or contacts access.
+
+**Use both methods with one account.** If you already have a Blabbo password and Google returns the same address, **Connect Google** may ask for your current Blabbo password before linking. Select **Confirm and connect** to complete the link. If you started with Google and want to add a password, sign in, open **Security → Add password**, and complete the requested Google verification and password setup. Check **Security** for **Google** and **Password** status. Linking proves control of the existing account. Typing the same email address by itself does not grant access or combine workspaces. If you signed in with a different Google account, sign out and select the original account. Treat plus aliases and other email spellings as distinct sign-in addresses.
+
+**Recover a password.** Choose **Forgot password?** from **Sign in** or **Reset password** in **Security**. Enter your existing email address and select **Send instructions**. The page deliberately gives a generic response. Follow the newest link from your inbox, set a new password, then sign in. If your account uses Google only, continue with Google and use **Add password** if you want a second sign-in method. For an expired or already used link, start again. Check spelling, spam and inbox filters before requesting repeated messages. Sign out when leaving a shared computer. Keep passwords, recovery URLs and API keys out of chats and public issues.
+
+## Set up your Anthropic key
+
+Open **Settings → Anthropic API key**. Paste a working Anthropic API key and choose **Verify and save**. The key is used to discover the models available to your Anthropic account and to run your agents. Store it in the key field and keep it out of system prompts, knowledge, skills, embed code and frontend JavaScript. A Claude chat subscription and an Anthropic API key are separate. Check your Anthropic API account for quota, billing and permission issues.
+
+The **Models** section shows available models and their capabilities. Select **Refresh models** after changing access or when an available model is missing. If verification fails, resolve the provider error before publishing. When rotating, verify the new key in **Settings** and run Preview and a live test before revoking the old key. **Remove key** disconnects the account credential and can interrupt every agent owned by the account. Specify spending controls in Anthropic and turn limits in each agent. A valid key is also shown as a prerequisite on the agent's **Embed** page.
+
+## Create, preview and publish an agent
+
+1. Open **Agents → New agent**. Set **Name** (up to 200 characters) and an optional **Description** (up to 1,000 characters). Use the name and description to identify the agent in your workspace. Configure the visible chat title separately in **Appearance**.
+2. Enter a **System prompt** in **Instructions**, pick a **Default model family** and choose **Save draft**. For a first test, use a narrow task and include instructions for unclear or unsupported requests.
+3. Open **Show preview** in the editor or **Preview** on the dashboard. Test the saved draft, then use **New chat** to test from a clean conversation. Preview is private. It can include unapproved knowledge, so use a signed-out browser to test what visitors can actually use.
+4. Open **Review and publish → Publish draft**. Publishing applies the saved settings and assignments. Check **Live with changes** for pending work. Save your form edits before publishing. Tools, skills and knowledge have their own draft save buttons.
+5. From the dashboard's **More actions** menu, choose **Enable** if visitor access is disabled. Publishing and enabling are separate controls. For a widget, use **Embed** to copy its script and confirm the allowed origins and API key checklist.
+
+**Draft** indicates a private working version. **Live** indicates enabled published settings. **Live with changes** means visitors still use the published settings while you edit a draft. **Disabled** pauses visitor access. If you have a published revision and want to abandon a draft, use **Discard private changes → Discard draft**. If the editor reports a concurrent edit, reload, compare the saved values and reapply your changes. Preview uses saved changes in the Blabbo workspace. Close other editor tabs when reconciling changes.
+
+Use **Cards** or **List** to browse the dashboard. **Duplicate** makes an independent agent for testing or a new deployment. Review its shared assignments, approvals, model, credentials and origins before publishing it. Visitor knowledge approvals are per agent and must be granted separately. **Disable** pauses access without deleting your configuration. **Delete** is permanent, so confirm the selected agent and check its widget, hosted callers and history before deleting.
+
+## Configure models and web search
+
+Open **Agents → Edit → Model**. **Default model family** defaults to Sonnet. Haiku typically favors lower latency, Sonnet balances speed and capability, and Opus targets more demanding work. Blabbo selects available models from the account's catalog. In that family Blabbo prefers an active model and can use a deprecated model that is still available. The normal resolver can fall back across families when the preferred one is unavailable.
+
+| Model options control | How to use it |
+| --- | --- |
+| **Pin to a specific model id (optional)** | Enter the exact provider model ID when you need a specific version. Leave blank to follow the available family. A missing or retired pin falls back to family resolution. |
+| **Let visitors choose a model** | Off by default. Turn it on to show the widget picker. Under **Allowed families** choose which options visitors may request. Hiding the picker still allows the normal server fallback. |
+| **Max output tokens** | Default 4,096. The editor accepts 256–128,000 and the current model's supported maximum also applies. Knowledge answers have a tighter runtime cap. Lower this for short, bounded answers. |
+
+Save the draft, test and publish after changing model settings. If a visitor reports a different model, check the published selector, default, pin and catalog availability. Check provider usage and model capability before setting a higher-cost default.
+
+Open **Advanced settings → Web search** for public web lookup. **Let the assistant search the web and cite sources** is off by default. Use **Max searches per reply** to set 1–20 searches (default 5). Under **Sites** choose **Any site**, **Only these domains**, or **Any site except these domains**. List domains such as `docs.example.com` one per line without a path. Use **Test web search with my key** to check access, then test a real question in Preview. Anthropic bills web search as well as model usage. A model without reported web search capability skips this feature. Indexed Knowledge is configured separately and answers from selected library passages.
+
+## Write instructions and use skills
+
+The **System prompt** sets the agent's purpose, tone and task boundaries. It accepts up to 20,000 characters. Write instructions for what to do when information is missing. For example, “Give numbered setup steps with the exact screen labels. Ask which integration they use if the answer depends on it.” Put frequently reused instructions in **Skills** and reference material in **Knowledge**. Tool definitions belong in **Connections**, **HTTP Tools** or a hosted integration.
+
+Open **Skills → Upload** to add UTF-8 Markdown instruction files (up to 64 KiB each and 100 files per account). Use a descriptive name, write a compact set of rules and review the content as part of your agent prompt. In **Edit → Skills (instruction files)**, choose the files, review order and the character count, and select **Save skills to draft**. A single agent can assign up to 20 skill files. Skill text is limited to 120,000 characters, and the combined limit for system prompt and skills is 150,000 characters. Test and publish the assignment.
+
+Skills are shared workspace resources. Editing a shared file can change agents that already reference it. Read the impact notice, review affected agents, and use a separate file when you need a change confined to one agent. Check those references before deleting a skill. Keep confidential information and third-party instructions out of skills used by a public agent.
+
+## Build a knowledge library
+
+**Knowledge** is available to accounts in the knowledge pilot. If the navigation item is missing, first check the signed-in account. Ask the operator about availability. Agent configuration and chat work without the pilot. The pilot allows up to three libraries per account and five sources per library, subject to deployment capacity. A library can serve multiple agents within the owning workspace. Keep sources with different audiences in separate libraries when practical. A source starts as **Preview only**.
+
+| Source | Setup | Limits and behavior |
+| --- | --- | --- |
+| Website | **Create a library from a website** or **Add website**. Supply a public HTTPS documentation URL and confirm permission to index it. | **This page only** indexes the seed. **This page and its section** allows pages in the seed section. **Whole site on this host** starts at the home page. Section and whole-site scopes follow up to two levels and eight links per page. Robots rules and host/path checks apply. Some deployments restrict approved hosts. |
+| Upload | Choose **Create an empty library**, or open an existing library and choose **Upload document**. Use an appropriate, descriptive filename. | Up to 10 MB. UTF-8 `.md` and `.txt` are supported. PDF, Word `.docx` and HTML require the configured scanner to report a clean file. The document store must be enabled. Upload queues indexing automatically. |
+| Public document link | Open a library and choose **Import document**. Enter a direct public HTTPS URL to a supported file. | Up to 10 MB. Anonymous Azure Blob URLs can work. Blabbo rejects query strings, embedded credentials, redirects and private hosts. A signed access URL is unsuitable. Use **Refresh document link** to download a newer copy, then sync. |
+| Pasted text | Open a library, give the source a recognizable title and choose **Save text**. | Up to 100,000 characters. Use **Replace text → Save replacement** to update it, then sync. Keep headings and use standalone descriptions to help retrieval. |
+
+For sources that do not index automatically, select **Sync sources** or the relevant source refresh control. **Awaiting first sync** means the source has no completed initial ingestion. For a direct upload the background worker queues the sync and tracks it. For manually synced sources start indexing if it is awaiting first sync and no job is running. **Syncing** indicates ingestion in progress. **Ready** means indexing succeeded and the source can be tested. It does not grant visitor access. The Knowledge page refreshes progress automatically. **Check source progress** or **Check progress** is also available where applicable. If a job failed or stopped, check the reason, fix input problems, and use **Retry source** or **Retry sync**. A manual sync attempt for the same source has a five-minute cooldown.
+
+Use **Find passages** on the library to test retrieval as an assigned agent. Ask about a specific heading, a distinctive term and a task expressed in everyday words. If the answer would need instructions scattered across several sections, write a short end-to-end procedure in the document. Clean up irrelevant pages and use narrower crawl scope when appropriate. Blabbo also applies search limits, including a daily per-library limit and a deployment-wide limit. A limit or provider outage can temporarily make answers unavailable even when the library is Ready.
+
+**New document version.** Open the source, choose **Upload replacement**, wait for **Ready**, then approve that version in each agent draft and publish. The old version's visitor approval is withdrawn when the upload is accepted. Other approved sources in the same library stay available during indexing, including a failed replacement and retry. After the replacement becomes Ready it remains private to Preview until the appropriate approval is published.
+
+**Other source edits.** Adding or removing a source, replacing pasted text, refreshing a public document link, and changing source visibility can withdraw the library's approvals. Review all sources and republish after these operations. Full-library ingestion and deletion can pause the library's retrieval. For a website use **Refresh source** to index recently updated pages. To permanently remove a document, use **Remove document** and complete any remaining index sync. **Delete library** removes the whole library and its assignments. Wait until the library disappears before treating deletion as complete. Material already delivered to a visitor or stored in a host can still exist elsewhere.
+
+## Approve knowledge and publish it
+
+1. In **Knowledge**, add the source, confirm that it is **Ready**, and select **Allow selection for visitors** for sources you intend to share. This makes them eligible and is separate from an agent's approval.
+2. Open **Agents → Edit → Knowledge**. Select the library. Check **Allow visitors to use** for each eligible source you intend this agent to cite. Use **Save knowledge to draft**. The **Assigned agents** controls in the library can also assign or detach a library in the draft.
+3. Choose **Require an assigned source for answers** for a documentation-only agent. If there is no evidence or retrieval is unavailable, it can return a fallback instead of answering from general model knowledge. Test both a known question and one the manual cannot support. Knowledge lookup uses the current question, so give the subject explicitly when a short follow-up gets weak results.
+4. Use **Show preview** to check answers and expand **Knowledge sources**. Uploaded and pasted text citations display a source title and excerpt without a private storage link. Website and public document link citations can link to the original public URL.
+5. Review the **Knowledge publishing checklist** and the **Visitor access for this agent** status. **Indexing** means the source has work in progress, **Needs approval** calls for a current grant, **Ready to publish** indicates a saved grant awaiting publication, and **Live** indicates a currently published grant. Select **Publish draft**, enable the agent if needed, and test from a fresh signed-out browser.
+
+| State | Owner Preview | Published widget and hosted visitors |
+| --- | --- | --- |
+| Assigned and Ready, Preview only | Can retrieve | Excluded |
+| Eligible, approved in a saved draft | Can retrieve | New approval waits for publication |
+| Current version approved and published | Can retrieve | Can retrieve if the agent and source are available |
+| Previously approved upload replaced | Can test the new file when Ready | Replaced file unavailable until newly approved and published. Unchanged approved files stay available. |
+| Unassigned or deleted | Excluded from the affected assignment | Excluded once withdrawal is effective |
+
+To stop one agent from citing the source, uncheck its approval and publish. To stop visitor use across agents, choose **Make preview only** on the source in **Knowledge**. Only approve content you are comfortable sharing with anyone who can use the agent. Visitor grants are checked against the published agent and the specific source version. The visitor cannot expand access by supplying a different library identifier. Review updated grants for every agent sharing the library. Changes to eligibility or the active version can hide older answers in managed history. Previously displayed messages and copies stored by a host can still contain the old excerpts.
+
+## Connect MCP servers and HTTP APIs
+
+A **connection** stores an endpoint and its authentication. MCP (Model Context Protocol) lets a server advertise callable tools and their schemas. An HTTP API connection provides a base URL for tools you define in **HTTP Tools**. Creating either connection does not grant an agent permission to use it.
+
+1. Open **Connections → New connection** and choose **Kind**. Use **MCP server** for discovery or **HTTP API** for a tool builder. After creation, the kind is fixed. The GitHub read-only template is a shortcut for a supported MCP setup. Use credentials with the narrowest scope you need.
+2. Enter a recognizable **Name** and your public **MCP server URL** or **API base URL**. The endpoint must satisfy Blabbo's outbound destination rules. Use HTTPS. Private or self-referencing destinations are blocked. For HTTP tools use the shared root, such as `https://api.example.com`, and add the route in the tool builder.
+3. Choose **Authentication → None** or **Bearer token**. Paste the token in the write-only field. Leaving an existing token field blank keeps it. Put optional non-secret metadata in **Extra headers**, one `X-Name: value` per line. Choose **Timeout seconds** in the 5–60 range (default 30). Press **Save**.
+4. Use **Test** to verify the connection. For MCP use **Discover tools**, then inspect each tool's name, description, annotations and input schema. After the provider changes a schema, discover again and review any changed tool before reapproving it.
+5. Open the agent's **Tools** to allow widget tools or configure server-to-server access under **Hosted integrations**. Inspect the shared resource impact notice before editing credentials or deleting the connection. An endpoint or token change can affect more than one agent.
+
+## Build an HTTP tool
+
+1. Save an **HTTP API** connection. Open **HTTP Tools → New HTTP tool**.
+2. Set **Name**, the tool identifier (up to 64 letters, digits, underscores or hyphens). The agent sees `http__name`. Add **Display name** (up to 100 characters) and **Description** (up to 2,000 characters). Explain when and why to call the tool.
+3. Select **Connection** and **Method** (GET, POST, PUT, PATCH or DELETE). Use a relative **URL template**, for example `/v1/orders/{orderId}`. Add a required path parameter named `orderId`. The tool's destination comes from the connection.
+4. Under **Parameters**, set **Name**, **Where**, **Type**, **Required**, **Description** and optional **Allowed values**. The builder accepts string, integer, number and boolean inputs. Path parameters are always required. Use query parameters for search filters. For a JSON body field, set its **Body path**, such as `customer.name`. Use **Static query** for fixed non-secret `name=value` pairs. Explain allowed input values where they affect the result.
+5. Under **Response fields to keep**, list only fields the model needs, such as `items[*].sku`, one path per line. Blank keeps the response. **Include the HTTP status in the result** can help the agent interpret backend outcomes. Set **Timeout seconds** (1–60, default 20) and **Max response bytes** (1,024–1,048,576, default 262,144) to suit the endpoint.
+6. Choose **Save**. If the builder cannot express your input schema and execution configuration, use **Advanced JSON → Save advanced JSON** after saving the tool's identifying fields. Both editors update the same tool. Use **Test → Run** with representative JSON input. Testing calls the actual endpoint. Use a fixture or read-only method while testing.
+7. Assign the tool under the agent's **Tools**, save the draft, preview and publish. Consider the effect of editing or deleting a shared tool on already assigned agents.
+
+## Choose tools for an embedded agent
+
+Open **Agents → Edit → Tools**. For a discovered MCP connection, check **Use this connection** and **Enabled**, supply an **Alias**, and select **Allow** only for the desired tools. Aliases use up to 24 lowercase letters, digits or underscores. The exposed name is `alias__tool`. A tool marked **Changed since approved** needs review and another saved approval. A tool that is no longer present may need to be removed or replaced.
+
+For custom HTTP tools, find the **HTTP tools** table, select **Use** and **Enabled**, and verify the **Requires confirmation** column. For MCP, tools that change data or lack a read-only declaration require confirmation by default. For HTTP tools, methods other than GET require confirmation by default. Review the actual behavior before changing that policy. A visitor sees an approval card before a tool requiring confirmation runs. If the visitor denies the request the pending operation is skipped. Never make a public tool depend on the widget origin for authorization. Limit the upstream credential and exposed records.
+
+Choose **Save tools to draft**, test in **Preview** and publish. Check **Transcripts** when diagnosing a call. A public widget uses the configured connection identity. For personalized or sensitive data, use a hosted integration with trusted server authentication and per-request authorization. Widget tool permissions and hosted tool permissions are configured separately.
+
+## Embed chat on a website
+
+1. Open **Agents → Edit → Embed & security**. Add one exact source website origin per line, up to 20. For example `https://example.com`, `https://www.example.com` and `https://example.com:8443` are three different origins. Enter the scheme, hostname and nondefault port. Omit paths, wildcards, query strings and fragments. HTTPS is required for public websites. HTTP is allowed for localhost and loopback, for example `http://localhost:3000`.
+2. Configure **Appearance** and any attachments or limits. Save the draft, publish and enable the agent. Open **Embed** from the editor or dashboard. Use the checklist to confirm origin, key and status.
+3. Copy **Docked chat** and place the script before the closing `</body>` tag on the allowed page. This example uses a placeholder UUID. Copy the snippet from your agent for the real ID.
+
+   ```html
+   <script src="https://blabbo.dev/widget/v1/blabbo.js"
+           data-agent-id="00000000-0000-4000-8000-000000000001" async></script>
+   ```
+
+4. To make a dedicated chat page, use the **Full-screen chat** snippet, which adds `data-mode="fullscreen"`. The docked version starts with a button and creates a chat frame on open. Test from the actual configured host.
+5. Check with a fresh signed-out browser. If the launcher is missing, check agent status, script URL, agent ID and the host's Content Security Policy. The page must allow the loader script and requests to Blabbo, and allow the Blabbo iframe. If the frame is blocked, compare the scheme, host and port of the actual page with the published allowlist. A CMS preview can run on a different origin.
+
+| Appearance control | Default and use |
+| --- | --- |
+| **Title** | “Ask us”. Set the public chat label, 1–60 characters. |
+| **Primary color**, **Text on primary**, **Panel background** | Default `#4F46E5`, `#FFFFFF`, `#FFFFFF`. Use six-digit hex colors. Check contrast, links and focus visibility. |
+| **Icon** | Chat by default. Also Sparkle and Help. |
+| **Position** | Bottom right by default. Bottom left is available. Check for overlap with your site's controls. |
+| **Width** and **Height** | Default 380 × 600 pixels. Width accepts 320–520 and height 400–800. The widget adapts to smaller viewports. |
+| **Welcome message** and **Input placeholder** | “Hi! How can I help?” and “Type a message…” by default. Up to 500 and 100 characters, respectively. |
+
+| Embed limit | Default | Range |
+| --- | ---: | ---: |
+| Turns per visitor per hour | 30 | 1–120 |
+| Turns per IP per hour | 60 | 1–300 |
+| Turns per day | 500 | 1–5,000 |
+| Max message length | 4,000 characters | 100–8,000 characters |
+
+These limits bound visitor use. They do not guarantee how much your Anthropic account spends. A busy network can reach the per-IP limit across multiple visitors. Start conservatively and monitor real usage. Test mobile and desktop on the published page. Changes in the editor require saving and publishing before they affect visitors.
+
+**Developer session IDs.** By default the browser keeps a visitor session. **Allow `data-session-id` in the embed code** permits your site to supply an unpredictable GUID to reopen the same chat in another browser. Anyone with the same ID can reuse the conversation. Generate the value on your backend, keep it scoped to the authenticated user and conversation, and render it only on your own authenticated pages. Omit it for anonymous public pages. An agent UUID identifies the widget and can appear in HTML. Never put a provider key or hosted server key in the snippet. An origin allowlist controls embedding and cannot grant per-visitor data permissions.
+
+## Configure chat attachments
+
+**Chat attachments** let a visitor send a file for a conversation. Use **Knowledge** for durable reference material you want the agent to consult across conversations. The two features have different format lists, controls and retention.
+
+Open **Edit → Advanced settings → Chat attachments** and enable **Allow users to attach files**. Set **Allowed extensions**, **Maximum MiB per file**, **Maximum combined MiB per message**, **Maximum files per message** and **Retention in days**. Defaults are 10 MiB per file, 20 MiB combined, five files and 30 days, with attachments off. Allowed ranges are 1–10 MiB, 1–20 MiB, 1–5 files and 1–90 days. **Allow hosts to narrow the policy per page** is on by default and permits tighter limits, including disabling uploads for a turn where supported.
+
+| File | How chat uses it |
+| --- | --- |
+| PDF | Sends selected document content and can cite a page. |
+| JPEG, PNG, WebP, GIF | Supplies image content to the model. |
+| Markdown, plain text, Word DOCX | Reads extracted text. Use the newer `.docx` format. |
+| CSV, XLSX | Can select and aggregate rows and cite ranges. Excel formula results depend on saved cached values. |
+
+Save, preview and publish the policy. Blabbo-managed attachments require private storage and malware scanning. If a file fails, try a clean, supported file inside the agent and page limits and check storage availability. For hosted history, the host can own the files and scanning, or use managed file IDs where Blabbo stores history. Match file IDs to their conversation and scope. Uploaded file references can expire or be deleted. Replies may quote text after an original expires, so handle sensitive material according to your application's policy.
+
+## Use a hosted integration
+
+Use hosted chat when your application owns the UI or needs per-user and per-workspace access. Your backend authenticates the user, verifies the workspace and calls Blabbo. A browser should never receive a hosted server key. [Hosted integration API reference](hosted-integrations.md)
+
+1. Publish and enable the agent. Open **Hosted integrations → New hosted integration**.
+2. Enter **Name**, choose **Agent**, and select **Store chat history in → Host application** or **Blabbo**. Agent and history owner are fixed after creation. Create a new integration when either must change.
+3. Optionally choose an **MCP connection**. Select **MCP authentication → Use the connection’s authentication** or **Host supplies a bearer token each turn**. Set **MCP workspace argument** to the exact tool schema field for the workspace, such as `organization`. Blabbo binds that field to the trusted workspace ID and omits tools that don't declare it.
+4. Under **Allowed MCP tools**, list exact tool names, one per line. Read-only names are plain, for example `get_order`. An entry such as `write:receive_order` gives standing approval for a write. Hosted turns do not show the widget's approval card. If a user must confirm, enforce that in the host before allowing the write.
+5. Select **Enabled**, decide whether to **Accept page context**, and **Save integration**. On **Server keys**, enter a label and **Create key**, then copy the secret once into a backend secret store. To rotate, create a second key, update your host, test, then **Revoke** the old key.
+
+Send `Authorization: Bearer <integration key>`, `X-Blabbo-User: <user UUID>` and `X-Blabbo-Workspace: <workspace UUID>` on backend requests. For per-turn MCP authentication on a turn, send the raw token in `X-Blabbo-Mcp-Token`. Derive scope values from authenticated server state. Verify resource access in the host and the tool service. The integration key authenticates your backend.
+
+| History owner | Request pattern |
+| --- | --- |
+| **Host application** | `POST /api/hosted-integrations/v1/{integrationId}/turns` with oldest-first `messages` containing `role` and `text`, ending with the current user. Up to 40 entries and 32,000 text characters total. Emitted answer history belongs in your application. |
+| **Blabbo** | `POST /api/hosted-integrations/v1/{integrationId}/conversations`, then `POST /api/hosted-integrations/v1/{integrationId}/conversations/{conversationId}/turns` with `{"text":"What is outstanding?"}`. Use GET on the conversations collection or item to read scoped history. |
+
+Consume `text/event-stream`. Ignore keep-alive comment lines. Treat `status` as progress, append `delta`, associate `citation` events with the reply, finalize on `done` and surface `error`. A stream ending before either terminal event is incomplete. After an interrupted write, check the actual state before retrying. Canceling a response cannot undo a completed operation.
+
+**Restrict tools for a turn.** Send `allowedMcpTools` with exact MCP names to intersect the integration's tool allowlist with the needs of a particular request. Omitting it or passing null uses the integration defaults. An empty array disables MCP for that turn. Compute the list on the host server and preserve the intended restrictions on retries.
+
+**Page context and files.** With **Accept page context**, a host can provide a structured snapshot of the current screen. Treat it as additional context and authorize every lookup independently. Turns with page context or attachments restrict hosted MCP access to read-only tools. The API reference gives payload fields and multipart examples. For published knowledge, both history modes use current approved source versions. A hosted read-only lookup can collect supported live facts while the documentation answer uses supplied evidence.
+
+**Diagnose a hosted request.** Check the base URL, integration ID, enabled states, key and required UUID headers. A route for the other history mode returns 404. If a tool is missing, inspect discovery, exact names, the workspace field, per-turn allowlist, credentials and whether page context or files restrict writes. Test with at least two legitimate user and workspace scopes before production. A caller with a different scope must have its own authorized history.
+
+## Inspect history and operate safely
+
+Open **Agents → More actions → Transcripts**. Pick a conversation to see stored messages and **Tool executions** with the exposed tool name, status, time, duration and available input or result details. Preview conversations have a badge. Cross-check errors against the agent's published settings and tool service logs. Host-owned histories are retained by the host application. For managed history, access depends on the conversation scope. A fresh widget chat or clearing browser storage may open a new session without deleting prior server-side data.
+
+For rollout, first test the saved draft. Then publish and verify from a fresh signed-out visitor or a correctly scoped host backend. For an urgent pause, disable the agent, revoke a compromised key or switch sensitive material to **Preview only** as appropriate. Check shared impact before editing a connection, skill or HTTP tool. Keep private data, visitor messages and credentials out of public bug reports.
+
+Blabbo stores workspace settings and may retain conversations. It sends requests to Anthropic and configured providers as needed for the features you enable. The workspace owner should decide which materials and tools can be exposed, communicate chat handling to visitors, and minimize what tools return. The public policies explain operator access and account deletion requests. [Privacy policy](https://blabbo.dev/privacy) · [Terms](https://blabbo.dev/terms)
+
+## Troubleshoot common problems
+
+| Symptom | What to check |
+| --- | --- |
+| Password or verification email did not arrive | Verify the address and check spam. Use the newest link. A generic confirmation avoids revealing whether an account exists. If Google created the account and you need a password, start from **Security → Add password**. |
+| Preview works but website chat is missing | Confirm published revision, **Enable**, current key, exact allowed origin and script installation. Check the host browser console for script, request or iframe policy failures. |
+| Visitor sees old instructions | Save all relevant forms, review **Live with changes**, publish, and start a fresh chat when testing. |
+| Chat chooses an unexpected family | Check the saved and published default, pin, visitor selector and **Settings → Models**. A missing model can trigger fallback. |
+| The model never searches the web | Enable web search, use the test button, check model capability and domain settings, then publish. |
+| Document is stuck on Awaiting first sync | Direct uploads queue automatically. For a source requiring a manual start, select **Sync sources** or the source control. If progress shows failed, check the error and retry after cooldown. |
+| Ready document is missing from visitors' answers | Check **Allow selection for visitors**, library assignment, current per-source approval, **Save knowledge to draft**, **Publish draft** and whether the agent is enabled. Retest signed out. |
+| Previous version disappeared after replacement | Accepting a replacement revokes the old file's grant. Wait for the new file to become Ready, approve it and republish. Use **Find passages** if expected content is missing. |
+| Other files disappeared after changing a public link | Link refresh and some other edits can withdraw all grants in that library. Sync, review source status, approve the necessary versions and publish again. |
+| Citation displays a filename without a link | Uploads and pasted text have no public storage URL. Website and public link citations can point to the source. |
+| Agent says there is no matching documentation | Search for the same term with **Find passages**. Refine the question, confirm crawl scope and inspect the indexed version. Check pilot limits and provider availability if retrieval itself fails. |
+| Word upload is unavailable | Use `.docx` under the upload size limit and ensure it is clean. Knowledge indexing requires scanning for DOCX. Chat attachments additionally require an enabled attachment policy and their own storage/scanning configuration. |
+| Connection works but a tool is absent | **Discover tools**, allow the exact tool, review changed schemas, save and publish the correct permission scope. Hosted permissions live under the integration. |
+| Tool asks for confirmation | Widget tools can require an approval card. Inspect the proposed action and arguments. Check the tool configuration if confirmation is unexpected. |
+| Responses stop or return quota errors | Check the agent's per-session, per-IP and daily limits, message length, model access, provider quota and, for RAG, knowledge retrieval quota. Retry with a scoped test after the applicable limit resets. |
+| A hosted answer stops during a write | Check the external system and the attempt's status before retrying. Replaying a write can repeat the effect. |
+
+## Glossary
+
+- **Agent** is the saved assistant configuration.
+- **Draft** is the private revision you edit and use in Preview. **Published revision** governs visitor-facing behavior.
+- **Connection** defines an authorized endpoint. A **tool** is an operation the model can ask the runtime to call.
+- **Skill** is a reusable set of Markdown instructions. A **knowledge library** is a collection of indexed reference sources.
+- **Ingestion** indexes source material for retrieval. **RAG** uses retrieved passages to ground a generated answer.
+- **Visitor eligibility** permits a source to be selected for a grant. **Visitor approval** is an agent-specific grant for a source version which applies on publication.
+- **Origin** is the scheme, host and optional nondefault port of the page containing a widget.
+- **MCP** is Model Context Protocol. **Hosted integration** authenticates a backend that serves its own users and workspaces.
+- **Attachment** is a file provided for chat. **Citation** points to the evidence an answer uses.
+
+For self-hosting and deployment controls, see the operator guide. [Operations](operations.md)

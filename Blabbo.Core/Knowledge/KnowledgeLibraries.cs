@@ -91,7 +91,7 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
             throw new KnowledgeInputException("This website is already in the library.");
 
         library.Sources.Add(source);
-        library.SourceSetVersion++;
+        InvalidateVisitorApprovals(library);
         library.State = "New";
         library.Failure = null;
         try { await db.SaveChangesAsync(ct); }
@@ -141,13 +141,20 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
             ?? throw new KeyNotFoundException();
         if (source.VisitorEligible == visitorEligible) return;
         source.VisitorEligible = visitorEligible;
-        library.SourceSetVersion++;
+        InvalidateVisitorApprovals(library);
         try { await db.SaveChangesAsync(ct); }
         catch (DbUpdateConcurrencyException)
         {
             db.ChangeTracker.Clear();
             throw new KnowledgeInputException("The library changed. Reload it before continuing.");
         }
+    }
+
+    private static void InvalidateVisitorApprovals(KnowledgeLibrary library)
+    {
+        library.SourceSetVersion++;
+        library.ReplacementSourceId = null;
+        foreach (var source in library.Sources) source.ApprovalVersion++;
     }
 
     public Task AdvanceAsync(Guid accountId, Guid libraryId, bool synchronize, bool delete, CancellationToken ct,
@@ -178,6 +185,7 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
         if (delete) library.State = "Deleting";
         if (!delete && synchronize && library.State is "New" or "Ready" or "Failed")
         {
+            sourceId ??= library.ReplacementSourceId;
             var sources = library.Sources.Where(s => sourceId is null || s.Id == sourceId).ToArray();
             if (sourceId is not null && sources.Length == 0) throw new KeyNotFoundException();
             if (sources.Any(source => source.DocumentState == "Uploading"))
@@ -240,6 +248,7 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
 
     private static void BeginSync(KnowledgeLibrary library, Guid? sourceId, IEnumerable<KnowledgeSource> sources, DateTime now)
     {
+        if (sourceId != library.ReplacementSourceId) library.ReplacementSourceId = null;
         library.SyncRequestId = Guid.NewGuid();
         library.SyncSourceId = sourceId;
         foreach (var source in sources)
@@ -304,6 +313,7 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
         {
             library.LastSuccessfulSyncUtc = Now;
             library.State = "Ready";
+            library.ReplacementSourceId = null;
         }
         else library.State = "New";
     }
@@ -379,34 +389,42 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
     }
 
     internal async Task<IReadOnlyList<KnowledgeHit>> SearchRevisionAsync(
-        Guid accountId, Guid libraryId, Guid agentId, Guid revisionId, string? query, CancellationToken ct, Guid? visitorGrant = null)
+        Guid accountId, Guid libraryId, Guid agentId, Guid revisionId, string? query, CancellationToken ct, bool forVisitors = false)
     {
         RequirePilot(accountId);
         query = query?.Trim();
         if (query is not { Length: > 0 and <= 500 }) throw new KnowledgeInputException("Enter a question of up to 500 characters.");
 
-        var available = Owned(accountId).Where(x => x.Id == libraryId && x.State == "Ready" && x.KnowledgeBaseId != null
+        var assigned = Owned(accountId).Where(x => x.Id == libraryId
             && db.AgentKnowledgeLibraries.Any(a => a.AccountId == accountId && a.AgentId == revisionId && a.LibraryId == x.Id
-                && (visitorGrant == null || a.VisitorGrantId == visitorGrant && a.VisitorSourcesJson != null
-                    && a.VisitorSourceSetVersion == x.SourceSetVersion))
+                && (!forVisitors || a.VisitorSourceGrantsJson != null))
             && db.Agents.Any(a => a.AccountId == accountId && a.Id == revisionId && a.DeletedUtc == null
-                && (a.DraftOfId == agentId || (a.DraftOfId == null && a.Id == agentId))));
+                && (forVisitors ? a.DraftOfId == null && a.Id == agentId && a.HasPublished && a.Status == "Enabled"
+                    : a.DraftOfId == agentId || a.DraftOfId == null && a.Id == agentId)));
+        var available = forVisitors ? KnowledgeVisitorAccess.SearchableLibraries(assigned)
+            : assigned.Where(x => x.State == "Ready" && x.KnowledgeBaseId != null);
         var library = await available.AsNoTracking().Include(x => x.Sources).SingleOrDefaultAsync(ct) ?? throw new KeyNotFoundException();
-        if (visitorGrant is { } grant)
+        Dictionary<Guid, KnowledgeRead> reads = [];
+        if (forVisitors)
         {
             var json = await db.AgentKnowledgeLibraries.AsNoTracking()
-                .Where(a => a.AccountId == accountId && a.AgentId == revisionId && a.LibraryId == library.Id
-                    && a.VisitorGrantId == grant && a.VisitorSourceSetVersion == library.SourceSetVersion)
-                .Select(a => a.VisitorSourcesJson).SingleOrDefaultAsync(ct);
-            var approved = KnowledgeSourceApproval.ReadIds(json).ToHashSet();
-            library.Sources = library.Sources.Where(s => s.VisitorEligible && s.DataSourceId != null
-                && (s.DocumentState is null or "Stored") && approved.Contains(s.Id)).ToList();
-            if (library.Sources.Count == 0) throw new KeyNotFoundException();
+                .Where(a => a.AccountId == accountId && a.AgentId == revisionId && a.LibraryId == library.Id)
+                .Select(a => a.VisitorSourceGrantsJson).SingleOrDefaultAsync(ct);
+            reads = KnowledgeVisitorAccess.ReadSources(library, json);
+            if (reads.Count == 0) throw new KeyNotFoundException();
+            library.Sources = library.Sources.Where(source => reads.ContainsKey(source.Id)).ToList();
         }
 
         var day = Now.Date;
         await using (var transaction = await db.Database.BeginTransactionAsync(ct))
         {
+            // Keep the library alive for the reservation without changing its operation rowversion.
+            if (!await db.Database.SqlQuery<int>($"""
+                SELECT 1 AS Value FROM dbo.KnowledgeLibrary WITH (UPDLOCK, HOLDLOCK)
+                WHERE AccountId = {accountId} AND Id = {libraryId}
+                """).AnyAsync(ct) || !await available.AnyAsync(x => forVisitors || x.SyncRequestId == library.SyncRequestId, ct))
+                throw new KeyNotFoundException();
+
             // This ledger survives library removal, so creating new libraries cannot reset the deployment budget.
             var reserved = await db.Database.ExecuteSqlInterpolatedAsync($"""
                 UPDATE dbo.KnowledgeRetrievalDaily WITH (UPDLOCK, HOLDLOCK)
@@ -416,12 +434,17 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
                     INSERT dbo.KnowledgeRetrievalDaily (DayUtc, Requests) VALUES ({day}, 1);
                 """, ct);
             if (reserved != 1) throw new KnowledgeInputException("Knowledge search has reached the deployment's daily limit.");
-            var spent = await available.Where(x => x.SyncRequestId == library.SyncRequestId
-                    && (x.UsageDayUtc < day || x.UsageDayUtc == day && x.RetrievalCount < SearchesPerLibraryPerDay))
-                .ExecuteUpdateAsync(s => s
-                    .SetProperty(x => x.RetrievalCount, x => x.UsageDayUtc == day ? x.RetrievalCount + 1 : 1)
-                    .SetProperty(x => x.UsageDayUtc, day), ct);
-            if (spent == 0) throw new KnowledgeInputException("The library changed or reached its daily search limit.");
+            var spent = await db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE dbo.KnowledgeLibraryUsage WITH (UPDLOCK, HOLDLOCK)
+                    SET Requests = CASE WHEN DayUtc = {day} THEN Requests + 1 ELSE 1 END, DayUtc = {day}
+                    WHERE AccountId = {accountId} AND LibraryId = {libraryId}
+                        AND (DayUtc < {day} OR DayUtc = {day} AND Requests < {SearchesPerLibraryPerDay});
+                IF @@ROWCOUNT = 0 AND NOT EXISTS (
+                    SELECT 1 FROM dbo.KnowledgeLibraryUsage WITH (UPDLOCK, HOLDLOCK)
+                    WHERE AccountId = {accountId} AND LibraryId = {libraryId})
+                    INSERT dbo.KnowledgeLibraryUsage (AccountId, LibraryId, DayUtc, Requests) VALUES ({accountId}, {libraryId}, {day}, 1);
+                """, ct);
+            if (spent != 1) throw new KnowledgeInputException("The library reached its daily search limit.");
             await transaction.CommitAsync(ct);
         }
 
@@ -429,7 +452,7 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
         IReadOnlyList<KnowledgeHit> hits;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(20));
-        try { hits = await provider.SearchAsync(library, agentId, revisionId, query, timeout.Token, forVisitors: visitorGrant != null); }
+        try { hits = await provider.SearchAsync(library, agentId, revisionId, query, timeout.Token, forVisitors: forVisitors); }
         catch (AmazonServiceException ex)
         {
             log.LogWarning("Knowledge retrieval failed with AWS error {Code} and request {RequestId}", ex.ErrorCode, ex.RequestId);
@@ -449,12 +472,12 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
         {
             throw new KnowledgeInputException("Bedrock search timed out. Try again shortly.");
         }
-        if (!await available.AnyAsync(x => x.SyncRequestId == library.SyncRequestId, ct))
+        if (!await available.AnyAsync(x => forVisitors || x.SyncRequestId == library.SyncRequestId, ct))
             throw new KeyNotFoundException();
         var verified = new List<KnowledgeHit>();
         foreach (var hit in hits)
         {
-            var sources = visitorGrant is null ? library.Sources.AsEnumerable()
+            var sources = !forVisitors ? library.Sources.AsEnumerable()
                 : library.Sources.Where(s => s.Id == hit.SourceId);
             if (hit.DocumentId is { } id)
             {
@@ -463,11 +486,12 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
                     verified.Add(hit with
                     {
                         SourceUrl = KnowledgeWebsite.ParsePublicUrl(document.PublicDocumentUrl)?.AbsoluteUri ?? "",
-                        DocumentName = document.DocumentName
+                        DocumentName = document.DocumentName,
+                        Read = reads.GetValueOrDefault(document.Id)
                     });
             }
-            else if (sources.Any(source => KnowledgeWebsite.IsInScope(source, hit.SourceUrl)))
-                verified.Add(hit with { DocumentName = null });
+            else if (sources.FirstOrDefault(source => KnowledgeWebsite.IsInScope(source, hit.SourceUrl)) is { } website)
+                verified.Add(hit with { DocumentName = null, Read = reads.GetValueOrDefault(website.Id) });
         }
         log.LogInformation("Bedrock retrieval completed in {ElapsedMilliseconds} ms with {PassageCount} eligible passages.",
             Stopwatch.GetElapsedTime(started).TotalMilliseconds, verified.Count);

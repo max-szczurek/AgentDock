@@ -40,7 +40,10 @@ public sealed class KnowledgeOptions
 }
 
 public sealed record KnowledgeHit(string Text, string SourceUrl, Guid? DocumentId = null, string? DocumentName = null,
-    Guid? SourceId = null);
+    Guid? SourceId = null)
+{
+    internal KnowledgeRead? Read { get; init; }
+}
 public sealed record KnowledgeSync(string State, long Indexed, long Failed);
 
 public interface IKnowledgeProvider

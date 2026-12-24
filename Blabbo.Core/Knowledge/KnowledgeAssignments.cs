@@ -9,23 +9,16 @@ namespace Blabbo.Core.Knowledge;
 public sealed record KnowledgeSelection(IReadOnlyList<Guid> Libraries, bool Required,
     IReadOnlyList<KnowledgeSourceApproval>? VisitorSources = null, bool VisitorApprovalNeedsReview = false);
 
-public sealed record KnowledgeSourceApproval(Guid SourceId, int LibraryVersion)
+public sealed record KnowledgeSourceApproval(Guid SourceId, int SourceVersion)
 {
-    public string FormValue => $"{SourceId:N}:{LibraryVersion.ToString(CultureInfo.InvariantCulture)}";
+    public string FormValue => $"{SourceId:N}:source:{SourceVersion.ToString(CultureInfo.InvariantCulture)}";
 
     public static KnowledgeSourceApproval? Parse(string value)
     {
-        var fields = value.Split(':', 2);
-        return fields.Length == 2 && Guid.TryParseExact(fields[0], "N", out var id)
-            && int.TryParse(fields[1], NumberStyles.None, CultureInfo.InvariantCulture, out var version)
+        var fields = value.Split(':', 3);
+        return fields.Length == 3 && fields[1] == "source" && Guid.TryParseExact(fields[0], "N", out var id)
+            && int.TryParse(fields[2], NumberStyles.None, CultureInfo.InvariantCulture, out var version)
             ? new(id, version) : null;
-    }
-
-    internal static Guid[] ReadIds(string? json)
-    {
-        if (json is null) return [];
-        try { return JsonSerializer.Deserialize<Guid[]>(json) ?? []; }
-        catch (JsonException) { return []; }
     }
 }
 
@@ -39,20 +32,25 @@ public sealed class KnowledgeAssignments(BlabboDbContext db, AgentDraftService d
     public async Task<KnowledgeSelection> LoadAsync(Agent working, CancellationToken ct)
     {
         var links = await (from link in db.AgentKnowledgeLibraries.AsNoTracking()
-            join library in db.KnowledgeLibraries.AsNoTracking()
+            join library in db.KnowledgeLibraries.AsNoTracking().Include(l => l.Sources)
                 on new { link.AccountId, link.LibraryId } equals new { library.AccountId, LibraryId = library.Id }
             where link.AccountId == working.AccountId && link.AgentId == working.Id
-            select new
+            select new { link, library }).ToListAsync(ct);
+        var selected = new List<KnowledgeSourceApproval>();
+        var needsReview = false;
+        foreach (var entry in links)
+        {
+            var grants = KnowledgeSourceGrant.Read(entry.link.VisitorSourceGrantsJson);
+            foreach (var grant in grants)
             {
-                link.LibraryId, library.SourceSetVersion,
-                Approvals = link.VisitorGrantId != null && link.VisitorSourceSetVersion == library.SourceSetVersion
-                    ? link.VisitorSourcesJson : null,
-                NeedsReview = link.VisitorGrantId != null && link.VisitorSourceSetVersion != library.SourceSetVersion
-            }).ToListAsync(ct);
-        return new(links.Select(a => a.LibraryId).ToArray(), working.KnowledgeRequired,
-            links.SelectMany(a => KnowledgeSourceApproval.ReadIds(a.Approvals)
-                .Select(id => new KnowledgeSourceApproval(id, a.SourceSetVersion))).ToArray(),
-            links.Any(a => a.NeedsReview));
+                if (entry.library.Sources.Any(s => s.VisitorEligible && grant.Covers(s) && KnowledgeVisitorAccess.IsIndexed(s)))
+                    selected.Add(new(grant.SourceId, grant.SourceVersion));
+                else needsReview = true;
+            }
+            // Existing expired library grants are a review hint, never a permission.
+            if (grants.Length == 0 && entry.link.VisitorGrantId != null) needsReview = true;
+        }
+        return new(links.Select(a => a.link.LibraryId).ToArray(), working.KnowledgeRequired, selected, needsReview);
     }
 
     public Task<IReadOnlyList<string>> SaveAsync(Guid accountId, Guid rootId, byte[]? revision,
@@ -77,8 +75,8 @@ public sealed class KnowledgeAssignments(BlabboDbContext db, AgentDraftService d
         if (libraries.Count != ids.Length) return ["A selected library is unavailable."];
 
         var available = libraries.SelectMany(l => l.Sources
-            .Where(s => s.VisitorEligible && s.DocumentState != "Removing")
-            .Select(s => new KnowledgeSourceApproval(s.Id, l.SourceSetVersion))).ToHashSet();
+            .Where(s => s.VisitorEligible && KnowledgeVisitorAccess.IsIndexed(s))
+            .Select(s => new KnowledgeSourceApproval(s.Id, s.ApprovalVersion))).ToHashSet();
         if (!available.IsSupersetOf(approvals))
             return ["Choose eligible sources from assigned libraries. If a source changed, reload the page and review it again."];
 
@@ -94,7 +92,14 @@ public sealed class KnowledgeAssignments(BlabboDbContext db, AgentDraftService d
                 link = new() { AccountId = accountId, AgentId = workingId, LibraryId = library.Id };
                 db.AgentKnowledgeLibraries.Add(link);
             }
-            var sourceIds = library.Sources.Where(s => approved.Contains(s.Id)).Select(s => s.Id).Order().ToArray();
+            var existing = KnowledgeSourceGrant.Read(link.VisitorSourceGrantsJson).ToDictionary(grant => grant.SourceId);
+            var grants = library.Sources.Where(s => approved.Contains(s.Id)).OrderBy(s => s.Id)
+                .Select(s => existing.TryGetValue(s.Id, out var grant) && grant.Covers(s)
+                    ? grant : new KnowledgeSourceGrant(s.Id, s.ApprovalVersion, Guid.NewGuid(), s.DocumentKey)).ToArray();
+            link.VisitorSourceGrantsJson = grants.Length == 0 ? null : JsonSerializer.Serialize(grants);
+
+            // Keep the library-level snapshot for older conversation records.
+            var sourceIds = grants.Select(g => g.SourceId).ToArray();
             var json = sourceIds.Length == 0 ? null : JsonSerializer.Serialize(sourceIds);
             if (link.VisitorSourceSetVersion != library.SourceSetVersion || link.VisitorSourcesJson != json)
                 link.VisitorGrantId = json is null ? null : Guid.NewGuid();

@@ -25,6 +25,8 @@ public sealed class LiveUploadTests
 {
     private const string Origin = "https://uploads.example.com";
     private const string Question = "What is the reference phrase for the parcel shipping policy?";
+    private const string SortingQuestion = "What is the parcel shipping handling reference for regional sorting?";
+    private const string Untouched = "The parcel shipping handling reference for regional sorting is MINT-IBIS-734.";
     private const string Original = "The parcel shipping policy reference phrase is ORCHID-RAVEN-208.";
     private const string Replacement = "The parcel shipping policy reference phrase is COPPER-TERN-641.";
 
@@ -34,7 +36,10 @@ public sealed class LiveUploadTests
     [TestMethod]
     public Task PublishedWidgetUsesOnlyTheApprovedLiveSource() => RunUploadAsync(testApproval: true);
 
-    private static async Task RunUploadAsync(bool testApproval)
+    [TestMethod]
+    public Task PublishedWidgetKeepsUntouchedSourceDuringReplacement() => RunUploadAsync(testApproval: false, testReplacement: true);
+
+    private static async Task RunUploadAsync(bool testApproval, bool testReplacement = false)
     {
         TestDb.RequireSql();
         var service = Environment.GetEnvironmentVariable("BLABBO_TEST_UPLOAD_SERVICE");
@@ -115,6 +120,16 @@ public sealed class LiveUploadTests
                 await SetVisibility(internalSource.Id, true);
             }
 
+            if (testReplacement)
+            {
+                using var untouchedUpload = await Upload(ownerClient, ownerToken, libraryId, "untouched-sorting.txt", Untouched);
+                Assert.AreEqual(HttpStatusCode.Redirect, untouchedUpload.StatusCode, await untouchedUpload.Content.ReadAsStringAsync());
+                var untouched = (await ReadLibrary()).Sources.Single(s => s.Id != initial.Id);
+                await SyncTo("Ready");
+                await VerifyReplacementAsync(untouched.Id);
+                return;
+            }
+
             await SyncTo("Ready");
             var kb = (await ReadLibrary()).KnowledgeBaseId!;
             Console.WriteLine("Initial upload indexed and stored with S3 encryption.");
@@ -169,13 +184,91 @@ public sealed class LiveUploadTests
             Assert.IsEmpty(await RawRetrieve(kb, awsAccount, retrieval!, agent.Id));
             Console.WriteLine("Deletion removed the S3 object and Bedrock retrieval returned no passages.");
 
+            async Task VerifyReplacementAsync(Guid untouchedId)
+            {
+                await ApproveAndPublish(initial.Id, untouchedId);
+                var firstApproved = (await ReadLibrary()).Sources.Single(s => s.Id == initial.Id);
+                var originalHistory = await OpenWidgetConversation();
+                AssertCitation(await Ask(widget, originalHistory), "shipping.txt", Original);
+                var untouchedHistory = await NewWidgetConversation();
+                AssertCitation(await Ask(widget, untouchedHistory, SortingQuestion), "untouched-sorting.txt", Untouched);
+                Console.WriteLine("Both source versions were approved and publicly cited before replacement.");
+
+                using (var replaced = await Upload(ownerClient, ownerToken, libraryId, "revised-shipping.md", Replacement, initial.Id))
+                    Assert.AreEqual(HttpStatusCode.Redirect, replaced.StatusCode, await replaced.Content.ReadAsStringAsync());
+                await AssertMissing(s3, awsAccount, bucket, initial.DocumentKey!);
+                await Post("Sync");
+
+                using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(8));
+                var ct = timeout.Token;
+                await using var scope = app.Services.CreateAsyncScope();
+                var provider = scope.ServiceProvider.GetRequiredService<IKnowledgeProvider>();
+                KnowledgeLibrary indexing;
+                KnowledgeSource source;
+                while (true)
+                {
+                    indexing = await ReadLibrary();
+                    Assert.AreEqual("Syncing", indexing.State, indexing.Failure);
+                    Assert.AreEqual(initial.Id, indexing.SyncSourceId);
+                    source = indexing.Sources.Single(s => s.Id == initial.Id);
+                    if (source.IngestionJobId is not null) break;
+                    await Task.Delay(TimeSpan.FromSeconds(4), ct);
+                    await Post("Refresh");
+                }
+                while ((await provider.SyncStateAsync(indexing, source, ct)).State == "STARTING")
+                    await Task.Delay(TimeSpan.FromSeconds(2), ct);
+                Assert.AreEqual("IN_PROGRESS", (await provider.SyncStateAsync(indexing, source, ct)).State);
+                var during = await Ask(widget, await NewWidgetConversation(), SortingQuestion);
+                Assert.AreEqual("IN_PROGRESS", (await provider.SyncStateAsync(indexing, source, ct)).State);
+                AssertCitation(during, "untouched-sorting.txt", Untouched);
+                Assert.AreEqual(1, during.Split("event: citation").Length - 1);
+                AssertReplacementExcluded(during);
+                Assert.IsTrue((await widget.GetStringAsync($"/api/widget/v1/conversations/{untouchedHistory}/messages")).Contains(Untouched));
+                Assert.IsFalse((await widget.GetStringAsync($"/api/widget/v1/conversations/{originalHistory}/messages")).Contains(Original));
+                Console.WriteLine("Visitor cited the untouched file while Bedrock reported IN_PROGRESS before and after the request.");
+
+                await WaitForSync("Ready");
+                AssertReplacementExcluded(await Ask(widget, await NewWidgetConversation()));
+                var edit = $"/Agents/Edit/{agent.Id}";
+                var page = await ownerClient.GetStringAsync(edit);
+                using var stale = await WebHelpers.PostAsync(ownerClient, edit + "?handler=SaveKnowledge", WebHelpers.Token(page), new()
+                {
+                    ["Input.ConcurrencyStamp"] = WebHelpers.FieldValue(page, "Input.ConcurrencyStamp"),
+                    ["libraryIds"] = libraryId.ToString(),
+                    ["visitorSourceApprovals"] = new KnowledgeSourceApproval(initial.Id, firstApproved.ApprovalVersion).FormValue
+                });
+                Assert.AreEqual(HttpStatusCode.Redirect, stale.StatusCode);
+                StringAssert.Contains(await ownerClient.GetStringAsync(edit), "If a source changed, reload the page and review it again.");
+                await SaveApprovals(initial.Id, untouchedId);
+                AssertReplacementExcluded(await Ask(widget, await NewWidgetConversation()));
+                AssertCitation(await Ask(widget, await NewWidgetConversation(), SortingQuestion), "untouched-sorting.txt", Untouched);
+                await WebHelpers.PublishAgentDraftAsync(ownerClient, agent.Id);
+                var after = await Ask(widget, await NewWidgetConversation());
+                AssertCitation(after, "revised-shipping.md", Replacement);
+                Assert.IsFalse(after.Contains(Original));
+                AssertCitation(await Ask(widget, await NewWidgetConversation(), SortingQuestion), "untouched-sorting.txt", Untouched);
+                Assert.IsFalse((await widget.GetStringAsync($"/api/widget/v1/conversations/{originalHistory}/messages")).Contains(Original));
+                Console.WriteLine("Ready and draft approval kept both replaced-file versions private. Publication enabled the updated citation only.");
+            }
+
+            static void AssertReplacementExcluded(string response)
+            {
+                Assert.IsFalse(response.Contains("ORCHID-RAVEN-208") || response.Contains("COPPER-TERN-641")
+                    || response.Contains("revised-shipping.md") || response.Contains("\"title\":\"shipping.txt\""), response);
+            }
+
             async Task<KnowledgeLibrary> ReadLibrary() => await owner.Db.KnowledgeLibraries.AsNoTracking()
                 .Include(x => x.Sources).SingleAsync(x => x.Id == libraryId);
 
             async Task SyncTo(string expected)
             {
                 await Post("Sync");
-                using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(8));
+                await WaitForSync(expected);
+            }
+
+            async Task WaitForSync(string expected)
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(12));
                 while (true)
                 {
                     var current = await ReadLibrary();
@@ -201,24 +294,30 @@ public sealed class LiveUploadTests
                 Assert.AreEqual(HttpStatusCode.Redirect, changed.StatusCode, await changed.Content.ReadAsStringAsync());
             }
 
-            async Task ApproveAndPublish(Guid source)
+            async Task ApproveAndPublish(params Guid[] sourceIds)
             {
+                await SaveApprovals(sourceIds);
+                await WebHelpers.PublishAgentDraftAsync(ownerClient, agent.Id);
+            }
+
+            async Task SaveApprovals(params Guid[] sourceIds)
+            {
+                foreach (var source in (await ReadLibrary()).Sources.Where(s => sourceIds.Contains(s.Id) && !s.VisitorEligible))
+                    await SetVisibility(source.Id, true);
                 var current = await ReadLibrary();
-                if (!current.Sources.Single(x => x.Id == source).VisitorEligible)
-                {
-                    await SetVisibility(source, true);
-                    current = await ReadLibrary();
-                }
                 var edit = $"/Agents/Edit/{agent.Id}";
                 var page = await ownerClient.GetStringAsync(edit);
-                using var saved = await WebHelpers.PostAsync(ownerClient, edit + "?handler=SaveKnowledge", WebHelpers.Token(page), new()
+                var fields = new List<KeyValuePair<string, string>>
                 {
-                    ["Input.ConcurrencyStamp"] = WebHelpers.FieldValue(page, "Input.ConcurrencyStamp"),
-                    ["libraryIds"] = libraryId.ToString(), ["requireSources"] = "true",
-                    ["visitorSourceApprovals"] = new KnowledgeSourceApproval(source, current.SourceSetVersion).FormValue
-                });
+                    new("__RequestVerificationToken", WebHelpers.Token(page)),
+                    new("Input.ConcurrencyStamp", WebHelpers.FieldValue(page, "Input.ConcurrencyStamp")),
+                    new("libraryIds", libraryId.ToString()), new("requireSources", "true")
+                };
+                fields.AddRange(current.Sources.Where(s => sourceIds.Contains(s.Id)).Select(s => new KeyValuePair<string, string>(
+                    "visitorSourceApprovals", new KnowledgeSourceApproval(s.Id, s.ApprovalVersion).FormValue)));
+                using var saved = await ownerClient.PostAsync(edit + "?handler=SaveKnowledge", new FormUrlEncodedContent(fields));
                 Assert.AreEqual(HttpStatusCode.Redirect, saved.StatusCode);
-                await WebHelpers.PublishAgentDraftAsync(ownerClient, agent.Id);
+                StringAssert.Contains(await ownerClient.GetStringAsync(edit), "Knowledge settings saved to draft.");
             }
 
             async Task<Guid> OpenWidgetConversation()
@@ -230,6 +329,11 @@ public sealed class LiveUploadTests
                 Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
                 widget.DefaultRequestHeaders.Authorization = new("Bearer",
                     (await response.Content.ReadFromJsonAsync<JsonObject>())!["token"]!.GetValue<string>());
+                return await NewWidgetConversation();
+            }
+
+            async Task<Guid> NewWidgetConversation()
+            {
                 using var conversationResponse = await widget.PostAsync("/api/widget/v1/conversations", null);
                 Assert.AreEqual(HttpStatusCode.Created, conversationResponse.StatusCode);
                 return (await conversationResponse.Content.ReadFromJsonAsync<JsonObject>())!["id"]!.GetValue<Guid>();
@@ -262,9 +366,9 @@ public sealed class LiveUploadTests
         Assert.AreEqual(HttpStatusCode.NotFound, error.StatusCode);
     }
 
-    private static async Task<string> Ask(HttpClient widget, Guid conversation)
+    private static async Task<string> Ask(HttpClient widget, Guid conversation, string question = Question)
     {
-        using var response = await widget.PostAsJsonAsync($"/api/widget/v1/conversations/{conversation}/turns", new { text = Question });
+        using var response = await widget.PostAsJsonAsync($"/api/widget/v1/conversations/{conversation}/turns", new { text = question });
         var content = await response.Content.ReadAsStringAsync();
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, content);
         return content;

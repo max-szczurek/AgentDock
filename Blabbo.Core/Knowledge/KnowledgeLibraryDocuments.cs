@@ -67,7 +67,8 @@ public sealed partial class KnowledgeLibraries
     private async Task StoreDocumentAsync(KnowledgeLibrary library, KnowledgeSource source, ValidatedKnowledgeDocument upload,
         bool isNew, CancellationToken ct)
     {
-        if (source.DocumentState == "Uploading")
+        var retry = source.DocumentState == "Uploading";
+        if (retry)
         {
             if (Path.GetExtension(source.DocumentKey) != upload.Extension)
                 throw new KnowledgeInputException("Retry this upload with the same file type, or remove it first.");
@@ -85,6 +86,16 @@ public sealed partial class KnowledgeLibraries
         source.LastSyncAttemptUtc = null;
         source.SyncFailure = null;
         if (isNew) library.Sources.Add(source);
+
+        if (!isNew && source.PublicDocumentUrl is null && !source.IsPastedText)
+        {
+            if (!retry || library.ReplacementSourceId != source.Id)
+                source.ApprovalVersion++;
+            if (library.State == "Ready" || library.ReplacementSourceId != null)
+                library.ReplacementSourceId = source.Id;
+            library.SourceSetVersion++;
+        }
+        else InvalidateVisitorApprovals(library);
 
         await BeginDocumentChangeAsync(library, ct);
         try
@@ -121,6 +132,7 @@ public sealed partial class KnowledgeLibraries
         source.LastSyncAttemptUtc = null;
         source.SyncFailure = null;
 
+        InvalidateVisitorApprovals(library);
         await BeginDocumentChangeAsync(library, ct);
         try
         {
@@ -143,7 +155,6 @@ public sealed partial class KnowledgeLibraries
 
     private async Task BeginDocumentChangeAsync(KnowledgeLibrary library, CancellationToken ct)
     {
-        library.SourceSetVersion++;
         if (library.State != "Syncing")
         {
             library.State = "New";

@@ -4,7 +4,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Blabbo.Core.Knowledge;
 
-public sealed record KnowledgeRead(Guid LibraryId, Guid? SyncRequestId, Guid? VisitorGrantId);
+public sealed record KnowledgeRead(Guid LibraryId, Guid? SyncRequestId, Guid? VisitorGrantId,
+    Guid? SourceId = null, int? SourceVersion = null);
 public sealed record HostedKnowledgeAccess(Guid User, Guid Workspace, Guid? IntegrationId, Guid? KeyId, string HistoryMode, DateTime? UpdatedUtc = null);
 
 // These values are supplied by authenticated server entry points, never bound from a request body.
@@ -38,26 +39,26 @@ public sealed class KnowledgeRetrieval(BlabboDbContext db, KnowledgeOptions opti
         if (query.Length == 0) return new(true, false, [], []);
         if (query.Length > 500) query = query[..500].TrimEnd();
         var passages = new List<IReadOnlyList<KnowledgeHit>>();
-        var reads = new List<KnowledgeRead>();
+        var previewReads = new List<KnowledgeRead>();
         var unavailable = false;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(24));
         foreach (var assignment in assigned)
         {
             var library = assignment.Library;
-            var read = new KnowledgeRead(library.Id, library.SyncRequestId, assignment.Grant);
-            if (library.State != "Ready")
+            var read = new KnowledgeRead(library.Id, library.SyncRequestId, null);
+            if (request.IsPreview ? library.State != "Ready" : !KnowledgeVisitorAccess.CanSearch(library))
             {
                 unavailable = true;
                 continue;
             }
             try
             {
-                if (!await IsCurrentAsync(request, [read], timeout.Token))
+                if (request.IsPreview && !await IsCurrentAsync(request, [read], timeout.Token))
                     return new(true, true, [], []);
                 var hits = await libraries.SearchRevisionAsync(request.Agent.AccountId, library.Id,
-                    request.Agent.DraftOfId ?? request.Agent.Id, request.Agent.Id, query, timeout.Token, read.VisitorGrantId);
-                reads.Add(read);
+                    request.Agent.DraftOfId ?? request.Agent.Id, request.Agent.Id, query, timeout.Token, forVisitors: !request.IsPreview);
+                if (request.IsPreview) previewReads.Add(read);
                 passages.Add(hits.Take(PassageLimit).ToList());
             }
             catch (Exception ex) when (ex is KeyNotFoundException or KnowledgeInputException)
@@ -70,25 +71,26 @@ public sealed class KnowledgeRetrieval(BlabboDbContext db, KnowledgeOptions opti
                 break;
             }
         }
-        if (!await IsCurrentAsync(request, reads, ct)) return new(true, true, [], []);
-
         // Round robin across libraries so the first library cannot consume the whole budget.
         var merged = new List<KnowledgeHit>();
         var seen = new HashSet<(string Url, Guid? Document, string Text)>();
         var used = 0;
-        for (var i = 0; i < PassageLimit; i++)
+        for (var i = 0; i < PassageLimit && merged.Count < PassageLimit && used < CharacterBudget; i++)
         {
             foreach (var set in passages.Where(s => i < s.Count))
             {
                 var hit = set[i];
                 if (string.IsNullOrWhiteSpace(hit.Text) || !seen.Add((hit.SourceUrl, hit.DocumentId, hit.Text))) continue;
                 var length = Math.Min(hit.Text.Length, CharacterBudget - used);
-                if (length <= 0 || merged.Count >= PassageLimit) return new(true, unavailable, merged, reads);
+                if (length <= 0 || merged.Count >= PassageLimit) break;
                 merged.Add(hit with { Text = hit.Text[..length] });
                 used += length;
             }
         }
-        return new(true, unavailable, merged, reads);
+        // Verify every passage that will enter the answer request, even if the model never cites it.
+        if (!request.IsPreview && merged.Any(hit => hit.Read is null)) return new(true, true, [], []);
+        var reads = request.IsPreview ? previewReads.ToArray() : merged.Select(hit => hit.Read!).Distinct().ToArray();
+        return await IsCurrentAsync(request, reads, ct) ? new(true, unavailable, merged, reads) : new(true, true, [], []);
     }
 
     public async Task<bool> IsCurrentAsync(KnowledgeTurn request, IReadOnlyList<KnowledgeRead> reads, CancellationToken ct)
@@ -147,9 +149,14 @@ public sealed class KnowledgeRetrieval(BlabboDbContext db, KnowledgeOptions opti
         if (reads.Count == 0) return true;
 
         var ids = reads.Select(x => x.LibraryId).ToArray();
+        if (!request.IsPreview)
+        {
+            var approved = await KnowledgeVisitorAccess.CurrentReadsAsync(db, agent.AccountId, agent.Id, ids, ct);
+            return reads.All(approved.Contains);
+        }
         var ready = await Bindings(request).Where(x => ids.Contains(x.Library.Id)
                 && x.Library.State == "Ready" && x.Library.KnowledgeBaseId != null)
-            .Select(x => new KnowledgeRead(x.Library.Id, x.Library.SyncRequestId, x.Grant)).ToListAsync(ct);
+            .Select(x => new KnowledgeRead(x.Library.Id, x.Library.SyncRequestId, null)).ToListAsync(ct);
         return ready.Count == reads.Count && reads.All(ready.Contains);
     }
 
@@ -167,12 +174,11 @@ public sealed class KnowledgeRetrieval(BlabboDbContext db, KnowledgeOptions opti
         from library in db.KnowledgeLibraries.AsNoTracking()
         join link in db.AgentKnowledgeLibraries on new { library.AccountId, LibraryId = library.Id } equals new { link.AccountId, link.LibraryId }
         where library.AccountId == request.Agent.AccountId && link.AgentId == request.Agent.Id
-            && (request.IsPreview || link.VisitorGrantId != null && link.VisitorSourcesJson != null && link.VisitorSourceSetVersion == library.SourceSetVersion)
-        select new Binding { Library = library, Grant = request.IsPreview ? null : link.VisitorGrantId };
+            && (request.IsPreview || link.VisitorSourceGrantsJson != null)
+        select new Binding { Library = library };
 
     private sealed class Binding
     {
         public KnowledgeLibrary Library { get; init; } = null!;
-        public Guid? Grant { get; init; }
     }
 }

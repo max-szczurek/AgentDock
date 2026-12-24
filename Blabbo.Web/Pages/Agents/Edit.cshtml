@@ -1,6 +1,7 @@
 @page "/Agents/Edit/{id:guid?}"
 @model Blabbo.Web.Pages.Agents.EditModel
 @using Blabbo.Core.Services
+@using Blabbo.Core.Knowledge
 @{ ViewData["Title"] = Model.AgentId == null ? "New agent" : "Edit agent"; }
 <header class="page-heading">
     <p><a href="/">Agents</a></p>
@@ -258,16 +259,16 @@
                         <input type="checkbox" name="libraryIds" value="@library.Id" checked="@Model.SelectedKnowledge.Libraries.Contains(library.Id)" />
                         @library.Name <span class="muted">· @library.State</span>
                     </label>
-                    @foreach (var source in library.Sources.Where(s => s.VisitorEligible && s.DocumentState != "Removing").OrderBy(s => s.DocumentName ?? s.SeedUrl))
+                    @foreach (var source in library.Sources.Where(s => s.VisitorEligible && KnowledgeVisitorAccess.IsIndexed(s)).OrderBy(s => s.DocumentName ?? s.SeedUrl))
                     {
-                        var approval = new Blabbo.Core.Knowledge.KnowledgeSourceApproval(source.Id, library.SourceSetVersion);
+                        var approval = new KnowledgeSourceApproval(source.Id, source.ApprovalVersion);
                         <label class="check">
                             <input type="checkbox" name="visitorSourceApprovals" value="@approval.FormValue"
                                    data-library-id="@library.Id" checked="@(Model.SelectedKnowledge.VisitorSources?.Contains(approval) == true)" />
                             Allow visitors to use @(source.DocumentName ?? source.SeedUrl)
                         </label>
                     }
-                    @if (!library.Sources.Any(s => s.VisitorEligible && s.DocumentState != "Removing"))
+                    @if (!library.Sources.Any(s => s.VisitorEligible && KnowledgeVisitorAccess.IsIndexed(s)))
                     {
                         <p class="muted">No sources in this library are eligible for visitor approval.</p>
                     }

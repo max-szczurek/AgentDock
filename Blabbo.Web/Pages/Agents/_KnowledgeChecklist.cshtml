@@ -1,11 +1,11 @@
 @using Blabbo.Core.Knowledge
 @model Blabbo.Web.Pages.Agents.EditModel
 @{
-    var ready = Model.AvailableLibraries.Where(l => l.State == "Ready" && l.KnowledgeBaseId != null).ToArray();
+    var ready = Model.AvailableLibraries.Where(KnowledgeVisitorAccess.CanSearch).ToArray();
     var assigned = ready.Where(l => Model.SelectedKnowledge.Libraries.Contains(l.Id)).ToArray();
     var eligible = assigned.SelectMany(l => l.Sources
-        .Where(s => s.VisitorEligible && s.DataSourceId != null && s.DocumentState is null or "Stored")
-        .Select(s => new KnowledgeSourceApproval(s.Id, l.SourceSetVersion))).ToHashSet();
+        .Where(s => s.VisitorEligible && KnowledgeVisitorAccess.IsIndexed(s))
+        .Select(s => new KnowledgeSourceApproval(s.Id, s.ApprovalVersion))).ToHashSet();
     var approvals = Model.SelectedKnowledge.VisitorSources ?? [];
     var approvedCount = approvals.Count(eligible.Contains);
     var savedApproval = approvedCount > 0 && !Model.SelectedKnowledge.VisitorApprovalNeedsReview;

@@ -68,6 +68,11 @@ public sealed class ConversationService(BlabboDbContext db, TimeProvider time, K
                     && agent.HasPublished && agent.DraftOfId == null && agent.Status == "Enabled" && agent.DeletedUtc == null
                 select new KnowledgeRead(library.Id, library.SyncRequestId, link.VisitorGrantId)).ToListAsync(ct);
             visible.UnionWith(approved);
+            var libraryIds = await db.AgentKnowledgeLibraries.Where(link => link.AccountId == conversation.AccountId
+                    && link.AgentId == conversation.AgentId && link.VisitorSourceGrantsJson != null)
+                .Select(link => link.LibraryId).ToArrayAsync(ct);
+            if (libraryIds.Length > 0)
+                visible.UnionWith(await KnowledgeVisitorAccess.CurrentReadsAsync(db, conversation.AccountId, conversation.AgentId, libraryIds, ct));
         }
         var files = (await db.ChatAttachments.AsNoTracking()
             .Where(file => file.ConversationId == conversation.Id && file.TurnId != null).ToListAsync(ct))

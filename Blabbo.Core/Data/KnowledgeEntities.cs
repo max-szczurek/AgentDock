@@ -6,6 +6,7 @@ public sealed class KnowledgeLibrary
     public Guid Id { get; set; } = Guid.CreateVersion7();
     public string Name { get; set; } = "";
     public int SourceSetVersion { get; set; }
+    public Guid? ReplacementSourceId { get; set; }
     public List<KnowledgeSource> Sources { get; set; } = [];
     public string State { get; set; } = "New";
     public string? KnowledgeBaseId { get; set; }
@@ -19,6 +20,14 @@ public sealed class KnowledgeLibrary
     public DateTime UsageDayUtc { get; set; }
     public int RetrievalCount { get; set; }
     public byte[] Version { get; set; } = [];
+}
+
+public sealed class KnowledgeLibraryUsage
+{
+    public Guid AccountId { get; set; }
+    public Guid LibraryId { get; set; }
+    public DateTime DayUtc { get; set; }
+    public int Requests { get; set; }
 }
 
 public sealed class KnowledgeSource
@@ -41,6 +50,7 @@ public sealed class KnowledgeSource
     public string? DocumentState { get; set; }
     public DateTime PermissionConfirmedUtc { get; set; }
     public bool VisitorEligible { get; set; }
+    public int ApprovalVersion { get; set; }
     public bool SyncQueued { get; set; }
     public DateTime? LastSyncAttemptUtc { get; set; }
     public string? SyncFailure { get; set; }
@@ -58,4 +68,5 @@ public sealed class AgentKnowledgeLibrary
     public Guid? VisitorGrantId { get; set; }
     public int VisitorSourceSetVersion { get; set; }
     public string? VisitorSourcesJson { get; set; }
+    public string? VisitorSourceGrantsJson { get; set; }
 }

@@ -48,6 +48,7 @@ public static class ManagementApi
     {
         var api = app.MapGroup("/api/v1").RequireAuthorization(ManagementAuth.NameOfScheme);
         api.MapAgentWrites();
+        api.MapKnowledge();
         api.MapGet("/agents/{id:guid}/preview", async (Guid id, HttpContext ctx, ManagementAgents agents, CancellationToken ct) =>
         {
             if (await agents.GetAsync(Account(ctx), id, ct) is not { } agent) return Results.NotFound(new { error = "not_found" });

@@ -39,6 +39,14 @@
                 <p>Create a temporary disabled agent, edit its draft, verify publication and remove it. No visitor access or model calls. Keep this page open until the test finishes.</p>
                 <button type="button" class="secondary" id="run-publish">Run publish test</button>
             </details>
+            @if (Model.KnowledgePilot)
+            {
+                <details id="knowledge-check">
+                    <summary>Test visitor approvals</summary>
+                    <p>Index two sample documents, approve one and test anonymous answers on a temporary agent. Uses Bedrock and your Anthropic key. Keep this page open for several minutes while the test runs and removes its resources.</p>
+                    <button type="button" id="run-knowledge" class="secondary">Run approval test</button>
+                </details>
+            }
             <p role="status" id="key-result"></p>
             <div class="row-between">
                 <button type="button" class="link" id="undo-key">Revoke this key</button>
@@ -77,4 +85,9 @@
         </div>
     }
 </section>
-@section Scripts { <script src="~/js/personal-keys.js" asp-append-version="true" defer></script> }
+@section Scripts {
+    @if (Model.KnowledgePilot)
+    {
+        <script src="~/js/knowledge-check.js" asp-append-version="true" defer></script>
+    }
+    <script src="~/js/personal-keys.js" asp-append-version="true" defer></script> }

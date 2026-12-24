@@ -34,20 +34,20 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
     }
 
     public async Task<Guid> CreateAsync(Guid accountId, string? name, string? url, int depth, bool permission,
-        CancellationToken ct, bool crawlHost = false)
+        CancellationToken ct, bool crawlHost = false, Guid? newId = null)
     {
         RequirePilot(accountId);
         var source = await WebsiteSourceAsync(url, depth, permission, crawlHost, ct);
-        return await CreateLibraryAsync(accountId, name, source, ct);
+        return await CreateLibraryAsync(accountId, name, source, ct, newId);
     }
 
-    public Task<Guid> CreateDocumentLibraryAsync(Guid accountId, string? name, CancellationToken ct)
+    public Task<Guid> CreateDocumentLibraryAsync(Guid accountId, string? name, CancellationToken ct, Guid? newId = null)
     {
         RequireUploadAccess(accountId);
-        return CreateLibraryAsync(accountId, name, null, ct);
+        return CreateLibraryAsync(accountId, name, null, ct, newId);
     }
 
-    private async Task<Guid> CreateLibraryAsync(Guid accountId, string? name, KnowledgeSource? source, CancellationToken ct)
+    private async Task<Guid> CreateLibraryAsync(Guid accountId, string? name, KnowledgeSource? source, CancellationToken ct, Guid? newId)
     {
         RequirePilot(accountId);
         name = name?.Trim();
@@ -60,7 +60,7 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
             throw new KnowledgeInputException("The pilot library limit has been reached.");
         var library = new KnowledgeLibrary
         {
-            AccountId = accountId, Name = name, UsageDayUtc = Now.Date
+            Id = newId ?? Guid.CreateVersion7(), AccountId = accountId, Name = name, UsageDayUtc = Now.Date
         };
         if (source is not null)
         {
@@ -114,6 +114,50 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
             throw new KnowledgeInputException("For a whole-site crawl, use the host’s home page and a crawl depth above zero.");
         if (options.AllowPublicWebsites) await PublicSources.VerifyHostAsync(seed, ct);
         return new() { SeedUrl = seed.AbsoluteUri, CrawlDepth = depth, CrawlHost = crawlHost, PermissionConfirmedUtc = Now };
+    }
+
+    public async Task RenameAsync(Guid accountId, Guid libraryId, string? name, CancellationToken ct)
+    {
+        RequirePilot(accountId);
+        name = name?.Trim();
+        if (name is not { Length: > 0 and <= 140 })
+            throw new KnowledgeInputException("Enter a library name of up to 140 characters.");
+        var library = await EditableLibraryAsync(accountId, libraryId, ct);
+        library.Name = name;
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task DeleteSourceAsync(Guid accountId, Guid libraryId, Guid sourceId, CancellationToken ct)
+    {
+        RequirePilot(accountId);
+        var library = await EditableLibraryAsync(accountId, libraryId, ct);
+        var source = library.Sources.SingleOrDefault(s => s.Id == sourceId) ?? throw new KeyNotFoundException();
+        if (source.Kind == KnowledgeSource.Document)
+        {
+            await DeleteDocumentAsync(accountId, libraryId, sourceId, ct);
+            return;
+        }
+        // Stop retrieval before removing the website connector. Keep its ID on failure for retry.
+        source.VisitorEligible = false;
+        InvalidateVisitorApprovals(library);
+        await BeginDocumentChangeAsync(library, ct);
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(45));
+            if (source.DataSourceId != null) await provider.DeleteSourceAsync(library, source, timeout.Token);
+            library.Sources.Remove(source);
+            db.KnowledgeSources.Remove(source);
+        }
+        catch (Exception ex) when (IsStorageFailure(ex, ct))
+        {
+            throw new KnowledgeInputException("Website removal did not finish. Retry removal.");
+        }
+        finally
+        {
+            library.LeaseUntilUtc = null;
+            await db.SaveChangesAsync(CancellationToken.None);
+        }
     }
 
     public async Task SetAssignmentAsync(Guid accountId, Guid libraryId, Guid agentId, bool attached, CancellationToken ct)

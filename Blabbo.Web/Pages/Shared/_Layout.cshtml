@@ -79,7 +79,7 @@
             data-routes="@System.Text.Json.JsonSerializer.Serialize(destinations, System.Text.Json.JsonSerializerOptions.Web)"></script>
     <a class="btn site-help-fallback" href="~/help/user-manual.md">Get help</a>
     <script src="~/widget/v1/blabbo.js" asp-append-version="true" data-agent-id="@helpAgentId"
-            data-page-session="true" referrerpolicy="no-referrer" async></script>
+            data-help-view="@Blabbo.Web.Help.HelpSessions.Viewer(Context, issue: true)" data-page-session="true" referrerpolicy="no-referrer" async></script>
 }
 </body>
 </html>

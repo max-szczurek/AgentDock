@@ -26,7 +26,8 @@ Element.prototype.attachShadow = function(options) {
   if (this.dataset.blabbo) roots[this.dataset.blabbo] = root;
   return root;
 };
-window.fetch = async () => Response.json({appearance:{title:'Test',panelWidth:380,panelHeight:600}});
+let current = true;
+window.fetch = async url => url.endsWith('/help/view') ? new Response(null,{status:current ? 204 : 403}) : Response.json({appearance:{title:'Test',panelWidth:380,panelHeight:600}});
 </script>
 <script src="/js/console.js"></script>
 <script src="/js/help-navigation.js" data-agent-id="help" data-routes='[
@@ -35,7 +36,7 @@ window.fetch = async () => Response.json({appearance:{title:'Test',panelWidth:38
  {"key":"skills.edit","label":"Choose a skill","href":"/#edit-skills","terms":"edit a skill"},
  {"key":"bad","label":"Bad","href":"//example.org","terms":"redirect"}
 ]'></script>
-<script src="/widget/v1/blabbo.js" data-agent-id="help" data-page-session="true"></script>
+<script src="/widget/v1/blabbo.js" data-agent-id="help" data-help-view="viewer" data-page-session="true"></script>
 <script src="/widget/v1/blabbo.js" data-agent-id="customer" data-page-session="true"></script>
 <script>
 function check(condition, message) { if (!condition) throw Error(message); }
@@ -87,6 +88,17 @@ async function run() {
   await ask(roots.customer,'Haiku');
   check(!roots.customer.querySelector('.help-links'), 'customer got Help navigation');
   check(!link(), 'customer changed Help navigation');
+  check(sessionStorage.length === 1 && sessionStorage.getItem('blabbo:help:v1') === 'opaque', 'unexpected stored state');
+  window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
+  check(!root.querySelector('iframe'), 'stale frame');
+  root.querySelector('.btn').click();
+  const doc = () => root.querySelector('iframe')?.contentDocument;
+  await until(() => doc()?.body?.innerText.includes('restored question'), 'missing history');
+  doc().querySelector('#new-conv').click();
+  check(!sessionStorage.length && !doc().body.innerText.includes('restored question'), 'New retained chat');
+  current = false;
+  window.dispatchEvent(new Event('focus'));
+  await until(() => !root.querySelector('iframe'), 'account switch retained frame');
 }
 run().then(() => result.textContent = 'PASS', error => result.textContent = 'FAIL ' + error.message);
 </script>

@@ -33,7 +33,7 @@ The launch upload uses the manual from `29f82e0730ea55bb44456a62122e4a85e358f8a3
 
 ## Deploy the site launcher
 
-The app settings `Blabbo__Help__AgentId` and `Blabbo__Help__Enabled` control the shared-layout embed. Configure the ID of the published public agent and set the switch to `true` to show it. The launcher keeps a fresh anonymous session per page. Users can reopen the panel on the same page. Moving to a new page starts a new chat. The app may retain stored transcripts according to the [privacy policy](https://blabbo.dev/privacy).
+The app settings `Blabbo__Help__AgentId` and `Blabbo__Help__Enabled` control the shared-layout embed. Configure the ID of the published public agent and set the switch to `true` to show it. Reopen Help after navigating in the same tab to read the conversation. Only an opaque reference goes in session storage. A server record binds it to the site session and current identity until 30 minutes of Help inactivity. New chat, signing in or out, switching accounts, restarting the server or changing instances can start a fresh conversation. Blocking storage limits continuity to the current page. The app may retain stored transcripts according to the [privacy policy](https://blabbo.dev/privacy).
 
 Verify the live revision in [health](https://blabbo.dev/health). Open signed-out and signed-in pages, including a narrow mobile viewport, and check the bottom-right launcher. Ask a supported question and look for a manual citation. Verify Haiku is used and there is no model picker or tool action. The **User manual** link is in the chat header and site footer. If the launcher cannot load, **Get help** opens the manual directly.
 
@@ -45,7 +45,7 @@ The site generates destinations from [BlabboSitemap](../Blabbo.Web/Help/BlabboSi
 
 When adding a screen, register a named destination, label and lower-case search phrases. Use server-generated page paths and a stable section ID. Add a selection step for ambiguous resources. Link to a GET view only. Never include credentials, callbacks or form actions. Keep the normal authorization checks on every destination.
 
-Run `dotnet test Blabbo.Tests --filter FullyQualifiedName~HelpNavigationTests` and `python3 scripts/test-help-navigation.py`. Check the live editor with “Where do I change my model?” and “How do I add a knowledge source?” Verify the tab, library picker and signed-out sign-in return link. Same-page editor links retain the draft. Moving to another page still starts a fresh Help chat.
+Run `dotnet test Blabbo.Tests --filter FullyQualifiedName~HelpNavigationTests` and `python3 scripts/test-help-navigation.py`. Check the live editor with “Where do I change my model?” and “How do I add a knowledge source?” Verify the tab, library picker and signed-out sign-in return link. Same-page editor links retain the draft. Follow a cross-page link and reopen Help to verify the transcript. Sign out and verify the transcript is unavailable, including after Back.
 
 ## Update the manual
 

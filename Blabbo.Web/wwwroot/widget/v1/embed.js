@@ -5,7 +5,25 @@
   var preview = app.dataset.preview === '1';
   var inFrame = window.parent !== window;
   var API = '/api/widget/v1';
-  // The first-party help widget uses a fresh visitor session on every page.
+  // Only the site Help frame can resume. Its tab reference requires a matching HttpOnly cookie.
+  var helpView, reference;
+  var tabKey = 'blabbo:help:v1';
+  function remember(value) {
+    try {
+      if (value) sessionStorage.setItem(tabKey, value);
+      else sessionStorage.removeItem(tabKey);
+    } catch (_) { /* Storage blocked: this page still works. */ }
+  }
+  var idleTimer;
+  function touch() {
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(expire, 30 * 60 * 1000);
+  }
+  function expire() {
+    remember(null);
+    app.replaceChildren();
+    window.parent.postMessage({ source: 'agentdock', type: 'blabbo:expired' }, location.origin);
+  }
   var pageSession = app.dataset.pageSession === '1';
   var ephemeral = pageSession ? new Map() : null;
   var store = pageSession ? null : (preview ? window.sessionStorage : window.localStorage);
@@ -286,27 +304,44 @@
 
   function authHeaders(extra) {
     var h = extra || {};
-    if (state.token) h['Authorization'] = 'Bearer ' + state.token;
+    if (helpView) h.Authorization = 'Help ' + reference;
+    else if (state.token) h['Authorization'] = 'Bearer ' + state.token;
     return h;
   }
 
   function createSession() {
+    if (helpView) {
+      try { reference = sessionStorage.getItem(tabKey); } catch (_) {}
+    }
     return fetch(API + '/agents/' + agentId + '/sessions', {
-      method: 'POST', credentials: pageSession ? 'omit' : 'same-origin',
+      method: 'POST', credentials: pageSession && !helpView ? 'omit' : 'same-origin',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ hostOrigin: state.hostOrigin, sessionId: state.sessionId })
+      body: JSON.stringify({ hostOrigin: state.hostOrigin, sessionId: state.sessionId, helpView: helpView, reference: reference })
     }).then(function (r) {
       if (!r.ok) throw new Error('session ' + r.status);
       return r.json();
-    }).then(function (d) { state.token = d.token; set(K.token, d.token); });
+    }).then(function (d) {
+      if (helpView) {
+        if (!d.reference) throw Error('Missing Help reference');
+        reference = d.reference;
+        remember(reference);
+        set(K.conv, d.conversationId || null);
+        touch();
+      } else {
+        state.token = d.token;
+        set(K.token, d.token);
+      }
+    });
   }
 
   // Calls the API; on 401 in public mode it mints a fresh session once and retries.
   function api(path, opts, retried) {
     opts = opts || {};
     opts.headers = authHeaders(opts.headers);
-    if (pageSession) opts.credentials = 'omit';
+    if (pageSession && !helpView) opts.credentials = 'omit';
     return fetch(API + path, opts).then(function (r) {
+      if (helpView && r.ok) touch();
+      if (r.status === 401 && helpView) { expire(); throw Error('Help session expired'); }
       if (r.status === 401 && !preview && !retried && state.hostOrigin) {
         state.token = null; set(K.token, null); set(K.conv, null); state.convId = null;
         return createSession().then(function () { return api(path, opts, true); });
@@ -524,6 +559,7 @@
     following = true;
     if (state.busy) return;
     suggestScreens('');
+    if (helpView) remember(null);
     set(K.conv, null); state.convId = null; state.fresh = true;
     loadHistory().then(function () { state.fresh = false; });
   }
@@ -533,7 +569,7 @@
     return api('/conversations', { method: 'POST', signal: signal }).then(function (r) {
       if (!r.ok) throw new Error('conversation ' + r.status);
       return r.json();
-    }).then(function (d) { state.convId = d.id; set(K.conv, d.id); return d.id; });
+    }).then(function (d) { if (helpView) remember(reference); state.convId = d.id; set(K.conv, d.id); return d.id; });
   }
 
   function stop() {
@@ -754,14 +790,17 @@
       if (ev.source !== window.parent || !ev.data || ev.data.type !== 'agentdock:init') return;
       window.removeEventListener('message', onInit);
       state.hostOrigin = ev.origin;
-      if (pageSession && ev.origin === location.origin && Array.isArray(ev.data.topics)) topics = ev.data.topics;
+      if (pageSession && ev.origin === location.origin && Array.isArray(ev.data.topics)) {
+        topics = ev.data.topics;
+        helpView = ev.data.helpView;
+      }
       state.fullscreen = ev.data.fullscreen === true;
       app.classList.toggle('fullscreen', state.fullscreen);
       var sid = typeof ev.data.sessionId === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(ev.data.sessionId) ? ev.data.sessionId.toLowerCase() : null;
       if (sid && !pageSession) { state.sessionId = sid; setKeys(sid); }
       state.token = get(K.token);
       var ready = state.token ? Promise.resolve() : createSession();
-      ready.then(start).catch(function () { fail('This assistant is not available on this site.'); });
+      ready.then(start).catch(function () { fail(helpView ? 'Reload this page to reconnect to Help.' : 'This assistant is not available on this site.'); });
     });
     window.parent.postMessage({ source: 'agentdock', type: 'agentdock:ready' }, '*');
   }

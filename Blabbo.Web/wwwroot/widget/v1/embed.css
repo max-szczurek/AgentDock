@@ -81,5 +81,10 @@ body { font: 14px/1.55 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans
     .m.streaming::after { animation: none; }
 }
 
-.knowledge-answer { white-space: pre-wrap; }
+.plain-answer { white-space: pre-wrap; }
+.knowledge-answer :is(h1, h2, h3, h4, h5, h6) { font-size: 1.08em; line-height: 1.35; margin: 1em 0 .4em; }
+.knowledge-answer :is(p, ul, ol, blockquote, pre, table) { margin: .6em 0; }
+.knowledge-answer :is(ul, ol) { padding-left: 1.5em; }
+.knowledge-answer li + li { margin-top: .3em; }
+.knowledge-answer blockquote { padding-left: .75em; border-left: 3px solid var(--border); }
 .sources .knowledge-excerpt { margin: .35rem 0 .6rem; overflow-wrap: anywhere; }

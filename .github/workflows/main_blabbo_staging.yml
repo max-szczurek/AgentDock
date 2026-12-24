@@ -8,6 +8,8 @@ on:
       - 'Blabbo.Core/**'
       - 'Blabbo.Tests/**'
       - 'docs/user-manual.md'
+      - 'tests/widget-markdown.html'
+      - 'scripts/test-widget-markdown.sh'
       - '.github/workflows/main_blabbo_staging.yml'
   pull_request:
     branches: [main]
@@ -16,6 +18,8 @@ on:
       - 'Blabbo.Core/**'
       - 'Blabbo.Tests/**'
       - 'docs/user-manual.md'
+      - 'tests/widget-markdown.html'
+      - 'scripts/test-widget-markdown.sh'
       - '.github/workflows/main_blabbo_staging.yml'
   workflow_dispatch:
 
@@ -44,6 +48,9 @@ jobs:
 
       - name: Test
         run: dotnet test Blabbo.Tests
+
+      - name: Test widget Markdown in Chrome
+        run: bash scripts/test-widget-markdown.sh
 
       - name: Publish
         run: |

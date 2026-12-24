@@ -1,0 +1,87 @@
+<!doctype html>
+<meta charset="utf-8">
+<link rel="stylesheet" href="../Blabbo.Web/wwwroot/widget/v1/embed.css">
+<output id="result">Running</output>
+<div id="app" data-agent-id="fixture" data-preview="1" style="width:320px;height:580px"></div>
+<script src="../Blabbo.Web/wwwroot/widget/v1/vendor/marked.min.js"></script>
+<script src="../Blabbo.Web/wwwroot/widget/v1/vendor/purify.min.js"></script>
+<script>
+// Exercise the actual widget, including history and SSE, without a server or credentials.
+const key = 'agentdock:v1:fixture:';
+sessionStorage.setItem(key + 'token', 'fixture');
+sessionStorage.setItem(key + 'conv', 'fixture');
+const file = { index: 1, kind: 'knowledge-file', title: 'manual.md', url: '' };
+const site = { index: 2, kind: 'knowledge', title: 'Guide', url: 'https://example.org/docs' };
+const attachment = {id:'01234567-89ab-cdef-0123-456789abcdef', name:'sample.pdf', expiresUtc:'2099-01-01'};
+const answer = [
+  '## Setup', '', '1. **Save** ⟦1⟧', '2. *Publish* ⟦2⟧', '',
+  '| Setting | Value |', '| --- | --- |', '| Name | ' + 'wide'.repeat(30) + ' |', '',
+  '```', 'sample ⟦1⟧', '```', '',
+  '[Untrusted](https://example.org/other) <button>Ignore</button> <img src="data:,">'
+].join('\n');
+let controller;
+window.fetch = async url => {
+  if (url.endsWith('/config')) return Response.json({appearance:{title:'Fixture',panelBackground:'#ffffff'}});
+  if (url.endsWith('/messages')) return Response.json({messages:[
+    {role:'assistant', text:answer, citations:[file,site]},
+    {role:'user', text:'Read this', attachments:[attachment]},
+    {role:'assistant', text:'**Ordinary** [link](https://example.org) [[source:'+attachment.id+':page 1]]'},
+    {role:'assistant', text:'**File only** ⟦1⟧', citations:[file]}
+  ]});
+  if (url.endsWith('/turns')) return new Response(new ReadableStream({start(c){controller=c;}}),
+    {headers:{'Content-Type':'text/event-stream'}});
+  throw Error(url);
+};
+// Allow each simulated frame to paint before delivering the next event.
+window.requestAnimationFrame = fn => setTimeout(fn, 0);
+window.cancelAnimationFrame = clearTimeout;
+const tick = () => new Promise(resolve => setTimeout(resolve, 10));
+function emit(name, data) {
+  controller.enqueue(new TextEncoder().encode('event: '+name+'\ndata: '+JSON.stringify(data)+'\n\n'));
+}
+</script>
+<script src="../Blabbo.Web/wwwroot/widget/v1/embed.js"></script>
+<script>
+const check = (condition, message) => { if (!condition) throw Error(message); };
+function verify(el) {
+  check(el.querySelector('h2') && el.querySelector('ol strong') && el.querySelector('li em'), 'missing Markdown');
+  check(el.querySelector('pre code') && !el.querySelector('code sup'), 'code formatting');
+  check(el.querySelector('table') && el.scrollWidth <= el.clientWidth, 'table overflow');
+  check(el.querySelectorAll('sup.cite').length === 2 && el.querySelector('sup').title === file.title, 'file citation');
+  check(el.querySelectorAll('a').length === 1 && el.querySelector('sup a').href === site.url, 'website citation');
+  check(!el.querySelector('img,button,iframe,form'), 'untrusted content');
+}
+async function run() {
+  await tick();
+  const history = document.querySelectorAll('.assistant');
+  verify(history[0]);
+  check(history[1].querySelector('a') && history[1].querySelector('strong'), 'ordinary chat');
+  check(history[1].querySelector('button.attachment-source'), 'attachment reference');
+  check(history[2].querySelector('strong') && !history[2].querySelector('a'), 'private manual');
+  check(document.querySelector('.sources').textContent.includes(file.title), 'sources drawer');
+  document.querySelector('textarea').value = 'Help';
+  document.querySelector('#send').click();
+  await tick();
+  emit('text.delta',{text:answer});
+  await tick();
+  const live = document.querySelector('.streaming');
+  check(live && !live.querySelector('a,button,img'), 'active content before citations');
+  emit('citation',file);
+  emit('citation',site);
+  controller.close();
+  await tick();
+  verify(live);
+  check(document.querySelectorAll('.sources').length === 3, 'live sources');
+  window.DOMPurify = undefined;
+  document.querySelector('textarea').value = 'Fallback';
+  document.querySelector('#send').click();
+  await tick();
+  emit('citation',file);
+  emit('text.delta',{text:'**Save** ⟦1⟧'});
+  controller.close();
+  await tick();
+  const last = Array.from(document.querySelectorAll('.assistant')).pop();
+  check(last.textContent.includes('**Save**') && last.querySelector('sup'), 'safe fallback');
+}
+run().then(() => result.textContent = 'PASS', error => result.textContent = 'FAIL ' + error.message);
+</script>

@@ -230,7 +230,16 @@ public sealed class BedrockKnowledge(KnowledgeOptions options, Func<IAmazonBedro
         var uri = $"s3://{options.DocumentBucket}/{key}";
         if (!KnowledgeDocuments.HasCurrentObject(source, options.DocumentBucket, uri)) return false;
 
-        var filter = new RetrievalFilter { AndAll = [EqualTo("_data_source_id", sourceId), EqualTo("_source_uri", uri)] };
+        var locations = new RetrievalFilter
+        {
+            OrAll =
+            [
+                EqualTo("_source_uri", uri),
+                EqualTo("_source_uri", $"https://{options.DocumentBucket}.s3.amazonaws.com/{key}"),
+                EqualTo("_source_uri", $"https://{options.DocumentBucket}.s3.{options.Region}.amazonaws.com/{key}")
+            ]
+        };
+        var filter = new RetrievalFilter { AndAll = [EqualTo("_data_source_id", sourceId), locations] };
         // This worker operation is scoped to the library and its sync request. It returns no passages to callers.
         var results = await RetrieveAsync(library, library.Id, syncId, source.DocumentName ?? "Document", filter, 1, "NONE", ct);
         return results.Any(result => !string.IsNullOrWhiteSpace(result.Content?.Text) && DataSourceId(result) == sourceId

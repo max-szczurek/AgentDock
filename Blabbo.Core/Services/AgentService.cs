@@ -13,6 +13,7 @@ public sealed class AgentInput
     public string SystemPrompt { get; set; } = "";
     public ModelFamily DefaultModelFamily { get; set; } = ModelFamily.Sonnet;
     public string? PinnedModelId { get; set; }
+    public bool LockModelFamily { get; set; }
     public bool ShowModelSelector { get; set; }
     public List<ModelFamily> AllowedModelFamilies { get; set; } = [ModelFamily.Haiku, ModelFamily.Sonnet, ModelFamily.Opus];
     public int MaxOutputTokens { get; set; } = 4096;
@@ -52,7 +53,7 @@ public sealed partial class AgentService(BlabboDbContext db, TimeProvider time) 
     {
         Name = a.Name, Description = a.Description, SystemPrompt = a.SystemPrompt,
         DefaultModelFamily = Enum.Parse<ModelFamily>(a.DefaultModelFamily, true),
-        PinnedModelId = a.PinnedModelId, ShowModelSelector = a.ShowModelSelector,
+        PinnedModelId = a.PinnedModelId, LockModelFamily = a.LockModelFamily, ShowModelSelector = a.ShowModelSelector,
         AllowedModelFamilies = a.AllowedModelFamilies.Split(',', StringSplitOptions.RemoveEmptyEntries)
             .Select(f => Enum.Parse<ModelFamily>(f, true)).ToList(),
         MaxOutputTokens = a.MaxOutputTokens,
@@ -136,7 +137,7 @@ public sealed partial class AgentService(BlabboDbContext db, TimeProvider time) 
         {
             AccountId = accountId, Name = name.Length > 200 ? name[..200] : name, Description = src.Description,
             SystemPrompt = src.SystemPrompt, DefaultModelFamily = src.DefaultModelFamily, PinnedModelId = src.PinnedModelId,
-            ShowModelSelector = src.ShowModelSelector, AllowedModelFamilies = src.AllowedModelFamilies,
+            LockModelFamily = src.LockModelFamily, ShowModelSelector = src.ShowModelSelector, AllowedModelFamilies = src.AllowedModelFamilies,
             MaxOutputTokens = src.MaxOutputTokens, KnowledgeRequired = src.KnowledgeRequired, WebSearchEnabled = src.WebSearchEnabled, WebSearchMaxUses = src.WebSearchMaxUses,
             WebSearchDomainMode = src.WebSearchDomainMode, WebSearchDomainsJson = src.WebSearchDomainsJson,
             IdentityMode = src.IdentityMode, AllowExternalSessionId = src.AllowExternalSessionId, AppearanceJson = src.AppearanceJson, LimitsJson = src.LimitsJson,
@@ -208,6 +209,7 @@ public sealed partial class AgentService(BlabboDbContext db, TimeProvider time) 
         a.SystemPrompt = i.SystemPrompt ?? "";
         a.DefaultModelFamily = i.DefaultModelFamily.ToString().ToLowerInvariant();
         a.PinnedModelId = string.IsNullOrWhiteSpace(i.PinnedModelId) ? null : i.PinnedModelId.Trim();
+        a.LockModelFamily = i.LockModelFamily;
         a.ShowModelSelector = i.ShowModelSelector;
         a.AllowedModelFamilies = string.Join(",", allowed.Select(f => f.ToString().ToLowerInvariant()));
         a.MaxOutputTokens = i.MaxOutputTokens;
@@ -232,6 +234,8 @@ public sealed partial class AgentService(BlabboDbContext db, TimeProvider time) 
         if (!Enum.IsDefined(i.DefaultModelFamily)) e.Add("Choose a valid default model family.");
         if (!string.IsNullOrWhiteSpace(i.PinnedModelId) && !PinnedIdPattern().IsMatch(i.PinnedModelId.Trim()))
             e.Add("Pinned model id has invalid characters.");
+        if (i.LockModelFamily && (i.ShowModelSelector || !string.IsNullOrWhiteSpace(i.PinnedModelId)))
+            e.Add("To lock the model family, clear the model pin and turn off visitor model selection.");
         if (i.MaxOutputTokens is < 256 or > 128_000) e.Add("Max output tokens must be 256-128,000.");
 
         allowed = i.AllowedModelFamilies.Where(Enum.IsDefined).Distinct().OrderBy(f => f).ToList();

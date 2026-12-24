@@ -27,6 +27,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Blabbo.Tests" />
     <EmbeddedResource Include="Migrations\*.sql" />
   </ItemGroup>
 

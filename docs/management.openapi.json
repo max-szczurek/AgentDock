@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "Blabbo management API",
-    "version": "1.1.0"
+    "version": "1.2.0"
   },
   "servers": [
     {
@@ -199,14 +199,124 @@
       },
       "Receipt": {
         "type": "object",
-        "additionalProperties": false,
-        "minProperties": 1,
+        "required": [
+          "id",
+          "status"
+        ],
         "properties": {
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "status": {
+            "type": "string"
           }
-        }
+        },
+        "additionalProperties": false
+      },
+      "Approval": {
+        "type": "object",
+        "required": [
+          "sourceId",
+          "sourceVersion"
+        ],
+        "properties": {
+          "sourceId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sourceVersion": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": false
+      },
+      "Selection": {
+        "type": "object",
+        "required": [
+          "libraries",
+          "required",
+          "visitorSources"
+        ],
+        "properties": {
+          "libraries": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "visitorSources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Approval"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "LibraryCreate": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "permission": {
+            "type": "boolean"
+          },
+          "depth": {
+            "type": "integer"
+          },
+          "crawlHost": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SourceInput": {
+        "type": "object",
+        "required": [
+          "kind",
+          "permission"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "text",
+              "website",
+              "link"
+            ]
+          },
+          "permission": {
+            "type": "boolean"
+          },
+          "title": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "depth": {
+            "type": "integer"
+          },
+          "crawlHost": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
       }
     },
     "parameters": {
@@ -229,6 +339,24 @@
       },
       "AgentId": {
         "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "libraryId": {
+        "name": "libraryId",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "sourceId": {
+        "name": "sourceId",
         "in": "path",
         "required": true,
         "schema": {
@@ -989,6 +1117,584 @@
           },
           "404": {
             "$ref": "#/components/responses/404"
+          }
+        }
+      }
+    },
+    "/libraries": {
+      "get": {
+        "summary": "List owned libraries with sources",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "List owned libraries with sources"
+          },
+          "default": {
+            "description": "Request failed. See management reference."
+          }
+        }
+      },
+      "post": {
+        "summary": "Create library",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Create library",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed. See management reference."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LibraryCreate"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/libraries/{libraryId}": {
+      "get": {
+        "summary": "Read library status and source approval versions",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/libraryId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Read library status and source approval versions",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed. See management reference."
+          }
+        }
+      },
+      "patch": {
+        "summary": "Rename library",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/libraryId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Rename library",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed. See management reference."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Start library deletion",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/libraryId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Start library deletion",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed. See management reference."
+          }
+        }
+      }
+    },
+    "/libraries/{libraryId}/sources": {
+      "post": {
+        "summary": "Add source",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/libraryId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Add source",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed. See management reference."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SourceInput"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file",
+                  "permission"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  },
+                  "permission": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/libraries/{libraryId}/sources/{sourceId}": {
+      "get": {
+        "summary": "Read source",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/libraryId"
+          },
+          {
+            "$ref": "#/components/parameters/sourceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Read source",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed. See management reference."
+          }
+        }
+      },
+      "put": {
+        "summary": "Replace document or refresh link",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/libraryId"
+          },
+          {
+            "$ref": "#/components/parameters/sourceId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Replace document or refresh link",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed. See management reference."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SourceInput"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file",
+                  "permission"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  },
+                  "permission": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Remove source",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/libraryId"
+          },
+          {
+            "$ref": "#/components/parameters/sourceId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Remove source",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed. See management reference."
+          }
+        }
+      }
+    },
+    "/libraries/{libraryId}/sources/{sourceId}/visibility": {
+      "put": {
+        "summary": "Set eligibility for approval",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/libraryId"
+          },
+          {
+            "$ref": "#/components/parameters/sourceId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Set eligibility for approval",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed. See management reference."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "visitorEligible"
+                ],
+                "properties": {
+                  "visitorEligible": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/libraries/{libraryId}/sync": {
+      "post": {
+        "summary": "Start indexing",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/libraryId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Start indexing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed. See management reference."
+          }
+        }
+      }
+    },
+    "/libraries/{libraryId}/sources/{sourceId}/sync": {
+      "post": {
+        "summary": "Start indexing",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/libraryId"
+          },
+          {
+            "$ref": "#/components/parameters/sourceId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Start indexing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed. See management reference."
+          }
+        }
+      }
+    },
+    "/libraries/{libraryId}/progress": {
+      "post": {
+        "summary": "Advance pending operation",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/libraryId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Advance pending operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed. See management reference."
+          }
+        }
+      }
+    },
+    "/libraries/{libraryId}/search": {
+      "post": {
+        "summary": "Search as owner including private sources",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/libraryId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Search as owner including private sources"
+          },
+          "default": {
+            "description": "Request failed. See management reference."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "agentId",
+                  "query"
+                ],
+                "properties": {
+                  "agentId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "query": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agents/{id}/knowledge": {
+      "get": {
+        "summary": "Read effective and published selections",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AgentId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Read effective and published selections",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed. See management reference."
+          }
+        }
+      },
+      "put": {
+        "summary": "Replace draft library assignments and exact visitor approvals",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AgentId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Replace draft library assignments and exact visitor approvals"
+          },
+          "default": {
+            "description": "Request failed. See management reference."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Selection"
+              }
+            }
           }
         }
       }

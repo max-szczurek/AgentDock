@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Blabbo.Core.Data;
+using Blabbo.Core.Knowledge;
 using Blabbo.Core.Services;
 using Microsoft.EntityFrameworkCore;
 
@@ -14,6 +15,7 @@ internal static class ManagementWrites
     public static void MapAgentWrites(this RouteGroupBuilder api)
     {
         api.MapPost("/agents", (Delegate)((HttpContext ctx) => WriteAsync(ctx, "create", null)));
+        api.MapPut("/agents/{id:guid}/knowledge", (Guid id, HttpContext ctx) => WriteAsync(ctx, "knowledge", id));
         api.MapPatch("/agents/{id:guid}/draft", (Guid id, HttpContext ctx) => WriteAsync(ctx, "draft", id));
         api.MapDelete("/agents/{id:guid}", (Guid id, HttpContext ctx) => WriteAsync(ctx, "delete", id));
         foreach (var operation in new[] { "duplicate", "discard", "publish", "enable", "disable" })
@@ -33,7 +35,9 @@ internal static class ManagementWrites
         if (id != null && match.Length == 0) return Error(428, "if_match_required");
         if (!Guid.TryParseExact(request.Headers["Idempotency-Key"].ToString(), "D", out var nonce) || nonce == Guid.Empty)
             return Error(400, "idempotency_key_required");
-        var settings = op is "create" or "draft";
+        if (op == "knowledge" && !ctx.RequestServices.GetRequiredService<KnowledgeOptions>().Allows(owner))
+            return Error(404, "not_found");
+        var settings = op is "create" or "draft" or "knowledge";
         if (settings && !request.HasJsonContentType()) return Error(415, "json_required");
         const int max = 256 * 1024;
         if (request.ContentLength > max) return Error(413, "body_too_large");
@@ -98,6 +102,23 @@ internal static class ManagementWrites
                 result = working == null ? await drafts.CreateAsync(owner, input, ct)
                     : await drafts.SaveAsync(owner, resource, input, ct);
                 if (result.Success) resource = result.Agent!.Id;
+                break;
+            case "knowledge":
+                try
+                {
+                    var selection = ManagementKnowledge.Parse<ManagementKnowledge.Selection>(
+                        body.GetBuffer().AsSpan(0, (int)body.Length));
+                    if (selection.Libraries == null || selection.VisitorSources == null ||
+                        selection.VisitorSources.Any(x => x == null || x.SourceId == Guid.Empty || x.SourceVersion < 0) ||
+                        selection.VisitorSources.DistinctBy(x => x.SourceId).Count() != selection.VisitorSources.Length)
+                        return Error(400, "invalid_selection");
+                    var errors = await ctx.RequestServices.GetRequiredService<KnowledgeAssignments>()
+                        .SaveAsync(owner, resource, working!.ConcurrencyStamp, selection.Libraries, selection.Required, ct,
+                            selection.VisitorSources.Select(x => new KnowledgeSourceApproval(x.SourceId, x.SourceVersion)));
+                    if (errors.Count != 0)
+                        return Results.Json(new { error = "invalid_approval", details = errors }, statusCode: 422);
+                }
+                catch (JsonException) { return Error(400, "invalid_selection"); }
                 break;
             case "publish":
                 result = await drafts.PublishAsync(owner, resource, working!.ConcurrencyStamp, ct);

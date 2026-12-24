@@ -67,8 +67,20 @@
   const publish = byId('run-publish');
   const done = byId('done-key');
   dialog.addEventListener('cancel', e => { if (done.disabled) e.preventDefault(); });
+  const knowledge = byId('run-knowledge');
+  function busy(value, keepOpen = false) {
+    test.disabled = revoke.disabled = publish.disabled = value;
+    if (knowledge) knowledge.disabled = value;
+    done.disabled = keepOpen;
+  }
+  if (knowledge) knowledge.onclick = async () => {
+    busy(true, true);
+    try {
+      await window.blabboCheckKnowledge(field.value, message => { status.textContent = message; });
+    } finally { busy(false); }
+  };
   publish.onclick = async () => {
-    publish.disabled = test.disabled = revoke.disabled = done.disabled = true;
+    busy(true, true);
     const name = 'API verification ' + crypto.randomUUID().slice(0, 8);
     let path, tag, step = 'create agent';
     async function call(method, url, data, revision, expected) {
@@ -119,18 +131,18 @@
           status.textContent += ' Test agent removed.';
         } else throw Error();
       } catch { status.textContent += ' Check Agents for “' + name + '” and remove it if present.'; }
-      publish.disabled = test.disabled = revoke.disabled = done.disabled = false;
+      busy(false);
     }
   };
   test.onclick = async () => {
-    publish.disabled = test.disabled = revoke.disabled = true;
+    busy(true);
     try { status.textContent = await check() === 204 ? 'Key accepted by the management API.' : 'Key check failed.'; }
     catch { status.textContent = 'Could not reach the management API.'; }
-    finally { publish.disabled = test.disabled = revoke.disabled = false; }
+    finally { busy(false); }
   };
   revoke.onclick = async () => {
     if (!confirmRevoke()) return;
-    publish.disabled = test.disabled = revoke.disabled = true;
+    busy(true);
     const body = new FormData(form);
     body.set('id', id);
     try {
@@ -145,6 +157,7 @@
       erase();
       field.hidden = byId('copy-key').hidden = test.hidden = revoke.hidden = true;
       byId('publish-check').hidden = true;
+      if (knowledge) byId('knowledge-check').hidden = true;
       dialog.querySelector('.password-heading').hidden = true;
     }
   };

@@ -1,0 +1,143 @@
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Blabbo.Core.Data;
+using Blabbo.Core.Knowledge;
+using Blabbo.Core.Services;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+
+namespace Blabbo.Tests.Unit;
+
+public sealed partial class ManagementWriteTests
+{
+    [TestMethod]
+    public async Task KnowledgeRequiresExplicitCurrentPublishedSourceApproval()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=False");
+        await connection.OpenAsync();
+        var options = new DbContextOptionsBuilder<BlabboDbContext>().UseSqlite(connection).Options;
+        await using var db = new FixtureDb(options);
+        await db.Database.EnsureCreatedAsync();
+        var a = new Account { OwnerUserId = "a" };
+        var b = new Account { OwnerUserId = "b" };
+        var c = new Account { OwnerUserId = "c" };
+        var root = new Agent { Name = "demo", AccountId = a.Id, Status = "Enabled" };
+        db.AddRange(a, b, c, root);
+        var keys = new ManagementKeys(db, TimeProvider.System);
+        var key = await keys.CreateAsync(a, "writer", 7, default);
+        var other = await keys.CreateAsync(b, "writer", 7, default);
+        var nonPilot = await keys.CreateAsync(c, "writer", 7, default);
+        await using var app = await StartAsync(options, a.Id, b.Id);
+        using var client = app.GetTestClient();
+        client.BaseAddress = new Uri("https://localhost/api/v1/");
+        var agent = $"agents/{root.Id}";
+        var selection = agent + "/knowledge";
+        string? tag = null;
+        async Task<JsonElement> Call(string method, string path, int status, object? data = null,
+            string? revision = null, string? credential = null, Guid? nonce = null)
+        {
+            using var req = new HttpRequestMessage(new HttpMethod(method), path);
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credential ?? key.Secret);
+            if (revision != null) req.Headers.Add("If-Match", revision);
+            req.Headers.Add("Idempotency-Key", (nonce ?? Guid.NewGuid()).ToString());
+            if (data != null) req.Content = data as HttpContent ?? JsonContent.Create(data);
+            using var res = await client.SendAsync(req);
+            var text = await res.Content.ReadAsStringAsync();
+            Assert.AreEqual(status, (int)res.StatusCode, $"{method} {path} {text}");
+            Assert.IsFalse(text.Contains("documents/") || text.Contains("provider-only") || text.Contains("grantId"));
+            tag = res.Headers.ETag?.ToString();
+            return JsonSerializer.Deserialize<JsonElement>(text);
+        }
+        await Call("GET", "libraries", 404, credential: nonPilot.Secret);
+        var nonce = Guid.NewGuid();
+        var lib = await Call("POST", "libraries", 201, new { name = "test" }, nonce: nonce);
+        var replay = await Call("POST", "libraries", 201, new { name = "test" }, nonce: nonce);
+        var lid = lib.GetProperty("id").GetGuid();
+        Assert.AreEqual(lid, replay.GetProperty("id").GetGuid());
+        var path = $"libraries/{lid}";
+        await Call("GET", path, 404, credential: other.Secret);
+        await Call("GET", selection, 404, credential: other.Secret);
+        await Call("GET", path, 200);
+        var old = tag;
+        await Call("PATCH", path, 202, new { name = "renamed" }, tag);
+        await Call("DELETE", path, 412, revision: old);
+        await Call("GET", path, 200);
+        await Call("POST", path + "/sources", 422, new { kind = "text", title = "A", text = "test", permission = false }, tag);
+        foreach (var title in new[] { "A", "B" })
+        {
+            await Call("GET", path, 200);
+            await Call("POST", path + "/sources", 202, new { kind = "text", title, text = "Example documentation", permission = true }, tag);
+        }
+        var sources = (await Call("GET", path, 200)).GetProperty("sources");
+        foreach (var source in sources.EnumerateArray())
+        {
+            await Call("GET", path, 200);
+            await Call("PUT", path + "/sources/" + source.GetProperty("id").GetGuid() + "/visibility", 202, new { visitorEligible = true }, tag);
+        }
+        foreach (var op in new[] { "sync", "progress", "progress" })
+        {
+            await Call("GET", path, 200);
+            await Call("POST", path + "/" + op, 202, revision: tag);
+        }
+        var ready = await Call("GET", path, 200);
+        Assert.AreEqual("Ready", ready.GetProperty("state").GetString());
+        var approved = ready.GetProperty("sources")[0];
+        var sourceId = approved.GetProperty("id").GetGuid();
+        var version = approved.GetProperty("approvalVersion").GetInt32();
+        object Body(int v) => new { libraries = new[] { lid }, required = true, visitorSources = new[] { new { sourceId, sourceVersion = v } } };
+        await Call("GET", selection, 200);
+        var before = tag;
+        await Call("PUT", selection, 400, new { libraries = new[] { lid }, required = true }, before);
+        await Call("PUT", selection, 422, Body(version - 1), before);
+        await Call("PUT", selection, 422, new { libraries = new[] { Guid.NewGuid() }, required = false, visitorSources = Array.Empty<object>() }, before);
+        await Call("PUT", selection, 200, Body(version), before);
+        await Call("PUT", selection, 412, Body(version), before);
+        var draft = await Call("GET", selection, 200);
+        Assert.AreEqual(0, draft.GetProperty("published").GetProperty("visitorSources").GetArrayLength());
+        Assert.AreEqual(1, draft.GetProperty("effective").GetProperty("visitorSources").GetArrayLength());
+        await Call("POST", agent + "/publish", 200, revision: tag);
+        var reads = await KnowledgeVisitorAccess.CurrentReadsAsync(db, a.Id, root.Id, [lid], default);
+        Assert.AreEqual(sourceId, reads.Single().SourceId);
+        await Call("GET", path, 200);
+        await Call("PUT", path + "/sources/" + sourceId, 202, new { kind = "text", title = "Changed", text = "Revised document", permission = true }, tag);
+        Assert.AreEqual(0, (await KnowledgeVisitorAccess.CurrentReadsAsync(db, a.Id, root.Id, [lid], default)).Count);
+        await Call("GET", selection, 200);
+        await Call("PUT", selection, 422, Body(version), tag);
+        await Call("GET", path, 200);
+        using var file = new MultipartFormDataContent();
+        file.Add(new StringContent("true"), "permission");
+        file.Add(new StringContent("A test file."), "file", "readme.md");
+        await Call("POST", path + "/sources", 202, file, tag);
+        var final = (await Call("GET", path, 200)).GetProperty("sources");
+        Assert.AreEqual(3, final.GetArrayLength());
+        await Call("DELETE", path + "/sources/" + final[2].GetProperty("id").GetGuid(), 202, revision: tag);
+        await Call("GET", path, 200);
+        await Call("DELETE", path, 202, revision: tag);
+        await Call("GET", path, 200);
+        await Call("POST", path + "/progress", 202, revision: tag);
+        await Call("GET", path, 404);
+    }
+
+    private sealed class DocumentStore : IKnowledgeDocumentStore
+    {
+        public Task PutAsync(string key, Stream content, string contentType, CancellationToken ct) => Task.CompletedTask;
+        public Task DeleteAsync(string key, CancellationToken ct) => Task.CompletedTask;
+    }
+
+    private sealed class Provider : IKnowledgeProvider
+    {
+        public Task<string> CreateLibraryAsync(KnowledgeLibrary l, CancellationToken ct) => Task.FromResult("provider-only");
+        public Task<string?> FindLibraryAsync(KnowledgeLibrary l, CancellationToken ct) => Task.FromResult<string?>(null);
+        public Task<string?> LibraryStateAsync(string id, CancellationToken ct) => Task.FromResult<string?>(nullState ? null : "ACTIVE");
+        private bool nullState;
+        public Task<string> CreateSourceAsync(KnowledgeLibrary l, KnowledgeSource s, CancellationToken ct) => Task.FromResult("provider-only");
+        public Task<string> SourceStateAsync(KnowledgeLibrary l, KnowledgeSource s, CancellationToken ct) => Task.FromResult("AVAILABLE");
+        public Task<string> StartAsync(KnowledgeLibrary l, KnowledgeSource s, CancellationToken ct) => Task.FromResult("provider-only");
+        public Task<KnowledgeSync> SyncStateAsync(KnowledgeLibrary l, KnowledgeSource s, CancellationToken ct) => Task.FromResult(new KnowledgeSync("COMPLETE", 1, 0));
+        public Task DeleteAsync(string id, CancellationToken ct) { nullState = true; return Task.CompletedTask; }
+        public Task DeleteSourceAsync(KnowledgeLibrary l, KnowledgeSource s, CancellationToken ct) => Task.CompletedTask;
+        public Task<IReadOnlyList<KnowledgeHit>> SearchAsync(KnowledgeLibrary l, Guid a, Guid r, string query, CancellationToken ct, bool forVisitors = false) => throw new NotSupportedException();
+    }
+}

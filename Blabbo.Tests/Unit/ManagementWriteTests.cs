@@ -2,6 +2,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using Blabbo.Core.Data;
+using Blabbo.Core.Knowledge;
 using Blabbo.Core.Runtime;
 using Blabbo.Core.Services;
 using Blabbo.Web.Services;
@@ -16,7 +17,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Blabbo.Tests.Unit;
 
 [TestClass]
-public sealed class ManagementWriteTests
+public sealed partial class ManagementWriteTests
 {
     // SQL Server produces rowversions. Simulate them on the relational SQLite fixture.
     private sealed class FixtureDb(DbContextOptions<BlabboDbContext> options) : BlabboDbContext(options)
@@ -26,15 +27,53 @@ public sealed class ManagementWriteTests
             base.OnModelCreating(model);
             foreach (var type in model.Model.GetEntityTypes())
                 foreach (var prop in type.GetProperties()) prop.SetColumnType(null);
+            model.Entity<KnowledgeLibrary>().Property(l => l.Version).ValueGeneratedNever();
             model.Entity<Agent>().Property(a => a.ConcurrencyStamp).ValueGeneratedNever();
         }
 
         public override Task<int> SaveChangesAsync(CancellationToken ct = default)
         {
+            foreach (var entry in ChangeTracker.Entries<KnowledgeLibrary>().Where(e => e.State is EntityState.Added or EntityState.Modified))
+                entry.Entity.Version = Guid.NewGuid().ToByteArray();
             foreach (var entry in ChangeTracker.Entries<Agent>().Where(e => e.State is EntityState.Added or EntityState.Modified))
                 entry.Entity.ConcurrencyStamp = Guid.NewGuid().ToByteArray();
             return base.SaveChangesAsync(ct);
         }
+    }
+
+    private static async Task<WebApplication> StartAsync(DbContextOptions<BlabboDbContext> options, params Guid[] pilots)
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        var services = builder.Services;
+        services.AddScoped<BlabboDbContext>(_ => new FixtureDb(options));
+        services.AddSingleton(TimeProvider.System);
+        services.AddSingleton<SlidingWindowLimiter>();
+        services.AddScoped<ManagementKeys>();
+        services.AddScoped<ManagementAgents>();
+        services.AddScoped<IAgentService, AgentService>();
+        services.AddScoped<AgentDraftService>();
+        services.AddSingleton(new KnowledgeOptions
+        {
+            PilotAccounts = pilots, AwsAccountId = "123456789012",
+            ServiceRoleArn = "arn:aws:iam::123456789012:role/service",
+            RetrievalRoleArn = "arn:aws:iam::123456789012:role/search",
+            DocumentBucket = "blabbo-knowledge-123456789012-us-east-1-an",
+            AllowedHosts = ["docs.example.org"]
+        });
+        services.AddScoped<KnowledgeLibraries>();
+        services.AddScoped<KnowledgeAssignments>();
+        services.AddSingleton<IKnowledgeDocumentStore, DocumentStore>();
+        services.AddSingleton<IKnowledgeProvider, Provider>();
+        services.AddAuthentication().AddScheme<AuthenticationSchemeOptions, ManagementAuth>(ManagementAuth.NameOfScheme, null);
+        services.AddAuthorization(o => o.AddPolicy(ManagementAuth.NameOfScheme, p =>
+            p.AddAuthenticationSchemes(ManagementAuth.NameOfScheme).RequireClaim("management_account")));
+        var app = builder.Build();
+        app.UseAuthentication();
+        app.UseAuthorization();
+        app.MapManagement();
+        await app.StartAsync();
+        return app;
     }
 
     [TestMethod]
@@ -52,24 +91,7 @@ public sealed class ManagementWriteTests
         var key = await keys.CreateAsync(a, "writer", 7, default);
         var other = await keys.CreateAsync(b, "other", 7, default);
 
-        var builder = WebApplication.CreateBuilder();
-        builder.WebHost.UseTestServer();
-        var services = builder.Services;
-        services.AddScoped<BlabboDbContext>(_ => new FixtureDb(options));
-        services.AddSingleton(TimeProvider.System);
-        services.AddSingleton<SlidingWindowLimiter>();
-        services.AddScoped<ManagementKeys>();
-        services.AddScoped<ManagementAgents>();
-        services.AddScoped<IAgentService, AgentService>();
-        services.AddScoped<AgentDraftService>();
-        services.AddAuthentication().AddScheme<AuthenticationSchemeOptions, ManagementAuth>(ManagementAuth.NameOfScheme, null);
-        services.AddAuthorization(o => o.AddPolicy(ManagementAuth.NameOfScheme, p =>
-            p.AddAuthenticationSchemes(ManagementAuth.NameOfScheme).RequireClaim("management_account")));
-        await using var app = builder.Build();
-        app.UseAuthentication();
-        app.UseAuthorization();
-        app.MapManagement();
-        await app.StartAsync();
+        await using var app = await StartAsync(options);
         using var client = app.GetTestClient();
         client.BaseAddress = new Uri("https://localhost/api/v1/");
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", key.Secret);

@@ -13,9 +13,10 @@ namespace Blabbo.Web.Pages.Settings;
 [Authorize]
 [ResponseCache(Location = ResponseCacheLocation.None, NoStore = true)]
 public sealed class ApiKeysModel(ICurrentAccountAccessor accounts, ManagementKeys keys, SlidingWindowLimiter limiter,
-    TimeProvider clock) : PageModel
+    TimeProvider clock, Blabbo.Core.Knowledge.KnowledgeOptions knowledge) : PageModel
 {
     public List<KeySummary> Keys { get; private set; } = [];
+    public bool KnowledgePilot { get; private set; }
     public bool Fresh { get; private set; }
     public DateTime Now => clock.GetUtcNow().UtcDateTime;
 
@@ -32,6 +33,7 @@ public sealed class ApiKeysModel(ICurrentAccountAccessor accounts, ManagementKey
         if (await accounts.GetAsync(ct) is not { } owner) return Forbid();
         Keys = await keys.ListAsync(owner, ct);
         Fresh = await RecentLoginAsync();
+        KnowledgePilot = knowledge.DocumentsConfigured && knowledge.Allows(owner.Id);
         return Page();
     }
 

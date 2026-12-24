@@ -58,6 +58,12 @@ Use [Settings → Personal API keys](https://blabbo.dev/Settings/ApiKeys) for se
 
 Send the key only through an HTTPS Authorization header using the Bearer scheme. Never put it in a URL, chat, browser application, widget, screenshot or repository. Personal keys can create, edit, publish, duplicate, enable, disable and delete agents. GET /api/v1/auth/check returns 204 for a valid key and 401 for a rejected key. GET /api/v1/agents lists your agents. Append /{id} for selected settings and /{id}/changes for differences in those settings. See the [management reference](https://github.com/max-szczurek/blabbo/blob/main/docs/management.md) for examples and coverage.
 
+### Manage knowledge with a personal key
+
+Pilot accounts can manage libraries, add or replace sources, and select exact source revisions for each agent. In the [management reference](management.md#manage-knowledge), follow the library sync, eligibility, draft and publication steps in order. Owner search can return private information. Never forward its results to visitors.
+
+To try this with sample data, open **Test visitor approvals** when creating a key and choose **Run approval test**. Leave the dialog open through cleanup. This uses real indexing, retrieval and model capacity. It creates two documents, publishes a temporary agent with access to one, checks both questions as anonymous visitors and removes the temporary resources. If interrupted, disable and delete the matching Approval check agent and remove its library. Revoke the key when finished.
+
 ### Update and publish an agent through the API
 
 Read GET /api/v1/agents/{id} and save its quoted ETag. Send PATCH /api/v1/agents/{id}/draft with just the settings you want to change. Include the ETag in If-Match and a new UUID in Idempotency-Key. Review the private draft and all pending assignments. Publish the entire draft with POST /api/v1/agents/{id}/publish using the saved draft’s ETag and another new UUID. Publishing preserves the current enabled or disabled state. On a 412 error, reload and resolve competing edits. After a lost response, retry the identical request with its original UUID. The [management reference](https://github.com/max-szczurek/blabbo/blob/main/docs/management.md) includes a complete example.

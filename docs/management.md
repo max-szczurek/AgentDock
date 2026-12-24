@@ -47,7 +47,7 @@ For existing agents, send the **quoted ETag** from GET /agents/{id} or the prece
 | POST /agents/{id}/enable or /disable | Turn visitor access on or off. Publication is required to enable. |
 | DELETE /agents/{id} | Remove the agent and its draft and revoke their visitor sessions. |
 
-Only create and patch take a body. Send application/json up to 256 KiB. Omitted fields are preserved, nested objects merge, arrays replace, and an empty array clears a list where allowed. Clear `description` and `pinnedModelId` with null. Clear `systemPrompt`, `appearance.welcomeMessage` and `appearance.placeholder` with an empty string. Instructions are write-only. Unknown fields, duplicate names, wrong types or empty patches return 400. Invalid combinations return 422 with details. Never send the whole read response as a patch. Knowledge, skills, and tool assignments still use the editor.
+Only create and patch take a body. Send application/json up to 256 KiB. Omitted fields are preserved, nested objects merge, arrays replace, and an empty array clears a list where allowed. Clear `description` and `pinnedModelId` with null. Clear `systemPrompt`, `appearance.welcomeMessage` and `appearance.placeholder` with an empty string. Instructions are write-only. Unknown fields, duplicate names, wrong types or empty patches return 400. Invalid combinations return 422 with details. Never send the whole read response as a patch. For knowledge use the separate endpoint below. Skills and tool assignments still use the editor.
 
 Use the [OpenAPI schemas](management.openapi.json) for exact field names. Model families are haiku, sonnet and opus. Include the default family in allowedModelFamilies. Locking a family requires clearing pinnedModelId and disabling showModelSelector.
 
@@ -87,6 +87,46 @@ if input("Publish the entire reviewed draft? Type publish to continue. ") == "pu
 
 To try the flow without changing an existing agent, open **Test draft publishing** in the one-time personal key dialog. Keep the page open until it confirms removal of the temporary disabled agent.
 
+## Manage knowledge
+
+Knowledge routes require pilot access. All paths below are relative to /api/v1. Send a new UUID in Idempotency-Key for each mutation. For an existing library or any source mutation include If-Match with the quoted library ETag from GET /libraries/{libraryId}. Use the agent ETag for assignment and publication. Reload on 412. Retry a lost response with identical headers and bytes, including any multipart boundary. Library receipts (201 for creation, 202 for other changes) contain the library id and status URL. Read that URL to verify completion or inspect failure before starting another operation.
+
+| Request | Use |
+| --- | --- |
+| GET or POST /libraries | List your libraries or create one with {"name":"Product"}. Include url, permission, depth and crawlHost for a website. |
+| GET, PATCH or DELETE /libraries/{libraryId} | Inspect state, jobId, etag and sources, rename with {"name":"New name"}, or start removal. During deletion use POST /progress on this library until GET returns 404. |
+| POST /libraries/{libraryId}/sources | Add a source using a format below. Read the library to find its new source ID. |
+| GET, PUT or DELETE /libraries/{libraryId}/sources/{sourceId} | Inspect, replace a document, refresh a link, or remove the source. Sync pending removals. |
+| PUT /libraries/{libraryId}/sources/{sourceId}/visibility | Set {"visitorEligible":true} to allow explicit approval. Setting false withdraws eligibility. |
+| POST /libraries/{libraryId}/sync or /libraries/{libraryId}/sources/{sourceId}/sync | Start or retry indexing. Poll the library for Ready and verify indexed on the source. File uploads queue automatically. |
+| POST /libraries/{libraryId}/search | Send {"agentId":"…","query":"…"} for owner retrieval with an assigned agent. No write headers needed. This consumes retrieval quota and may include private text. |
+| GET or PUT /agents/{id}/knowledge | Read effective and published selections, or replace the complete draft selection. |
+
+Set permission to true only when authorized to index the content. Send multipart/form-data with one file field named file (up to 10 MiB) and permission=true, or JSON like one of these examples.
+
+~~~json
+{"kind":"text","title":"Hours","text":"Open weekdays.","permission":true}
+~~~
+~~~json
+{"kind":"link","url":"https://example.org/guide.pdf","permission":true}
+~~~
+~~~json
+{"kind":"website","url":"https://example.org/docs/","depth":1,"crawlHost":false,"permission":true}
+~~~
+
+Omit url when refreshing an existing link by PUT. Add websites with POST and recrawl with sync. Keep crawlHost false for path scope. Changes can invalidate approvals across a library. Recheck visitorApprovalNeedsReview and visitorSourcesNeedingReview after edits.
+
+### Publish one reviewed source
+
+1. Make the selected source eligible, sync and GET the library. Review its content and copy its current approvalVersion. Never automatically approve a new version after a conflict.
+2. GET /agents/{id}/knowledge. Preserve any other desired entries. PUT the complete selection using that ETag. This example assigns one library and approves only one revision, even if other sources are eligible.
+
+~~~json
+{"libraries":["11111111-1111-4111-8111-111111111111"],"required":true,"visitorSources":[{"sourceId":"22222222-2222-4222-8222-222222222222","sourceVersion":2}]}
+~~~
+
+3. Compare effective and published. Review the entire draft, then POST /agents/{id}/publish with the latest agent ETag and a fresh UUID. Check published and test as a visitor. An empty visitorSources array grants no sources. Replacements require fresh review, approval and publication.
+
 ## Operation inventory
 
 The routes documented above are available now. Other routes below are proposed. MCP and signed-in Help access are planned. Review means explicit approval before any write. UI only means no external management operation. The server resolves the actor and account on each request.
@@ -97,13 +137,13 @@ The routes documented above are available now. Other routes below are proposed. 
 | Agents | Duplicate, Toggle, Delete | AgentService.DuplicateAsync, SetEnabledAsync, DeleteAsync | owner, published state | root, sessions | POST /agents/{id}/duplicate, enable, disable, DELETE /agents/{id} | duplicate_agent, set_enabled, delete_agent | review | AgentPagesTests |
 | Editor | Get, compare | ManagementAgents.GetAsync | owner, root ID | draft, published | GET /agents/{id}, /changes | get_agent, compare_agent_versions | read | ManagementTests |
 | Editor | Post, Save draft | AgentDraftService.CreateAsync, ManagementAgents.SaveAsync | AgentService.Validate, row version | draft, origins, audit | POST /agents, PATCH /agents/{id}/draft | create_agent, update_draft | review | ManagementDraftTests |
-| Editor | SaveSkills, SaveKnowledge, Tools.Post | SaveAssignmentsAsync, KnowledgeAssignments, AgentToolService | ownership, order, grants, revision | draft bindings | PUT /agents/{id}/bindings | update_bindings | review | AgentPagesTests, cross-owner binding |
+| Editor | SaveSkills, Tools.Post | SaveAssignmentsAsync, AgentToolService | ownership, order, grants, revision | draft bindings | PUT /agents/{id}/bindings | update_bindings | review | AgentPagesTests, cross-owner binding |
 | Editor | Publish, Discard | AgentDraftService.PublishAsync, DiscardAsync | revision, available dependencies | live state, visitor sessions | POST /agents/{id}/publish, discard | publish_agent, discard_draft | review | ManagementDraftTests |
 | Editor | TestSearch, Preview.Get, Session | IWebSearchProbe, IVisitorSessionService | owner, provider, quota | private session, costs | GET /agents/{id}/preview, proposed POST test-search | preview_agent, test_search | review | private preview isolation |
 | Embed, transcripts | Get, copy | AgentService.GetAsync, owned conversation query | owner, visibility | snippet, messages | GET /agents/{id}/embed, transcripts | get_embed, list_transcripts | read if allowed | foreign transcript |
 | Knowledge | Get, Create, CreateDocumentLibrary, Delete | KnowledgeLibraries | pilot, ownership | library and index | GET, POST, DELETE /libraries | manage_libraries | read or review | library isolation |
 | Knowledge | AddWebsite, UploadDocument, ImportDocument, SavePastedText, DeleteDocument | KnowledgeLibraries, KnowledgePublicSources | scope, file scan, size, ownership | source, storage | POST, DELETE /libraries/{id}/sources | manage_sources | review | replacement and deletion |
-| Knowledge | Visibility, Assignment, Sync, Refresh, Search | KnowledgeAssignments, KnowledgeLibraries | revision, ready state, quota | grants, retrieval, jobs | POST /libraries/{id}/actions | review_sources, refresh_source, search_library | review | unapproved source denial |
+| Knowledge | Visibility, Assignment, Sync, Refresh, Search | KnowledgeAssignments, KnowledgeLibraries | revision, ready state, quota | grants, retrieval, jobs | PUT /agents/{id}/knowledge and library routes above | review_sources, refresh_source, search_library | review | unapproved source denial |
 | Skills | Get, Upload, Post, Preview, Delete | ISkillService | owner, prompt limits | skill files | GET, POST, PATCH, DELETE /skills | manage_skills | read or review | skill assignment isolation |
 | Connections | Get, Template, Post, Test, Discover, Delete | IConnectionService | endpoint policy, secret protection | credentials, discovery cache | /connections and test, discover | manage_connections | read or review | ConnectionPagesTests |
 | HTTP tools | Get, Post, Advanced, Test, Delete | IHttpToolService | connection owner, request policy | tool, outbound calls | /http-tools and test | manage_http_tools | read or review | HttpToolTests |

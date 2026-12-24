@@ -19,8 +19,9 @@ const answer = [
   '```', 'sample ⟦1⟧', '```', '',
   '[Untrusted](https://example.org/other) <button>Ignore</button> <img src="data:,">'
 ].join('\n');
-let controller;
-window.fetch = async url => {
+let controller, turnCount = 0;
+window.fetch = async (url, options) => {
+  if (url.endsWith('/cancel')) return Response.json({});
   if (url.endsWith('/config')) return Response.json({appearance:{title:'Fixture',panelBackground:'#ffffff'}});
   if (url.endsWith('/messages')) return Response.json({messages:[
     {role:'assistant', text:answer, citations:[file,site]},
@@ -28,7 +29,11 @@ window.fetch = async url => {
     {role:'assistant', text:'**Ordinary** [link](https://example.org) [[source:'+attachment.id+':page 1]]'},
     {role:'assistant', text:'**File only** ⟦1⟧', citations:[file]}
   ]});
-  if (url.endsWith('/turns')) return new Response(new ReadableStream({start(c){controller=c;}}),
+  if (url.endsWith('/turns')) return new Response(new ReadableStream({start(c){
+    controller=c;
+    turnCount++;
+    options.signal.addEventListener('abort', () => c.error(options.signal.reason));
+  }}),
     {headers:{'Content-Type':'text/event-stream'}});
   throw Error(url);
 };
@@ -62,7 +67,24 @@ async function run() {
   document.querySelector('textarea').value = 'Help';
   document.querySelector('#send').click();
   await tick();
-  emit('text.delta',{text:answer});
+  const input = document.querySelector('textarea');
+  const send = document.querySelector('#send');
+  const pending = () => document.querySelector('.reply-progress');
+  check(input.disabled && send.textContent === 'Stop' && document.querySelector('#new-conv').disabled, 'turn lock');
+  check(pending()?.querySelectorAll('i').length === 3, 'missing typing dots');
+  input.value = 'should not send';
+  input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));
+  send.dispatchEvent(new MouseEvent('click',{detail:2}));
+  input.value = '';
+  await tick();
+  check(turnCount === 1 && input.disabled, 'duplicate submission or accidental cancellation');
+  emit('turn.progress',{stage:'writing'});
+  await tick();
+  check(pending().textContent.includes('Writing'), 'missing progress update');
+  emit('text.delta',{text:'## Setup'});
+  await tick();
+  check(!pending() && input.disabled && document.querySelector('.streaming h2')?.textContent === 'Setup', 'first streamed chunk');
+  emit('text.delta',{text:answer.slice('## Setup'.length)});
   await tick();
   const live = document.querySelector('.streaming');
   check(live && !live.querySelector('a,button,img'), 'active content before citations');
@@ -72,6 +94,20 @@ async function run() {
   await tick();
   verify(live);
   check(document.querySelectorAll('.sources').length === 3, 'live sources');
+  check(!input.disabled && !pending() && send.textContent === 'Send', 'unlock after response');
+  input.value = 'Cancel before first delta';
+  send.click();
+  await tick();
+  send.click();
+  await tick();
+  check(!input.disabled && !pending(), 'unlock after Stop');
+  input.value = 'Test error';
+  send.click();
+  await tick();
+  emit('error',{message:'Fixture failure'});
+  controller.close();
+  await tick();
+  check(!pending() && !input.disabled && document.querySelector('.err'), 'unlock after failure');
   window.DOMPurify = undefined;
   document.querySelector('textarea').value = 'Fallback';
   document.querySelector('#send').click();

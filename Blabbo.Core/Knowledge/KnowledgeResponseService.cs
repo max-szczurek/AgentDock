@@ -17,7 +17,7 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
     internal const string Unavailable = "The assigned documentation is unavailable right now. Please try again after the library is ready.";
 
     public async Task<KnowledgeReply?> TryAnswerAsync(KnowledgeTurn request, string model, string apiKey, int maxTokens,
-        IReadOnlyList<JsonObject> system, CancellationToken ct, HostedMcpTurn? hostedTools = null)
+        IReadOnlyList<JsonObject> system, CancellationToken ct, HostedMcpTurn? hostedTools = null, Action? onWriting = null)
     {
         var evidence = await retrieval.RetrieveAsync(request, ct);
         if (!evidence.Engaged) return null;
@@ -65,6 +65,8 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
         question.Add(new JsonObject { ["type"] = "text", ["text"] = request.Text.Trim() });
         var messages = new List<JsonNode> { new JsonObject { ["role"] = "user", ["content"] = question } };
         var acc = new StreamingContentAccumulator();
+        // No answer text may leave this service until source access and citations are verified.
+        onWriting?.Invoke();
         await foreach (var chunk in claude.StreamAsync(
             new ClaudeRequest(model, Math.Min(maxTokens, 1536), [..system, instructions], messages, null), apiKey, ct))
         {

@@ -218,7 +218,14 @@ public sealed class ChatTurnService(
                 await using var knowledgeScope = scopes.CreateAsyncScope();
                 var knowledge = knowledgeScope.ServiceProvider.GetRequiredService<KnowledgeResponseService>();
                 var access = new KnowledgeTurn(r.Agent, r.Text, r.Session, r.Conversation, r.PreviewOwnerUserId, r.HostedKnowledge);
-                var answer = await knowledge.TryAnswerAsync(access, model.ModelId, apiKey, maxTokens, system, ct, r.HostedMcp);
+                void Progress(string stage)
+                {
+                    if (r.HostedKnowledge is null)
+                        Emit("turn.progress", new JsonObject { ["stage"] = stage });
+                }
+                if (r.Agent.KnowledgeEverPublished) Progress("checking");
+                var answer = await knowledge.TryAnswerAsync(access, model.ModelId, apiKey, maxTokens, system, ct,
+                    r.HostedMcp, () => Progress("writing"));
                 if (answer is not null)
                 {
                     inTok += answer.InputTokens;

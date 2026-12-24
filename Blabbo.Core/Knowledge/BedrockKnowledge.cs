@@ -270,7 +270,7 @@ public sealed class BedrockKnowledge(KnowledgeOptions options, Func<IAmazonBedro
         foreach (var result in results)
         {
             if (string.IsNullOrWhiteSpace(result.Content?.Text)) continue;
-            var text = result.Content.Text[..Math.Min(result.Content.Text.Length, 1600)];
+            var text = KnowledgeExcerpt.ForQuery(result.Content.Text, query);
             var location = result.Location;
             // AWS reserves this metadata key. Matching a URL alone cannot establish provenance for overlapping crawls.
             var providerId = DataSourceId(result);

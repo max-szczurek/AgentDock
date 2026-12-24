@@ -4,6 +4,7 @@ Blabbo lets you configure a Claude agent, test a private draft, and publish it a
 
 ## Contents
 
+- [Quick answers for common settings](#quick-answers-for-common-settings)
 - [Create and secure your account](#create-and-secure-your-account)
 - [Set up your Anthropic key](#set-up-your-anthropic-key)
 - [Create, preview and publish an agent](#create-preview-and-publish-an-agent)
@@ -20,6 +21,20 @@ Blabbo lets you configure a Claude agent, test a private draft, and publish it a
 - [Inspect history and operate safely](#inspect-history-and-operate-safely)
 - [Troubleshoot common problems](#troubleshoot-common-problems)
 - [Glossary](#glossary)
+
+## Quick answers for common settings
+
+**Where do I add an Anthropic API key or refresh the model catalog?** Open **Settings → Anthropic API key**, enter your Anthropic API key, and choose **Verify and save**. Under **Settings → Models**, choose **Refresh models** to recheck model availability. The key field is write-only. Keep the key out of chat.
+
+**How do I throw away an unpublished draft and return to the published settings?** Open the agent, expand **Review and publish**, expand **Discard private changes**, and select **Discard draft**. This is available when there is a published revision to keep. Publishing the draft would apply its changes.
+
+**How do I stay on the newest available Claude model in a family?** In **Agents → Edit → Model**, pick the **Default model family** and leave **Pin to a specific model id (optional)** blank. Blabbo selects the current available model in that family. To block fallback to other families, enable **Use only the default model family** and turn off visitor model selection. A locked agent reports temporary unavailability when the family is unavailable.
+
+**How do I give visitors a choice between Haiku and Sonnet?** In **Agents → Edit → Model → Model options**, turn on **Let visitors choose a model** and select Haiku and Sonnet under **Allowed families**. Keep **Use only the default model family** off. Choose **Save draft** and **Publish draft**. The picker appears in the published widget.
+
+**How do I start a private preview?** Open **Agents → Edit**, save the changes with **Save draft**, and select **Show preview**. The dashboard **Preview** action can also open a private test. Start a fresh conversation with **New chat** to test a setting without previous messages.
+
+**Can I switch Blabbo Help to Opus?** The Blabbo Help widget uses only Haiku. The instructions above for visitor model choice apply to agents that you own and configure.
 
 ## Create and secure your account
 

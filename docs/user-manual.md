@@ -62,7 +62,7 @@ Send the key only through an HTTPS Authorization header using the Bearer scheme.
 
 Use the [management reference](https://github.com/max-szczurek/blabbo/blob/main/docs/management.md#manage-skills-and-tools) to upload a Markdown skill, configure connections, discover MCP tools and test HTTP requests. Changes to shared definitions can affect live agents immediately. To stage a change, create a new definition, update the agent’s draft assignments, then review and publish. To detach one tool, keep the remaining assignments and publish again. Other agents can continue using that tool.
 
-For an end-to-end check, choose **Test skill and tool access** in the one-time key dialog and select **Run tool test**. The test uses your Anthropic account and a public random ID service. It publishes a temporary Haiku agent, checks a skill and a read-only HTTP call, removes the tool, republishes and checks the execution count. Leave the dialog open through cleanup. If interrupted, remove the matching test agent, tool, connection and skill in that order. Revoke any temporary key.
+For an end-to-end check, choose **Test skill and tool access** in the one-time key dialog and select **Run tool test**. The test uses your Anthropic account and a sample ticket in Blabbo’s public GitHub repository. It publishes a temporary Haiku agent, checks a skill and a read-only HTTP call, removes the tool, republishes and checks the execution count. Leave the dialog open through cleanup. If interrupted, remove the matching test agent, tool, connection and skill in that order. Revoke any temporary key.
 
 ### Manage knowledge with a personal key
 

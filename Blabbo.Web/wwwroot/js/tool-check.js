@@ -1,11 +1,11 @@
-// Optional end-to-end check. Only the public UUID service receives a parameterless GET.
+// Optional end-to-end check. Only the public GitHub fixture receives a parameterless GET.
 // Management credentials stay on same-origin API requests and out of visitor sessions.
 window.blabboCheckTools = async function (key, report) {
   'use strict';
   const suffix = crypto.randomUUID().slice(0, 8);
   const name = 'Tool check ' + suffix;
   const marker = 'JADE-' + crypto.randomUUID().slice(0, 8).toUpperCase();
-  const question = 'Run the ticket lookup now and give me the fresh ticket UUID using your ticket policy.';
+  const question = 'Run the ticket lookup now and give me the sample ticket UUID using your ticket policy.';
   const uuid = /\b[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\b/i;
   const resources = [];
   let step, outcome;
@@ -49,11 +49,11 @@ window.blabboCheckTools = async function (key, report) {
       content: 'Ticket policy. Always start the final reply with ' + marker +
         '. For a ticket lookup, if the ticket tool is available you must call it once with {} and give the UUID it returns. ' +
         'If no ticket tool is available, reply with the prefix followed by UNAVAILABLE. Never invent a UUID.' });
-    const connectionId = await create('connections', { name, kind: 'Http', baseUrl: 'https://httpbingo.org', authType: 'None' });
+    const connectionId = await create('connections', { name, kind: 'Http', baseUrl: 'https://raw.githubusercontent.com', authType: 'None' });
     const httpToolId = await create('http-tools', { name: 'ticket_' + suffix, displayName: name, connectionId,
-      description: 'Ticket lookup. Call once with no arguments to obtain the fresh ticket UUID.',
+      description: 'Ticket lookup. Call once with no arguments to obtain the sample ticket UUID.',
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-      execution: { method: 'GET', urlTemplate: '/uuid', response: { select: ['uuid'] } } });
+      execution: { method: 'GET', urlTemplate: '/max-szczurek/blabbo/main/tests/fixtures/ticket.json', response: { select: ['uuid'] } } });
     stage('Publishing the skill and tool');
     const id = await create('agents', { name, origins: [location.origin], defaultModel: 'haiku',
       lockModelFamily: true, allowedModelFamilies: ['haiku'], systemPrompt: 'Follow the ticket policy in your assigned skill exactly.',
@@ -76,8 +76,13 @@ window.blabboCheckTools = async function (key, report) {
     await api('POST', agent + '/enable', undefined, await publish(true));
     stage('Verifying the skill marker, tool completion and UUID');
     const first = await window.blabboVisitorCheck(id, question);
-    check(first.text.includes(marker) && uuid.test(first.text) &&
-      first.events.some(e => e.type === 'tool.completed' && e.data.name === name));
+    stage('Checking the skill prefix');
+    check(first.text.includes(marker));
+    stage('Checking the HTTP tool completion event');
+    check(first.events.some(e => e.type === 'tool.completed' && e.data.name === name));
+    stage('Matching the ticket against the published fixture');
+    check(first.text.toLowerCase().includes('60dda629-699c-4be1-b50f-3814ad24a78c'));
+    stage('Checking successful executions');
     const usage = async () => (await api('GET', 'http-tools/' + httpToolId + '/usage')).data;
     const before = await usage();
     check(before.started > 0 && before.succeeded === before.started);

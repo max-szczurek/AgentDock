@@ -209,5 +209,5 @@ textarea.mono { font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
 #key-result { min-height: 1.6em; }
 #issue-key { max-width: 32rem; }
 
-#publish-check, #knowledge-check { margin-top: 16px; }
-#publish-check summary, #knowledge-check summary { color: var(--link); cursor: pointer; }
+#issued-key details { margin-top: 16px; }
+#issued-key summary { color: var(--link); cursor: pointer; }

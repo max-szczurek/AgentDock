@@ -15,6 +15,7 @@ internal static class ManagementWrites
     public static void MapAgentWrites(this RouteGroupBuilder api)
     {
         api.MapPost("/agents", (Delegate)((HttpContext ctx) => WriteAsync(ctx, "create", null)));
+        api.MapPut("/agents/{id:guid}/bindings", (Guid id, HttpContext ctx) => WriteAsync(ctx, "bindings", id));
         api.MapPut("/agents/{id:guid}/knowledge", (Guid id, HttpContext ctx) => WriteAsync(ctx, "knowledge", id));
         api.MapPatch("/agents/{id:guid}/draft", (Guid id, HttpContext ctx) => WriteAsync(ctx, "draft", id));
         api.MapDelete("/agents/{id:guid}", (Guid id, HttpContext ctx) => WriteAsync(ctx, "delete", id));
@@ -37,7 +38,7 @@ internal static class ManagementWrites
             return Error(400, "idempotency_key_required");
         if (op == "knowledge" && !ctx.RequestServices.GetRequiredService<KnowledgeOptions>().Allows(owner))
             return Error(404, "not_found");
-        var settings = op is "create" or "draft" or "knowledge";
+        var settings = op is "create" or "draft" or "knowledge" or "bindings";
         if (settings && !request.HasJsonContentType()) return Error(415, "json_required");
         const int max = 256 * 1024;
         if (request.ContentLength > max) return Error(413, "body_too_large");
@@ -103,10 +104,20 @@ internal static class ManagementWrites
                     : await drafts.SaveAsync(owner, resource, input, ct);
                 if (result.Success) resource = result.Agent!.Id;
                 break;
+            case "bindings":
+                try
+                {
+                    var errors = await ManagementBindings.SaveAsync(ctx.RequestServices, owner, resource, working!.ConcurrencyStamp,
+                        body.GetBuffer().AsMemory(0, (int)body.Length), ct);
+                    if (errors.Count != 0)
+                        return Results.Json(new { error = "invalid_bindings", details = errors }, statusCode: 422);
+                }
+                catch (JsonException) { return Error(400, "invalid_bindings"); }
+                break;
             case "knowledge":
                 try
                 {
-                    var selection = ManagementKnowledge.Parse<ManagementKnowledge.Selection>(
+                    var selection = ManagementJson.Parse<ManagementKnowledge.Selection>(
                         body.GetBuffer().AsSpan(0, (int)body.Length));
                     if (selection.Libraries == null || selection.VisitorSources == null ||
                         selection.VisitorSources.Any(x => x == null || x.SourceId == Guid.Empty || x.SourceVersion < 0) ||

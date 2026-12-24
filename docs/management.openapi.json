@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "Blabbo management API",
-    "version": "1.2.0"
+    "version": "1.3.0"
   },
   "servers": [
     {
@@ -317,6 +317,240 @@
           }
         },
         "additionalProperties": false
+      },
+      "SkillCreate": {
+        "type": "object",
+        "required": [
+          "fileName",
+          "content"
+        ],
+        "properties": {
+          "fileName": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SkillEdit": {
+        "type": "object",
+        "required": [
+          "content"
+        ],
+        "properties": {
+          "content": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ConnectionBody": {
+        "type": "object",
+        "required": [
+          "name",
+          "kind",
+          "baseUrl",
+          "authType"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "Mcp",
+              "Http"
+            ]
+          },
+          "baseUrl": {
+            "type": "string"
+          },
+          "authType": {
+            "type": "string",
+            "enum": [
+              "None",
+              "Bearer"
+            ]
+          },
+          "bearerToken": {
+            "type": "string",
+            "writeOnly": true
+          },
+          "staticHeaders": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "writeOnly": true
+          },
+          "timeoutSeconds": {
+            "type": "integer",
+            "minimum": 5,
+            "maximum": 60
+          }
+        },
+        "additionalProperties": false
+      },
+      "HttpDefinition": {
+        "type": "object",
+        "required": [
+          "name",
+          "displayName",
+          "description",
+          "connectionId",
+          "inputSchema",
+          "execution"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "connectionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "inputSchema": {
+            "type": "object"
+          },
+          "execution": {
+            "type": "object",
+            "properties": {
+              "method": {
+                "type": "string"
+              },
+              "urlTemplate": {
+                "type": "string"
+              },
+              "parameters": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "bodyMode": {
+                "type": "string"
+              },
+              "staticQuery": {
+                "type": "object"
+              },
+              "response": {
+                "type": "object"
+              },
+              "timeoutSeconds": {
+                "type": "integer"
+              }
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "McpGrant": {
+        "type": "object",
+        "required": [
+          "toolName",
+          "requiresConfirmation",
+          "schemaHash"
+        ],
+        "properties": {
+          "toolName": {
+            "type": "string"
+          },
+          "requiresConfirmation": {
+            "type": "boolean"
+          },
+          "schemaHash": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "McpLink": {
+        "type": "object",
+        "required": [
+          "connectionId",
+          "alias",
+          "enabled",
+          "tools"
+        ],
+        "properties": {
+          "connectionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "alias": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/McpGrant"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "HttpGrant": {
+        "type": "object",
+        "required": [
+          "httpToolId",
+          "enabled",
+          "requiresConfirmation"
+        ],
+        "properties": {
+          "httpToolId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "requiresConfirmation": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "Bindings": {
+        "type": "object",
+        "required": [
+          "skills",
+          "mcp",
+          "httpTools"
+        ],
+        "properties": {
+          "skills": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "mcp": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/McpLink"
+            }
+          },
+          "httpTools": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HttpGrant"
+            }
+          }
+        },
+        "additionalProperties": false
       }
     },
     "parameters": {
@@ -357,6 +591,15 @@
       },
       "sourceId": {
         "name": "sourceId",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "ResourceId": {
+        "name": "id",
         "in": "path",
         "required": true,
         "schema": {
@@ -1693,6 +1936,568 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/Selection"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/skills": {
+      "get": {
+        "summary": "List skills",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "List skills"
+          },
+          "default": {
+            "description": "Request failed. See management reference."
+          }
+        }
+      },
+      "post": {
+        "summary": "Create skill",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Create skill"
+          },
+          "default": {
+            "description": "Request failed. See management reference."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillCreate"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/skills/{id}": {
+      "get": {
+        "summary": "Read skill",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ResourceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Read skill",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed. See management reference."
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete unused skill",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ResourceId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Delete unused skill"
+          },
+          "default": {
+            "description": "Request failed. See management reference."
+          }
+        }
+      },
+      "patch": {
+        "summary": "Edit Markdown content",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ResourceId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Edit Markdown content"
+          },
+          "default": {
+            "description": "Request failed. See management reference."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillEdit"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/connections": {
+      "get": {
+        "summary": "List connections",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "List connections"
+          },
+          "default": {
+            "description": "Request failed. See management reference."
+          }
+        }
+      },
+      "post": {
+        "summary": "Create connection",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Create connection"
+          },
+          "default": {
+            "description": "Request failed. See management reference."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectionBody"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/connections/{id}": {
+      "get": {
+        "summary": "Read connection",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ResourceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Read connection",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed. See management reference."
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete unused connection",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ResourceId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Delete unused connection"
+          },
+          "default": {
+            "description": "Request failed. See management reference."
+          }
+        }
+      },
+      "put": {
+        "summary": "Update connection",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ResourceId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Update connection"
+          },
+          "default": {
+            "description": "Request failed. See management reference."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectionBody"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/connections/{id}/test": {
+      "post": {
+        "summary": "Test connection",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ResourceId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Test connection"
+          },
+          "default": {
+            "description": "Request failed. See management reference."
+          }
+        }
+      }
+    },
+    "/http-tools": {
+      "get": {
+        "summary": "List HTTP tools",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "List HTTP tools"
+          },
+          "default": {
+            "description": "Request failed. See management reference."
+          }
+        }
+      },
+      "post": {
+        "summary": "Create HTTP tool",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Create HTTP tool"
+          },
+          "default": {
+            "description": "Request failed. See management reference."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HttpDefinition"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/http-tools/{id}": {
+      "get": {
+        "summary": "Read HTTP tool",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ResourceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Read HTTP tool",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed. See management reference."
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete unused HTTP tool",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ResourceId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Delete unused HTTP tool"
+          },
+          "default": {
+            "description": "Request failed. See management reference."
+          }
+        }
+      },
+      "put": {
+        "summary": "Update HTTP tool",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ResourceId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Update HTTP tool"
+          },
+          "default": {
+            "description": "Request failed. See management reference."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HttpDefinition"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/http-tools/{id}/test": {
+      "post": {
+        "summary": "Test HTTP tool",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ResourceId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Test HTTP tool"
+          },
+          "default": {
+            "description": "Request failed. See management reference."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/connections/{id}/discover": {
+      "post": {
+        "summary": "Refresh MCP tool schemas",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ResourceId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Refresh MCP tool schemas"
+          },
+          "default": {
+            "description": "Request failed. See management reference."
+          }
+        }
+      }
+    },
+    "/http-tools/{id}/usage": {
+      "get": {
+        "summary": "Read retained execution counts",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ResourceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Read retained execution counts"
+          },
+          "default": {
+            "description": "Request failed. See management reference."
+          }
+        }
+      }
+    },
+    "/agents/{id}/bindings": {
+      "get": {
+        "summary": "Read draft and published bindings",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ResourceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Read draft and published bindings",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "effective",
+                    "published"
+                  ],
+                  "properties": {
+                    "effective": {
+                      "$ref": "#/components/schemas/Bindings"
+                    },
+                    "published": {
+                      "type": "object",
+                      "nullable": true,
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Bindings"
+                        }
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed. See management reference."
+          }
+        }
+      },
+      "put": {
+        "summary": "Replace draft skills and tool grants",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ResourceId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Replace draft skills and tool grants",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed. See management reference."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Bindings"
               }
             }
           }

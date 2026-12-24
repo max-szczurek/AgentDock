@@ -58,6 +58,12 @@ Use [Settings → Personal API keys](https://blabbo.dev/Settings/ApiKeys) for se
 
 Send the key only through an HTTPS Authorization header using the Bearer scheme. Never put it in a URL, chat, browser application, widget, screenshot or repository. Personal keys can create, edit, publish, duplicate, enable, disable and delete agents. GET /api/v1/auth/check returns 204 for a valid key and 401 for a rejected key. GET /api/v1/agents lists your agents. Append /{id} for selected settings and /{id}/changes for differences in those settings. See the [management reference](https://github.com/max-szczurek/blabbo/blob/main/docs/management.md) for examples and coverage.
 
+### Manage skills and tools with a personal key
+
+Use the [management reference](https://github.com/max-szczurek/blabbo/blob/main/docs/management.md#manage-skills-and-tools) to upload a Markdown skill, configure connections, discover MCP tools and test HTTP requests. Changes to shared definitions can affect live agents immediately. To stage a change, create a new definition, update the agent’s draft assignments, then review and publish. To detach one tool, keep the remaining assignments and publish again. Other agents can continue using that tool.
+
+For an end-to-end check, choose **Test skill and tool access** in the one-time key dialog and select **Run tool test**. The test uses your Anthropic account and a public random ID service. It publishes a temporary Haiku agent, checks a skill and a read-only HTTP call, removes the tool, republishes and checks the execution count. Leave the dialog open through cleanup. If interrupted, remove the matching test agent, tool, connection and skill in that order. Revoke any temporary key.
+
 ### Manage knowledge with a personal key
 
 Pilot accounts can manage libraries, add or replace sources, and select exact source revisions for each agent. In the [management reference](management.md#manage-knowledge), follow the library sync, eligibility, draft and publication steps in order. Owner search can return private information. Never forward its results to visitors.

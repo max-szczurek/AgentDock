@@ -39,6 +39,11 @@
                 <p>Create a temporary disabled agent, edit its draft, verify publication and remove it. No visitor access or model calls. Keep this page open until the test finishes.</p>
                 <button type="button" class="secondary" id="run-publish">Run publish test</button>
             </details>
+            <details id="tool-check">
+                <summary>Test skill and tool access</summary>
+                <p>Publish a temporary agent, request a random ID from httpbingo.org, remove the tool and publish again. Uses your Anthropic key for two visitor questions. Keep this dialog open until cleanup finishes.</p>
+                <button type="button" class="secondary" id="run-tools">Run tool test</button>
+            </details>
             @if (Model.KnowledgePilot)
             {
                 <details id="knowledge-check">
@@ -90,4 +95,6 @@
     {
         <script src="~/js/knowledge-check.js" asp-append-version="true" defer></script>
     }
+    <script src="~/js/visitor-check.js" asp-append-version="true" defer></script>
+    <script src="~/js/tool-check.js" asp-append-version="true" defer></script>
     <script src="~/js/personal-keys.js" asp-append-version="true" defer></script> }

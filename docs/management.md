@@ -47,7 +47,7 @@ For existing agents, send the **quoted ETag** from GET /agents/{id} or the prece
 | POST /agents/{id}/enable or /disable | Turn visitor access on or off. Publication is required to enable. |
 | DELETE /agents/{id} | Remove the agent and its draft and revoke their visitor sessions. |
 
-Only create and patch take a body. Send application/json up to 256 KiB. Omitted fields are preserved, nested objects merge, arrays replace, and an empty array clears a list where allowed. Clear `description` and `pinnedModelId` with null. Clear `systemPrompt`, `appearance.welcomeMessage` and `appearance.placeholder` with an empty string. Instructions are write-only. Unknown fields, duplicate names, wrong types or empty patches return 400. Invalid combinations return 422 with details. Never send the whole read response as a patch. For knowledge use the separate endpoint below. Skills and tool assignments still use the editor.
+Only create and patch take a body. Send application/json up to 256 KiB. Omitted fields are preserved, nested objects merge, arrays replace, and an empty array clears a list where allowed. Clear `description` and `pinnedModelId` with null. Clear `systemPrompt`, `appearance.welcomeMessage` and `appearance.placeholder` with an empty string. Instructions are write-only. Unknown fields, duplicate names, wrong types or empty patches return 400. Invalid combinations return 422 with details. Never send the whole read response as a patch. For knowledge use the separate endpoint below. Use /agents/{id}/bindings for skills and tools.
 
 Use the [OpenAPI schemas](management.openapi.json) for exact field names. Model families are haiku, sonnet and opus. Include the default family in allowedModelFamilies. Locking a family requires clearing pinnedModelId and disabling showModelSelector.
 
@@ -86,6 +86,59 @@ if input("Publish the entire reviewed draft? Type publish to continue. ") == "pu
 ```
 
 To try the flow without changing an existing agent, open **Test draft publishing** in the one-time personal key dialog. Keep the page open until it confirms removal of the temporary disabled agent.
+
+## Manage skills and tools
+
+Shared resource edits take effect for all agents using them. To stage a change, create a separate resource and switch the assignment in the draft. Deletion returns 409 while a dependency is in use. Remove assignments and publish first.
+
+Every write requires a new UUID in Idempotency-Key. For writes to an existing resource, send its latest individual GET ETag in If-Match. Reload after changing it. Creation returns 201 with an id, update returns 200 and deletion returns 204. The request limit is 512 KiB for resources and 256 KiB for bindings.
+
+| Path under /api/v1 | Methods and behavior |
+| --- | --- |
+| /skills | GET list, POST one UTF-8 Markdown file as multipart field file or JSON with fileName and content. Limit 64 KiB. Duplicate filenames return 409. |
+| /skills/{id} | GET content and rendered previewHtml, PATCH with content, DELETE |
+| /connections | GET list, POST with name, kind (Http or Mcp), baseUrl, authType (None or Bearer), optional bearerToken, staticHeaders and timeoutSeconds (default 30) |
+| /connections/{id} | GET settings, header names and discovered tools, PUT configuration, DELETE |
+| /connections/{id}/test | POST without a body. Check ok and toolCount. |
+| /connections/{id}/discover | POST without a body to refresh MCP tools. GET the connection to review toolName, inputSchema, schemaHash and defaultConfirm. |
+| /http-tools | GET list, POST an HTTP tool definition like the one below |
+| /http-tools/{id} | GET definition and version, PUT full definition, DELETE |
+| /http-tools/{id}/test | POST sample JSON arguments, even {} for no parameters. Inspect ran, isError, status, httpStatus and durationMs. |
+| /http-tools/{id}/usage | GET started and succeeded counts across retained agent executions. Direct tests are excluded. |
+| /agents/{id}/bindings | GET effective and published assignments or PUT the complete draft selection |
+
+Connection kinds are fixed. Use a base URL without a query or fragment. Put secrets only in bearerToken. Omitting the token or staticHeaders preserves them at the same URL with unchanged authentication. Changing the URL drops omitted headers and requires a fresh token for Bearer. To remove credentials choose None and supply empty headers.
+
+**Tests make real requests** and may modify remote data. Review the target and arguments first. Blabbo reserves each test or discovery request before calling the service. Reusing the same UUID returns 409 without repeating the call. If the result was lost, check the remote service before trying again. Raw test output and credential values are excluded from responses.
+
+### Example HTTP tool and assignment
+
+Create an Http connection to a service you control. Replace the example ID with the returned connection ID and POST to /http-tools.
+
+~~~json
+{
+  "name": "inventory_status",
+  "displayName": "Inventory status",
+  "description": "Read current warehouse availability.",
+  "connectionId": "11111111-1111-4111-8111-111111111111",
+  "inputSchema": {"type":"object","properties":{},"additionalProperties":false},
+  "execution": {"method":"GET","urlTemplate":"/availability","response":{"select":["available"]}}
+}
+~~~
+
+GET /agents/{id}/bindings. Start with effective and preserve every assignment you want to keep. Replace the sample skill and HTTP tool IDs with your own. PUT the selection using the agent ETag.
+
+~~~json
+{
+  "skills": ["22222222-2222-4222-8222-222222222222"],
+  "mcp": [],
+  "httpTools": [{"httpToolId":"33333333-3333-4333-8333-333333333333","enabled":true,"requiresConfirmation":false}]
+}
+~~~
+
+Skill order follows the array. Each MCP entry requires connectionId, alias, enabled and tools. Each tool requires toolName, requiresConfirmation and the exact schemaHash from discovery. Review changed schemas before granting access again. Use confirmation for consequential operations.
+
+All three arrays are required. Empty arrays clear their assignments. Review the full draft and POST /agents/{id}/publish with the new agent ETag and a fresh UUID. To withdraw only the HTTP tool above, keep skills and mcp, set httpTools to [], save and publish again.
 
 ## Manage knowledge
 

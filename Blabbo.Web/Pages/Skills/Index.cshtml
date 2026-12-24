@@ -35,7 +35,7 @@ Max @(SkillRules.MaxFileBytes / 1024) KB per file and @SkillRules.MaxFilesPerAcc
             @foreach (var s in Model.Items)
             {
                 <tr data-skill-id="@s.Id">
-                    <td><a href="/Skills/Edit/@s.Id">@s.DisplayName</a>@if (!string.IsNullOrEmpty(s.Description)) { <div class="muted">@s.Description</div> }</td>
+                    <td><a data-help-edit href="/Skills/Edit/@s.Id">@s.DisplayName</a>@if (!string.IsNullOrEmpty(s.Description)) { <div class="muted">@s.Description</div> }</td>
                     <td><code>@s.FileName</code></td>
                     <td>@(s.SizeBytes / 1024.0 < 0.1 ? $"{s.SizeBytes} B" : $"{s.SizeBytes / 1024.0:0.#} KB")</td>
                     <td>v@s.Version</td>

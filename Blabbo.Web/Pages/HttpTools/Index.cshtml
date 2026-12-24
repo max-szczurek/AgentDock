@@ -17,7 +17,7 @@
             @foreach (var t in Model.Items)
             {
                 <tr data-http-tool-id="@t.Tool.Id">
-                    <td><a href="/HttpTools/Edit/@t.Tool.Id">@t.Tool.DisplayName</a> <code>@t.Tool.Name</code></td>
+                    <td><a data-help-edit href="/HttpTools/Edit/@t.Tool.Id">@t.Tool.DisplayName</a> <code>@t.Tool.Name</code></td>
                     <td>@t.Method</td>
                     <td>@t.ConnectionName</td>
                     <td>@t.UsedByAgents agent@(t.UsedByAgents == 1 ? "" : "s")</td>

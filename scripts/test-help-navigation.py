@@ -1,0 +1,51 @@
+"""Run the real loader and iframe with fixture responses and no account or credentials."""
+import os
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from threading import Thread
+
+root = Path(__file__).resolve().parents[1]
+web = root / "Blabbo.Web/wwwroot"
+frame = b"""<!doctype html>
+<div id="app" data-agent-id="test" data-page-session="1"></div>
+<script>
+window.fetch = async url => {
+  if (url.endsWith('/turns')) return new Response('event: text.delta\\ndata: {"text":"model upload"}\\n\\n',
+    {headers:{'Content-Type':'text/event-stream'}});
+  return Response.json({token:'fixture',id:'test',appearance:{title:'Fixture'}});
+};
+</script>
+<script src="/widget/v1/embed.js"></script>"""
+files = {"/": (root / "tests/help-navigation.html").read_bytes(),
+         "/embed/help": frame, "/embed/customer": frame}
+for asset in ["js/console.js", "js/help-navigation.js", "widget/v1/embed.js", "widget/v1/blabbo.js"]:
+    files["/" + asset] = (web / asset).read_bytes()
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        path = self.path.split("?")[0]
+        if path not in files:
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/javascript" if path.endswith(".js") else "text/html")
+        self.end_headers()
+        self.wfile.write(files[path])
+
+
+chrome = os.environ.get("CHROME_BIN") or (
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" if sys.platform == "darwin" else "google-chrome")
+with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server, tempfile.TemporaryDirectory() as profile:
+    Thread(target=server.serve_forever, daemon=True).start()
+    dom = subprocess.check_output([chrome, "--headless", "--disable-background-networking", "--no-first-run",
+        "--user-data-dir=" + profile, "--virtual-time-budget=6000", "--dump-dom",
+        f"http://127.0.0.1:{server.server_port}/"], text=True, timeout=45)
+    server.shutdown()
+    result = next(line for line in dom.splitlines() if '<output id="result">' in line)
+    print(result)
+    if ">PASS</output>" not in result:
+        sys.exit(1)

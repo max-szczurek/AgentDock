@@ -1,0 +1,92 @@
+<!doctype html>
+<meta charset="utf-8">
+<output id="result">Running</output>
+<main>
+  <h1 data-knowledge-progress-url="fixture">Fixture</h1>
+  <nav class="editor-nav"><a href="#instructions">Instructions</a><a href="#model">Model</a></nav>
+  <a id="new-agent" href="/Agents/Edit">New agent</a>
+  <article class="agent-card"><h2><a href="/Agents/Edit/one">A</a></h2></article>
+  <article class="agent-card"><h2><a href="/Agents/Edit/two">B</a></h2></article>
+  <table><tr><td><a data-help-edit href="/Skills/Edit/three">Example skill</a></td></tr></table>
+  <form id="agent-settings">
+    <span id="draft-state"></span><input id="section-on-save">
+    <fieldset id="instructions"><textarea>Existing draft</textarea></fieldset>
+    <fieldset id="model" hidden></fieldset>
+    <details class="quick-advanced"></details>
+  </form>
+  <section data-knowledge-library="one"><h2>First</h2><details id="upload-one" data-help-source="upload"></details></section>
+  <section data-knowledge-library="two"><h2>Second</h2><details id="upload-two" data-help-source="upload"></details></section>
+</main>
+<script>
+const roots = {};
+// Keep references to the two shadow roots for assertions in this test document.
+const attach = Element.prototype.attachShadow;
+Element.prototype.attachShadow = function(options) {
+  const root = attach.call(this, options);
+  if (this.dataset.blabbo) roots[this.dataset.blabbo] = root;
+  return root;
+};
+window.fetch = async () => Response.json({appearance:{title:'Test',panelWidth:380,panelHeight:600}});
+</script>
+<script src="/js/console.js"></script>
+<script src="/js/help-navigation.js" data-agent-id="help" data-routes='[
+ {"key":"agent.model","label":"Model","href":"/#model","terms":"model|haiku"},
+ {"key":"upload","label":"Upload","href":"/#help-upload","terms":"upload"},
+ {"key":"skills.edit","label":"Choose a skill","href":"/#edit-skills","terms":"edit a skill"},
+ {"key":"bad","label":"Bad","href":"//example.org","terms":"redirect"}
+]'></script>
+<script src="/widget/v1/blabbo.js" data-agent-id="help" data-page-session="true"></script>
+<script src="/widget/v1/blabbo.js" data-agent-id="customer" data-page-session="true"></script>
+<script>
+function check(condition, message) { if (!condition) throw Error(message); }
+async function until(fn, message) {
+  for (let i = 0; i < 150; i++) {
+    if (fn()) return;
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  throw Error(message);
+}
+async function ask(root, text) {
+  if (!root.querySelector('.open')) root.querySelector('.btn').click();
+  const frame = root.querySelector('iframe');
+  await until(() => frame.contentDocument?.querySelector('textarea'), 'widget init');
+  const doc = frame.contentDocument;
+  const input = doc.querySelector('textarea');
+  input.value = text;
+  doc.querySelector('#send').click();
+  await until(() => !input.disabled, 'turn');
+}
+async function run() {
+  await until(() => roots.help && roots.customer, 'loaders');
+  const root = roots.help;
+  const draft = document.querySelector('textarea');
+  draft.value = 'Unsaved';
+  draft.dispatchEvent(new Event('input',{bubbles:true}));
+  await ask(root,'How do I select Haiku?');
+  const link = () => root.querySelector('.help-links a');
+  await until(() => link(), 'missing suggestion');
+  check(link().hash === '#model' && !location.hash, 'wrong or automatic destination');
+  link().click();
+  check(!document.getElementById('model').hidden && document.activeElement.id === 'model', 'editor section');
+  check(draft.value === 'Unsaved' && !root.querySelector('.open'), 'lost edits or obstructed editor');
+  await ask(root,'Upload a document');
+  await until(() => link()?.hash === '#help-upload', 'upload destination');
+  link().click();
+  const choices = document.querySelectorAll('#help-choices a');
+  check(choices.length === 2, 'expected a library choice');
+  choices[1].click();
+  await until(() => document.getElementById('upload-two').open, 'selected library');
+  check(!document.getElementById('upload-one').open, 'wrong library');
+  location.hash = 'choose-model';
+  await until(() => document.querySelectorAll('#help-choices a').length === 2, 'choose agent');
+  check(document.querySelectorAll('#help-choices a')[1].getAttribute('href') === '/Agents/Edit/two#model', 'wrong editor');
+  location.hash = 'edit-skills';
+  await until(() => document.querySelector('#help-choices a')?.pathname === '/Skills/Edit/three', 'skill editor');
+  await ask(root,'redirect');
+  await until(() => !link(), 'unsafe URL');
+  await ask(roots.customer,'Haiku');
+  check(!roots.customer.querySelector('.help-links'), 'customer got Help navigation');
+  check(!link(), 'customer changed Help navigation');
+}
+run().then(() => result.textContent = 'PASS', error => result.textContent = 'FAIL ' + error.message);
+</script>

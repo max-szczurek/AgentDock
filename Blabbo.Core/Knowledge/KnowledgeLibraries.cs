@@ -357,7 +357,9 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
                 : "The website sync failed. Check its crawler rules.");
             return false;
         }
-        if (source.LastSuccessfulSyncUtc is null && sync.Indexed == 0)
+        // A stopped job may already have indexed the current replacement, leaving nothing new for the retry.
+        if (source.LastSuccessfulSyncUtc is null && sync.Indexed == 0
+            && !(library.ReplacementSourceId == source.Id && await provider.HasIndexedDocumentAsync(library, source, ct)))
         {
             FailSource(library, source, source.Kind == KnowledgeSource.Document
                 ? "Bedrock indexed no text from a document. Check the file and try again."

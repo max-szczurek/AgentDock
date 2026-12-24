@@ -55,6 +55,7 @@ public interface IKnowledgeProvider
     Task<string> SourceStateAsync(KnowledgeLibrary library, KnowledgeSource source, CancellationToken ct);
     Task<string> StartAsync(KnowledgeLibrary library, KnowledgeSource source, CancellationToken ct);
     Task<KnowledgeSync> SyncStateAsync(KnowledgeLibrary library, KnowledgeSource source, CancellationToken ct);
+    Task<bool> HasIndexedDocumentAsync(KnowledgeLibrary library, KnowledgeSource source, CancellationToken ct) => Task.FromResult(false);
     Task DeleteAsync(string id, CancellationToken ct);
     Task DeleteSourceAsync(KnowledgeLibrary library, KnowledgeSource source, CancellationToken ct);
     Task<IReadOnlyList<KnowledgeHit>> SearchAsync(KnowledgeLibrary library, Guid agentId, Guid revisionId, string query, CancellationToken ct, bool forVisitors = false);
@@ -219,6 +220,33 @@ public sealed class BedrockKnowledge(KnowledgeOptions options, Func<IAmazonBedro
             + (job.Statistics?.NumberOfModifiedDocumentsIndexed ?? 0), job.Statistics?.NumberOfDocumentsFailed ?? 0);
     }
 
+    public async Task<bool> HasIndexedDocumentAsync(KnowledgeLibrary library, KnowledgeSource source, CancellationToken ct)
+    {
+        if (!options.DocumentsConfigured || library.SyncRequestId is not { } syncId
+            || source.AccountId != library.AccountId || source.LibraryId != library.Id
+            || source.DataSourceId is not { } sourceId || source.DocumentKey is not { } key)
+            return false;
+
+        var uri = $"s3://{options.DocumentBucket}/{key}";
+        if (!KnowledgeDocuments.HasCurrentObject(source, options.DocumentBucket, uri)) return false;
+
+        var locations = new RetrievalFilter
+        {
+            OrAll =
+            [
+                EqualTo("_source_uri", uri),
+                EqualTo("_source_uri", $"https://{options.DocumentBucket}.s3.amazonaws.com/{key}"),
+                EqualTo("_source_uri", $"https://{options.DocumentBucket}.s3.{options.Region}.amazonaws.com/{key}")
+            ]
+        };
+        var filter = new RetrievalFilter { AndAll = [EqualTo("_data_source_id", sourceId), locations] };
+        // This worker operation is scoped to the library and its sync request. It returns no passages to callers.
+        var results = await RetrieveAsync(library, library.Id, syncId, source.DocumentName ?? "Document", filter, 1, "NONE", ct);
+        return results.Any(result => !string.IsNullOrWhiteSpace(result.Content?.Text) && DataSourceId(result) == sourceId
+            && result.Location?.S3Location?.Uri is { } indexedUri
+            && KnowledgeDocuments.HasCurrentObject(source, options.DocumentBucket, indexedUri));
+    }
+
     public async Task DeleteAsync(string id, CancellationToken ct)
     {
         try { await provider().DeleteKnowledgeBaseAsync(new() { KnowledgeBaseId = id }, ct); }
@@ -233,43 +261,19 @@ public sealed class BedrockKnowledge(KnowledgeOptions options, Func<IAmazonBedro
             var allowed = library.Sources.Select(s => s.DataSourceId).Where(id => id is not null)
                 .Distinct(StringComparer.Ordinal).ToArray();
             if (allowed.Length == 0) return [];
-            var matches = allowed.Select(id => new RetrievalFilter
-            {
-                Equals = new() { Key = "_data_source_id", Value = id! }
-            }).ToList();
+            var matches = allowed.Select(id => EqualTo("_data_source_id", id!)).ToList();
             filter = matches.Count == 1 ? matches[0] : new() { OrAll = matches };
         }
 
-        var arn = $"arn:aws:bedrock:{options.Region}:{options.AwsAccountId}:knowledge-base/{library.KnowledgeBaseId}";
-        var policy = KnowledgeScope.CreateRetrievePolicy(library.AccountId, agentId, revisionId,
-            options.AwsAccountId, options.Region, [new(library.AccountId, agentId, revisionId, arn)]);
-        var issued = await sts().AssumeRoleAsync(new()
-        {
-            RoleArn = options.RetrievalRoleArn, RoleSessionName = $"blabbo-{agentId:N}",
-            DurationSeconds = 900, Policy = policy
-        }, ct);
-        var c = issued.Credentials;
-        using var runtime = new AmazonBedrockAgentRuntimeClient(
-            new SessionAWSCredentials(c.AccessKeyId, c.SecretAccessKey, c.SessionToken),
-            new AmazonBedrockAgentRuntimeConfig { RegionEndpoint = RegionEndpoint.GetBySystemName(options.Region), MaxErrorRetry = 0 });
-        var response = await runtime.RetrieveAsync(new()
-        {
-            KnowledgeBaseId = library.KnowledgeBaseId,
-            RetrievalQuery = new() { Text = query },
-            RetrievalConfiguration = new()
-            {
-                ManagedSearchConfiguration = new() { NumberOfResults = 10, RerankingModelType = "MANAGED", Filter = filter }
-            }
-        }, ct);
+        var results = await RetrieveAsync(library, agentId, revisionId, query, filter, 10, "MANAGED", ct);
         var hits = new List<KnowledgeHit>();
-        foreach (var result in response.RetrievalResults ?? [])
+        foreach (var result in results)
         {
             if (string.IsNullOrWhiteSpace(result.Content?.Text)) continue;
             var text = result.Content.Text[..Math.Min(result.Content.Text.Length, 1600)];
             var location = result.Location;
             // AWS reserves this metadata key. Matching a URL alone cannot establish provenance for overlapping crawls.
-            var providerId = result.Metadata?.TryGetValue("_data_source_id", out var value) == true && value.IsString()
-                ? value.AsString() : null;
+            var providerId = DataSourceId(result);
             if (forVisitors && providerId is null) continue;
             var sources = providerId is null || !forVisitors
                 ? library.Sources.AsEnumerable()
@@ -283,5 +287,37 @@ public sealed class BedrockKnowledge(KnowledgeOptions options, Func<IAmazonBedro
             if (hits.Count == 5) break;
         }
         return hits;
+    }
+
+    private static RetrievalFilter EqualTo(string key, string value) => new() { Equals = new() { Key = key, Value = value } };
+
+    private static string? DataSourceId(KnowledgeBaseRetrievalResult result) =>
+        result.Metadata?.TryGetValue("_data_source_id", out var value) == true && value.IsString() ? value.AsString() : null;
+
+    private async Task<List<KnowledgeBaseRetrievalResult>> RetrieveAsync(KnowledgeLibrary library, Guid scopeId, Guid revisionId,
+        string query, RetrievalFilter? filter, int resultCount, string reranking, CancellationToken ct)
+    {
+        var arn = $"arn:aws:bedrock:{options.Region}:{options.AwsAccountId}:knowledge-base/{library.KnowledgeBaseId}";
+        var policy = KnowledgeScope.CreateRetrievePolicy(library.AccountId, scopeId, revisionId,
+            options.AwsAccountId, options.Region, [new(library.AccountId, scopeId, revisionId, arn)]);
+        var issued = await sts().AssumeRoleAsync(new()
+        {
+            RoleArn = options.RetrievalRoleArn, RoleSessionName = $"blabbo-{scopeId:N}",
+            DurationSeconds = 900, Policy = policy
+        }, ct);
+        var c = issued.Credentials;
+        using var runtime = new AmazonBedrockAgentRuntimeClient(
+            new SessionAWSCredentials(c.AccessKeyId, c.SecretAccessKey, c.SessionToken),
+            new AmazonBedrockAgentRuntimeConfig { RegionEndpoint = RegionEndpoint.GetBySystemName(options.Region), MaxErrorRetry = 0 });
+        var response = await runtime.RetrieveAsync(new()
+        {
+            KnowledgeBaseId = library.KnowledgeBaseId,
+            RetrievalQuery = new() { Text = query },
+            RetrievalConfiguration = new()
+            {
+                ManagedSearchConfiguration = new() { NumberOfResults = resultCount, RerankingModelType = reranking, Filter = filter }
+            }
+        }, ct);
+        return response.RetrievalResults ?? [];
     }
 }

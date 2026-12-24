@@ -11,11 +11,63 @@ using Blabbo.Tests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Blabbo.Tests.Integration;
 
 public sealed partial class KnowledgePreviewTests
 {
+    [TestMethod]
+    [DataRow("COMPLETE", 0, true, "Ready", 1)]
+    [DataRow("COMPLETE", 0, false, "Failed", 1)]
+    [DataRow("COMPLETE", 1, true, "Failed", 0)]
+    [DataRow("STOPPED", 0, true, "Failed", 0)]
+    public async Task ZeroChangeReplacementRequiresIndexedEvidence(string jobState, int failedDocuments,
+        bool exactDocumentIndexed, string expectedState, int expectedChecks)
+    {
+        TestDb.RequireSql();
+        await using var owner = await AccountHarness.StartAsync();
+        var syncId = Guid.NewGuid();
+        var library = new KnowledgeLibrary
+        {
+            AccountId = owner.AccountId, Name = "Replacement retry", State = "Syncing", KnowledgeBaseId = "KNOWLEDG01",
+            SyncRequestId = syncId
+        };
+        var target = new KnowledgeSource
+        {
+            Kind = KnowledgeSource.Document, DocumentName = "updated.md", DocumentKey = "fixtures/updated.md",
+            DocumentState = "Stored", DataSourceId = "SOURCE0001", IngestionJobId = "JOB0000001", ApprovalVersion = 1
+        };
+        library.ReplacementSourceId = target.Id;
+        library.SyncSourceId = target.Id;
+        library.Sources.Add(target);
+        owner.Db.KnowledgeLibraries.Add(library);
+        await owner.Db.SaveChangesAsync();
+
+        var options = new KnowledgeOptions
+        {
+            AwsAccountId = "123456789012", ServiceRoleArn = "arn:aws:iam::123456789012:role/service",
+            RetrievalRoleArn = "arn:aws:iam::123456789012:role/retrieve", PilotAccounts = [owner.AccountId],
+            DocumentBucket = "blabbo-knowledge-123456789012-us-east-1-an"
+        };
+        var provider = new FailedReplacementProvider(target.Id, Guid.Empty)
+        {
+            SyncResult = new(jobState, 0, failedDocuments), ExactDocumentIndexed = exactDocumentIndexed
+        };
+        var libraries = new KnowledgeLibraries(owner.Db, options, provider, null!, TimeProvider.System,
+            NullLogger<KnowledgeLibraries>.Instance);
+        try
+        {
+            await libraries.AdvanceAsync(owner.AccountId, library.Id, synchronize: false, delete: false, CancellationToken.None);
+            Assert.AreEqual(expectedState, library.State);
+            Assert.AreEqual(expectedChecks, provider.IndexedChecks);
+            Assert.AreEqual(expectedState == "Ready" ? syncId : (Guid?)null, target.CompletedSyncRequestId);
+            Assert.AreEqual(expectedState == "Ready" ? null : target.Id, library.ReplacementSourceId);
+            Assert.AreEqual(1, target.ApprovalVersion);
+        }
+        finally { await owner.Db.KnowledgeLibraries.Where(l => l.Id == library.Id).ExecuteDeleteAsync(); }
+    }
+
     [TestMethod]
     public async Task ReplacementChecklistTracksEachAgentsPublishedApproval()
     {
@@ -309,6 +361,10 @@ public sealed partial class KnowledgePreviewTests
 
     private sealed class FailedReplacementProvider(Guid originalId, Guid untouchedId) : IKnowledgeProvider
     {
+        public KnowledgeSync SyncResult { get; init; } = new("FAILED", 0, 1);
+        public bool ExactDocumentIndexed { get; init; }
+        public int IndexedChecks { get; private set; }
+
         public Task<IReadOnlyList<KnowledgeHit>> SearchAsync(KnowledgeLibrary library, Guid agentId, Guid revisionId, string query,
             CancellationToken ct, bool forVisitors = false)
         {
@@ -332,7 +388,14 @@ public sealed partial class KnowledgePreviewTests
             return Task.FromResult("JOB0000001");
         }
         public Task<KnowledgeSync> SyncStateAsync(KnowledgeLibrary library, KnowledgeSource source, CancellationToken ct) =>
-            Task.FromResult(new KnowledgeSync("FAILED", 0, 1));
+            Task.FromResult(SyncResult);
+
+        public Task<bool> HasIndexedDocumentAsync(KnowledgeLibrary library, KnowledgeSource source, CancellationToken ct)
+        {
+            Assert.AreEqual(originalId, source.Id);
+            IndexedChecks++;
+            return Task.FromResult(ExactDocumentIndexed);
+        }
         public Task DeleteSourceAsync(KnowledgeLibrary library, KnowledgeSource source, CancellationToken ct) => throw new NotSupportedException();
         public Task DeleteAsync(string id, CancellationToken ct) => throw new NotSupportedException();
     }

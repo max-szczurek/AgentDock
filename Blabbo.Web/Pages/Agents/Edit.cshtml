@@ -262,7 +262,7 @@
                     @foreach (var source in library.Sources.Where(s => s.VisitorEligible && KnowledgeVisitorAccess.IsIndexed(s)).OrderBy(s => s.DocumentName ?? s.SeedUrl))
                     {
                         var approval = new KnowledgeSourceApproval(source.Id, source.ApprovalVersion);
-                        <label class="check">
+                        <label class="check" id="knowledge-source-approval-@source.Id">
                             <input type="checkbox" name="visitorSourceApprovals" value="@approval.FormValue"
                                    data-library-id="@library.Id" checked="@(Model.SelectedKnowledge.VisitorSources?.Contains(approval) == true)" />
                             Allow visitors to use @(source.DocumentName ?? source.SeedUrl)

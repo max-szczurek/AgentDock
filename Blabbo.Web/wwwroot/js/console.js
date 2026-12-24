@@ -122,7 +122,10 @@
       window.history.replaceState(null, '', '#' + id);
     });
   });
-  var initial = location.hash.slice(1) || new URLSearchParams(location.search).get('section');
+  var anchor = document.getElementById(location.hash.slice(1));
+  var initial = anchor?.closest('#knowledge') ? 'knowledge' : location.hash.slice(1);
+  if (!Array.from(sections).some(function (link) { return link.hash === '#' + initial; }))
+    initial = new URLSearchParams(location.search).get('section');
   var known = Array.from(sections).some(function (link) { return link.hash === '#' + initial; });
   if (!document.getElementById('errors')) selectSection(known ? initial : 'instructions');
 })();

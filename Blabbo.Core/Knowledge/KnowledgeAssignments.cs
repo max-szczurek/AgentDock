@@ -7,7 +7,8 @@ using Microsoft.EntityFrameworkCore;
 namespace Blabbo.Core.Knowledge;
 
 public sealed record KnowledgeSelection(IReadOnlyList<Guid> Libraries, bool Required,
-    IReadOnlyList<KnowledgeSourceApproval>? VisitorSources = null, bool VisitorApprovalNeedsReview = false);
+    IReadOnlyList<KnowledgeSourceApproval>? VisitorSources = null, bool VisitorApprovalNeedsReview = false,
+    IReadOnlyList<Guid>? VisitorSourcesNeedingReview = null);
 
 public sealed record KnowledgeSourceApproval(Guid SourceId, int SourceVersion)
 {
@@ -37,6 +38,7 @@ public sealed class KnowledgeAssignments(BlabboDbContext db, AgentDraftService d
             where link.AccountId == working.AccountId && link.AgentId == working.Id
             select new { link, library }).ToListAsync(ct);
         var selected = new List<KnowledgeSourceApproval>();
+        var changed = new List<Guid>();
         var needsReview = false;
         foreach (var entry in links)
         {
@@ -45,12 +47,13 @@ public sealed class KnowledgeAssignments(BlabboDbContext db, AgentDraftService d
             {
                 if (entry.library.Sources.Any(s => s.VisitorEligible && grant.Covers(s) && KnowledgeVisitorAccess.IsIndexed(s)))
                     selected.Add(new(grant.SourceId, grant.SourceVersion));
-                else needsReview = true;
+                else changed.Add(grant.SourceId);
             }
             // Existing expired library grants are a review hint, never a permission.
             if (grants.Length == 0 && entry.link.VisitorGrantId != null) needsReview = true;
         }
-        return new(links.Select(a => a.link.LibraryId).ToArray(), working.KnowledgeRequired, selected, needsReview);
+        return new(links.Select(a => a.link.LibraryId).ToArray(), working.KnowledgeRequired,
+            selected, needsReview || changed.Count > 0, changed);
     }
 
     public Task<IReadOnlyList<string>> SaveAsync(Guid accountId, Guid rootId, byte[]? revision,

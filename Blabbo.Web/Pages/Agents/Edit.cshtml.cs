@@ -75,6 +75,7 @@ public class EditModel(IAgentService agents, AgentDraftService drafts, IAnthropi
     public bool CanDiscard { get; private set; }
     public IReadOnlyList<KnowledgeLibrary> AvailableLibraries { get; private set; } = [];
     public KnowledgeSelection SelectedKnowledge { get; private set; } = new([], false);
+    public KnowledgeSelection PublishedKnowledge { get; private set; } = new([], false);
     public bool UsesPublicWidget { get; private set; }
     public bool CanTestWidgetHere { get; private set; }
     public bool HasDraft { get; private set; }
@@ -218,12 +219,15 @@ public class EditModel(IAgentService agents, AgentDraftService drafts, IAnthropi
     {
         AllSkills = await skillService.ListAsync(accountId, ct);
         if (agentId == null) return;
-        var agent = await drafts.FindAsync(accountId, agentId.Value, ct) ?? await agents.GetAsync(accountId, agentId.Value, ct);
+        var root = await agents.GetAsync(accountId, agentId.Value, ct);
+        var agent = await drafts.FindAsync(accountId, agentId.Value, ct) ?? root;
         if (agent is not null && knowledgeOptions.Allows(accountId))
         {
             KnowledgeEnabled = true;
             AvailableLibraries = await libraries.ListAsync(accountId, ct);
             SelectedKnowledge = await knowledge.LoadAsync(agent, ct);
+            if (root is { HasPublished: true })
+                PublishedKnowledge = agent.Id == root.Id ? SelectedKnowledge : await knowledge.LoadAsync(root, ct);
             UsesPublicWidget = agent.IdentityMode == "Public" && !HostedChatEndpoints.IsHostedAgent(config, agentId.Value);
             CanTestWidgetHere = UsesPublicWidget
                 && OriginNormalizer.TryNormalize($"{Request.Scheme}://{Request.Host}", out var origin, out _)
@@ -236,6 +240,29 @@ public class EditModel(IAgentService agents, AgentDraftService drafts, IAnthropi
         SkillChars = assigned.Sum(a => a.Content.Length);
         var blocks = InstructionAssembler.Assemble(prompt, assigned.Select(a => new SkillText(a.DisplayName, a.FileName, a.Version, a.Content)).ToList(), DateTimeOffset.UtcNow);
         AssembledPrompt = string.Join("\n\n---\n\n", blocks.Select(b => b["text"]!.GetValue<string>()));
+    }
+
+    public bool VisitorApprovalNeedsReview(Guid sourceId) =>
+        SelectedKnowledge.VisitorSourcesNeedingReview?.Contains(sourceId) == true
+        || PublishedKnowledge.VisitorSourcesNeedingReview?.Contains(sourceId) == true;
+
+    public VisitorSourceStatus SourceStatus(KnowledgeLibrary library, KnowledgeSource source)
+    {
+        if (library.State == "Deleting" || source.DocumentState == "Removing") return VisitorSourceStatus.Unavailable;
+        if (!source.VisitorEligible) return VisitorSourceStatus.PreviewOnly;
+        if (source.SyncFailure != null || source.DocumentState == "Uploading") return VisitorSourceStatus.CheckSource;
+        if (source.SyncQueued || library.State == "Syncing" && (library.SyncSourceId is null || library.SyncSourceId == source.Id)
+            && source.CompletedSyncRequestId != library.SyncRequestId)
+            return VisitorSourceStatus.Indexing;
+        if (!KnowledgeVisitorAccess.IsIndexed(source)) return VisitorSourceStatus.AwaitingIndexing;
+        if (!KnowledgeVisitorAccess.CanSearch(library) || !KnowledgeVisitorAccess.IsSearchableSource(library, source))
+            return library.State == "Syncing" ? VisitorSourceStatus.Indexing : VisitorSourceStatus.Unavailable;
+
+        var approval = new KnowledgeSourceApproval(source.Id, source.ApprovalVersion);
+        if (PublishedKnowledge.VisitorSources?.Contains(approval) == true)
+            return IsLive ? VisitorSourceStatus.Live : VisitorSourceStatus.Published;
+        if (SelectedKnowledge.VisitorSources?.Contains(approval) == true) return VisitorSourceStatus.ReadyToPublish;
+        return VisitorApprovalNeedsReview(source.Id) ? VisitorSourceStatus.NeedsApproval : VisitorSourceStatus.NotApproved;
     }
 
     private async Task LoadCatalogAsync(Guid accountId, CancellationToken ct)
@@ -315,4 +342,9 @@ public class EditModel(IAgentService agents, AgentDraftService drafts, IAnthropi
             Origins = (f.OriginsText ?? "").Split(['\n', '\r', ',', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList(),
         };
     }
+}
+
+public enum VisitorSourceStatus
+{
+    Live, Published, Indexing, AwaitingIndexing, CheckSource, NeedsApproval, ReadyToPublish, PreviewOnly, NotApproved, Unavailable
 }

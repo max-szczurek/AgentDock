@@ -40,12 +40,14 @@ public static class KnowledgeVisitorAccess
     public static bool IsIndexed(KnowledgeSource source) => source.DataSourceId != null
         && source.LastSuccessfulSyncUtc != null && source.SyncFailure == null && (source.DocumentState is null or "Stored");
 
+    public static bool IsSearchableSource(KnowledgeLibrary library, KnowledgeSource source) => source.VisitorEligible
+        && IsIndexed(source) && (library.State == "Ready" || source.Id != library.ReplacementSourceId);
+
     internal static Dictionary<Guid, KnowledgeRead> ReadSources(KnowledgeLibrary library, string? json)
     {
         if (!CanSearch(library)) return [];
         var grants = KnowledgeSourceGrant.Read(json).ToDictionary(grant => grant.SourceId);
-        return library.Sources.Where(source => source.VisitorEligible && IsIndexed(source)
-                && (library.State == "Ready" || source.Id != library.ReplacementSourceId)
+        return library.Sources.Where(source => IsSearchableSource(library, source)
                 && grants.TryGetValue(source.Id, out var grant) && grant.Covers(source))
             .ToDictionary(source => source.Id, source => new KnowledgeRead(library.Id, source.CompletedSyncRequestId,
                 grants[source.Id].GrantId, source.Id, source.ApprovalVersion));

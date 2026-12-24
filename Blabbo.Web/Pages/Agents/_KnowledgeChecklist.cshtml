@@ -1,8 +1,18 @@
 @using Blabbo.Core.Knowledge
+@using Blabbo.Web.Pages.Agents
 @model Blabbo.Web.Pages.Agents.EditModel
 @{
     var ready = Model.AvailableLibraries.Where(KnowledgeVisitorAccess.CanSearch).ToArray();
     var assigned = ready.Where(l => Model.SelectedKnowledge.Libraries.Contains(l.Id)).ToArray();
+    var sourceStatuses = Model.AvailableLibraries
+        .Where(l => Model.SelectedKnowledge.Libraries.Contains(l.Id) || Model.PublishedKnowledge.Libraries.Contains(l.Id))
+        .SelectMany(l => l.Sources.OrderBy(s => s.DocumentName ?? s.SeedUrl)
+            .Select(s => (Library: l, Source: s, Status: Model.SourceStatus(l, s))))
+        .ToArray();
+    var changed = sourceStatuses.Where(row => Model.VisitorApprovalNeedsReview(row.Source.Id)).ToArray();
+    var needsApproval = changed.FirstOrDefault(row => row.Status == VisitorSourceStatus.NeedsApproval);
+    var pending = changed.FirstOrDefault(row => row.Status is VisitorSourceStatus.Indexing or VisitorSourceStatus.AwaitingIndexing
+        or VisitorSourceStatus.CheckSource or VisitorSourceStatus.Unavailable);
     var eligible = assigned.SelectMany(l => l.Sources
         .Where(s => s.VisitorEligible && KnowledgeVisitorAccess.IsIndexed(s))
         .Select(s => new KnowledgeSourceApproval(s.Id, s.ApprovalVersion))).ToHashSet();
@@ -12,7 +22,7 @@
     var published = savedApproval && !Model.HasDraft;
     var steps = new[]
     {
-        ready.Length > 0, assigned.Length > 0, eligible.Count > 0, savedApproval, published
+        ready.Length > 0, assigned.Length > 0, eligible.Count > 0 || pending.Source is not null, savedApproval, published
     };
     var next = Array.IndexOf(steps, false);
     if (next == -1) next = steps.Length;
@@ -51,8 +61,19 @@
                         <a asp-page="/Knowledge/Index" asp-fragment="@($"library-{assignedLibrary?.Id}")">Manage source visibility</a>
                         break;
                     case 3:
-                        <a href="#knowledge-libraries">@(Model.SelectedKnowledge.VisitorApprovalNeedsReview
-                            ? "Review changed sources and save approvals to draft" : "Choose eligible sources and save to draft")</a>
+                        if (needsApproval.Source is not null)
+                        {
+                            <a href="#knowledge-source-approval-@needsApproval.Source.Id">Review changed sources and save approvals to draft</a>
+                        }
+                        else if (pending.Source is not null)
+                        {
+                            <a asp-page="/Knowledge/Index" asp-fragment="@($"library-{pending.Library.Id}")">Check replacement indexing</a>
+                        }
+                        else
+                        {
+                            <a href="#knowledge-libraries">@(Model.SelectedKnowledge.VisitorApprovalNeedsReview
+                                ? "Review changed sources and save approvals to draft" : "Choose eligible sources and save to draft")</a>
+                        }
                         break;
                     case 4:
                         if (approvedCount != approvals.Count)
@@ -95,4 +116,30 @@
         </li>
     }
     </ol>
+    @if (sourceStatuses.Length > 0)
+    {
+        <h3 id="knowledge-visitor-status">Visitor access for this agent</h3>
+        <ul class="knowledge-sources" aria-labelledby="knowledge-visitor-status">
+        @foreach (var row in sourceStatuses)
+        {
+            var (label, style) = row.Status switch
+            {
+                VisitorSourceStatus.Live => ("Live", "ok"),
+                VisitorSourceStatus.Published => ("Published", ""),
+                VisitorSourceStatus.Indexing => ("Indexing", "warn"),
+                VisitorSourceStatus.AwaitingIndexing => ("Awaiting indexing", "warn"),
+                VisitorSourceStatus.CheckSource => ("Check source", "bad"),
+                VisitorSourceStatus.NeedsApproval => ("Needs approval", "warn"),
+                VisitorSourceStatus.ReadyToPublish => ("Ready to publish", "warn"),
+                VisitorSourceStatus.PreviewOnly => ("Preview only", ""),
+                VisitorSourceStatus.Unavailable => ("Unavailable", "bad"),
+                _ => ("Not approved", "")
+            };
+            <li data-knowledge-source="@row.Source.Id">
+                <span class="knowledge-source-name">@(row.Source.DocumentName ?? row.Source.SeedUrl)</span>
+                <span class="badge @style">@label</span>
+            </li>
+        }
+        </ul>
+    }
 </section>

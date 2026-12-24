@@ -4,9 +4,11 @@
   if (!script || !script.src) return;
   var agentId = script.getAttribute('data-agent-id');
   if (!agentId) return;
+  var pageSession = script.getAttribute('data-page-session') === 'true';
+  if (pageSession && window.parent !== window) return;
   var fullscreen = script.getAttribute('data-mode') === 'fullscreen';
   var adOrigin = new URL(script.src).origin;
-  var rawSessionId = script.getAttribute('data-session-id');
+  var rawSessionId = pageSession ? null : script.getAttribute('data-session-id');
   var sessionId = rawSessionId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawSessionId.trim()) ? rawSessionId.trim() : null;
 
   var ICONS = {
@@ -15,7 +17,7 @@
     help: '<path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-2h2zm1.5-6.2c-.7.6-1.5 1-1.5 2.2h-2c0-1.9 1.1-2.6 1.8-3.2.5-.4.7-.7.7-1.1 0-.7-.6-1.2-1.5-1.2s-1.5.5-1.5 1.3H8.5c0-1.9 1.5-3.3 3.5-3.3s3.5 1.2 3.5 3c0 1-.4 1.7-1 2.5z"/>'
   };
 
-  fetch(adOrigin + '/api/widget/v1/agents/' + encodeURIComponent(agentId) + '/config', { credentials: 'omit' })
+  fetch(adOrigin + '/api/widget/v1/agents/' + encodeURIComponent(agentId) + '/config', { credentials: 'omit', referrerPolicy: pageSession ? 'no-referrer' : undefined })
     .then(function (r) { if (!r.ok) throw new Error('unavailable'); return r.json(); })
     .then(mount)
     .catch(function () { /* agent disabled or unreachable: render nothing */ });
@@ -78,7 +80,8 @@
         frame = document.createElement('iframe');
         frame.title = a.title;
         frame.allow = 'clipboard-write';
-        frame.src = adOrigin + '/embed/' + encodeURIComponent(agentId) + '?v=1';
+        if (pageSession) frame.referrerPolicy = 'no-referrer';
+        frame.src = adOrigin + '/embed/' + encodeURIComponent(agentId) + '?v=1' + (pageSession ? '&pageSession=true' : '');
         panel.appendChild(frame);
       }
       panel.classList.add('open'); btn.setAttribute('aria-expanded', 'true'); dot.style.display = 'none';
@@ -89,6 +92,13 @@
       btn.setAttribute('aria-expanded', 'false');
       btn.focus();
     }
+    if (pageSession) window.addEventListener('pagehide', function () {
+      if (!frame) return;
+      frame.remove();
+      frame = null;
+      panel.classList.remove('open');
+      btn.setAttribute('aria-expanded', 'false');
+    });
     btn.addEventListener('click', function () { panel.classList.contains('open') ? close() : open(); });
 
     window.addEventListener('message', function (ev) {

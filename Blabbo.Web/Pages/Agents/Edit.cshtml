@@ -111,6 +111,8 @@
             <summary>Model options</summary>
         <label asp-for="Input.PinnedModelId">Pin to a specific model id (optional)</label>
         <input asp-for="Input.PinnedModelId" maxlength="100" placeholder="Leave empty to follow the newest model in the family" />
+        <label class="check"><input type="checkbox" asp-for="Input.LockModelFamily" /> Use only the default model family</label>
+        <p class="muted">Chat is unavailable if this family has no available model. Clear the pin and turn off visitor model selection to use this setting.</p>
         <label class="check"><input type="checkbox" asp-for="Input.ShowModelSelector" /> Let visitors choose a model</label>
         <p>Allowed families:
             <label class="check inline"><input type="checkbox" asp-for="Input.AllowHaiku" /> Haiku</label>

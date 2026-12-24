@@ -500,6 +500,9 @@ public sealed class ChatTurnService(
     internal static ResolvedModel? ResolveModel(Agent agent, string? requestedFamily, CatalogView? catalog)
     {
         if (catalog is not { Available: true }) return null;
+        if (agent.LockModelFamily)
+            return Enum.TryParse<ModelFamily>(agent.DefaultModelFamily, ignoreCase: true, out var locked)
+                && catalog.Families.TryGetValue(locked, out var model) && model.Family == locked ? model : null;
 
         var allowed = agent.AllowedModelFamilies.Split(',', StringSplitOptions.RemoveEmptyEntries)
             .Select(f => Enum.TryParse<ModelFamily>(f, true, out var v) ? v : (ModelFamily?)null).Where(v => v != null).Select(v => v!.Value).ToHashSet();

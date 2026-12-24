@@ -1,3 +1,4 @@
+@inject IConfiguration Configuration
 @inject Blabbo.Web.Services.AccessGate Gate
 @inject Blabbo.Web.Services.ICurrentAccountAccessor CurrentAccount
 @inject Blabbo.Core.Knowledge.KnowledgeOptions Knowledge
@@ -56,6 +57,7 @@
     <main id="main" class="container">
         @RenderBody()
         <footer class="site-footer" aria-label="Site information">
+            <a href="~/help/user-manual.md">User manual</a>
             <a asp-page="/Privacy">Privacy</a>
             <a asp-page="/Terms">Terms</a>
         </footer>
@@ -63,5 +65,12 @@
 </div>
 <script src="~/js/console.js" asp-append-version="true" defer></script>
 @await RenderSectionAsync("Scripts", required: false)
+@if (Configuration.GetValue<bool>("Blabbo:Help:Enabled")
+    && Guid.TryParse(Configuration["Blabbo:Help:AgentId"], out var helpAgentId)
+    && helpAgentId != Guid.Empty)
+{
+    <script src="~/widget/v1/blabbo.js" asp-append-version="true" data-agent-id="@helpAgentId"
+            data-page-session="true" referrerpolicy="no-referrer" async></script>
+}
 </body>
 </html>

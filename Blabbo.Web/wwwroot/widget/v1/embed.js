@@ -5,7 +5,10 @@
   var preview = app.dataset.preview === '1';
   var inFrame = window.parent !== window;
   var API = '/api/widget/v1';
-  var store = preview ? window.sessionStorage : window.localStorage;
+  // The first-party help widget uses a fresh visitor session on every page.
+  var pageSession = app.dataset.pageSession === '1';
+  var ephemeral = pageSession ? new Map() : null;
+  var store = pageSession ? null : (preview ? window.sessionStorage : window.localStorage);
   var K = {};
   function setKeys(sessionId) {
     var p = 'agentdock:v1:' + agentId + (sessionId ? ':s:' + sessionId : '');
@@ -151,8 +154,17 @@
   }
 
 
-  function get(k) { try { return store.getItem(k); } catch (e) { return null; } }
-  function set(k, v) { try { if (v == null) store.removeItem(k); else store.setItem(k, v); } catch (e) { /* storage unavailable */ } }
+  function get(k) {
+    if (ephemeral) return ephemeral.get(k) || null;
+    try { return store.getItem(k); } catch (e) { return null; }
+  }
+  function set(k, v) {
+    if (ephemeral) {
+      if (v == null) ephemeral.delete(k); else ephemeral.set(k, v);
+      return;
+    }
+    try { if (v == null) store.removeItem(k); else store.setItem(k, v); } catch (e) { /* storage unavailable */ }
+  }
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 
   if (window.DOMPurify) {
@@ -266,7 +278,8 @@
 
   function createSession() {
     return fetch(API + '/agents/' + agentId + '/sessions', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST', credentials: pageSession ? 'omit' : 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ hostOrigin: state.hostOrigin, sessionId: state.sessionId })
     }).then(function (r) {
       if (!r.ok) throw new Error('session ' + r.status);
@@ -278,6 +291,7 @@
   function api(path, opts, retried) {
     opts = opts || {};
     opts.headers = authHeaders(opts.headers);
+    if (pageSession) opts.credentials = 'omit';
     return fetch(API + path, opts).then(function (r) {
       if (r.status === 401 && !preview && !retried && state.hostOrigin) {
         state.token = null; set(K.token, null); set(K.conv, null); state.convId = null;
@@ -665,7 +679,7 @@
       state.fullscreen = ev.data.fullscreen === true;
       app.classList.toggle('fullscreen', state.fullscreen);
       var sid = typeof ev.data.sessionId === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(ev.data.sessionId) ? ev.data.sessionId.toLowerCase() : null;
-      if (sid) { state.sessionId = sid; setKeys(sid); }
+      if (sid && !pageSession) { state.sessionId = sid; setKeys(sid); }
       state.token = get(K.token);
       var ready = state.token ? Promise.resolve() : createSession();
       ready.then(start).catch(function () { fail('This assistant is not available on this site.'); });

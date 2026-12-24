@@ -11,6 +11,7 @@ public class Agent
     public string SystemPrompt { get; set; } = "";
     public string DefaultModelFamily { get; set; } = "sonnet";
     public string? PinnedModelId { get; set; }
+    public bool LockModelFamily { get; set; }
     public bool ShowModelSelector { get; set; }
     public string AllowedModelFamilies { get; set; } = "haiku,sonnet,opus";
     public int MaxOutputTokens { get; set; } = 4096;

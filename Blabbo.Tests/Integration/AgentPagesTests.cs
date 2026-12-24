@@ -2,7 +2,10 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Blabbo.Core.Data;
 using Blabbo.Tests.Infrastructure;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Blabbo.Tests.Integration;
 
@@ -19,6 +22,68 @@ public class AgentPagesTests
         ["Input.WelcomeMessage"] = "Hi", ["Input.Placeholder"] = "Type", ["Input.OriginsText"] = origins,
         ["Input.TurnsPerSessionPerHour"] = "30", ["Input.TurnsPerIpPerHour"] = "60", ["Input.TurnsPerDay"] = "500", ["Input.MaxMessageChars"] = "4000",
     };
+
+    [TestMethod]
+    public async Task FamilyLockStaysPrivateUntilPublishedAndCopiesToDuplicate()
+    {
+        TestDb.RequireSql();
+        var email = TestDb.NewTestEmail();
+        var secret = WebHelpers.NewSecret();
+        try
+        {
+            await using var factory = WebHelpers.Factory(secret, email);
+            var owner = factory.NewClient();
+            await WebHelpers.LoginAsync(owner, email, secret);
+            var create = await WebHelpers.PostAsync(owner, "/Agents/Edit",
+                WebHelpers.Token(await owner.GetStringAsync("/Agents/Edit")), Form("Model lock", "https://example.com"));
+            var id = Guid.Parse(Regex.Match(create.Headers.Location!.ToString(), "[0-9a-f-]{36}").Value);
+            var url = $"/Agents/Edit/{id}";
+            var editor = await owner.GetStringAsync(url);
+            await Publish(editor);
+
+            editor = await owner.GetStringAsync(url);
+            var draft = Form("Model lock", "https://example.com");
+            draft["Input.ConcurrencyStamp"] = Revision(editor);
+            draft["Input.DefaultFamily"] = "Haiku";
+            draft["Input.LockModelFamily"] = "true";
+            var save = await WebHelpers.PostAsync(owner, url, WebHelpers.Token(editor), draft);
+            Assert.AreEqual(HttpStatusCode.Redirect, save.StatusCode);
+
+            await using (var scope = factory.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<BlabboDbContext>();
+                Assert.IsFalse(await db.Agents.Where(a => a.Id == id).Select(a => a.LockModelFamily).SingleAsync());
+                Assert.IsTrue(await db.Agents.Where(a => a.DraftOfId == id && a.DeletedUtc == null)
+                    .Select(a => a.LockModelFamily).SingleAsync());
+            }
+
+            await Publish(await owner.GetStringAsync(url));
+            var home = await owner.GetStringAsync("/");
+            var duplicate = await WebHelpers.PostAsync(owner, $"/?handler=Duplicate&id={id}", WebHelpers.Token(home));
+            Assert.AreEqual(HttpStatusCode.Redirect, duplicate.StatusCode);
+            await using (var scope = factory.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<BlabboDbContext>();
+                var published = await db.Agents.AsNoTracking().SingleAsync(a => a.Id == id);
+                var copy = await db.Agents.AsNoTracking().SingleAsync(a => a.AccountId == published.AccountId && a.Id != id
+                    && a.DeletedUtc == null);
+                foreach (var agent in new[] { published, copy })
+                {
+                    Assert.IsTrue(agent.LockModelFamily);
+                    Assert.IsFalse(agent.ShowModelSelector);
+                    Assert.AreEqual("haiku", agent.DefaultModelFamily);
+                }
+            }
+
+            async Task Publish(string page)
+            {
+                var result = await WebHelpers.PostAsync(owner, url + "?handler=Publish", WebHelpers.Token(page),
+                    new() { ["Input.ConcurrencyStamp"] = Revision(page) });
+                Assert.AreEqual(HttpStatusCode.Redirect, result.StatusCode);
+            }
+        }
+        finally { await TestDb.DeleteUserAsync(email); }
+    }
 
     [TestMethod]
     public async Task CreateEditDuplicateToggleDelete_Workflow()

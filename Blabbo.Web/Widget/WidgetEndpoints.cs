@@ -47,7 +47,7 @@ public static class WidgetEndpoints
     private static async Task<Agent?> LoadAgentAsync(BlabboDbContext db, Guid agentId, CancellationToken ct) =>
         await db.Agents.AsNoTracking().Include(a => a.Origins).FirstOrDefaultAsync(a => a.Id == agentId && a.DeletedUtc == null, ct);
 
-    private static async Task<IResult> EmbedAsync(Guid agentId, bool? preview, HttpContext ctx, BlabboDbContext db, CancellationToken ct)
+    private static async Task<IResult> EmbedAsync(Guid agentId, bool? preview, bool? pageSession, HttpContext ctx, BlabboDbContext db, CancellationToken ct)
     {
         var agent = await LoadAgentAsync(db, agentId, ct);
         var isPreview = preview == true;
@@ -62,7 +62,7 @@ public static class WidgetEndpoints
             <!DOCTYPE html>
             <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
             <title>Chat</title><link rel="stylesheet" href="/widget/v1/embed.css"></head>
-            <body><div id="app" data-agent-id="{{agentId}}" data-preview="{{(isPreview ? "1" : "0")}}"></div>
+            <body><div id="app" data-agent-id="{{agentId}}" data-preview="{{(isPreview ? "1" : "0")}}" data-page-session="{{(pageSession == true && !isPreview ? "1" : "0")}}"></div>
             <script src="/widget/v1/vendor/marked.min.js"></script>
             <script src="/widget/v1/vendor/purify.min.js"></script>
             <script src="/widget/v1/embed.js"></script></body></html>
@@ -115,7 +115,7 @@ public static class WidgetEndpoints
         {
             agentId = agent.Id, name = agent.Name, appearance = a,
             identityMode = agent.IdentityMode,
-            modelSelector = agent.ShowModelSelector ? new { families = allowed, defaultFamily = agent.DefaultModelFamily.ToLowerInvariant() } : null,
+            modelSelector = agent.ShowModelSelector && !agent.LockModelFamily ? new { families = allowed, defaultFamily = agent.DefaultModelFamily.ToLowerInvariant() } : null,
             maxMessageChars = AgentLimits.FromJson(agent.LimitsJson).MaxMessageChars,
             attachmentPolicy = ctx.RequestServices.GetRequiredService<AttachmentBlobs>().Enabled
                 ? (AgentLimits.FromJson(agent.LimitsJson).Attachments ?? new()).Narrow(null) : new AttachmentPolicy(),

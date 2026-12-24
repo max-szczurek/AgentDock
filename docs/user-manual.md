@@ -56,6 +56,7 @@ Open **Agents → Edit → Model**. **Default model family** defaults to Sonnet.
 | Model options control | How to use it |
 | --- | --- |
 | **Pin to a specific model id (optional)** | Enter the exact provider model ID when you need a specific version. Leave blank to follow the available family. A missing or retired pin falls back to family resolution. |
+| **Use only the default model family** | Off by default. Turn it on to prevent all cross-family fallback. Clear the model pin and turn off visitor model selection. If the default family is unavailable, chat reports that it is temporarily unavailable. |
 | **Let visitors choose a model** | Off by default. Turn it on to show the widget picker. Under **Allowed families** choose which options visitors may request. Hiding the picker still allows the normal server fallback. |
 | **Max output tokens** | Default 4,096. The editor accepts 256–128,000 and the current model's supported maximum also applies. Knowledge answers have a tighter runtime cap. Lower this for short, bounded answers. |
 
@@ -225,7 +226,7 @@ Blabbo stores workspace settings and may retain conversations. It sends requests
 | Password or verification email did not arrive | Verify the address and check spam. Use the newest link. A generic confirmation avoids revealing whether an account exists. If Google created the account and you need a password, start from **Security → Add password**. |
 | Preview works but website chat is missing | Confirm published revision, **Enable**, current key, exact allowed origin and script installation. Check the host browser console for script, request or iframe policy failures. |
 | Visitor sees old instructions | Save all relevant forms, review **Live with changes**, publish, and start a fresh chat when testing. |
-| Chat chooses an unexpected family | Check the saved and published default, pin, visitor selector and **Settings → Models**. A missing model can trigger fallback. |
+| Chat chooses an unexpected family | Check the saved and published default, pin, visitor selector and **Settings → Models**. A missing model can trigger fallback unless **Use only the default model family** is enabled. |
 | The model never searches the web | Enable web search, use the test button, check model capability and domain settings, then publish. |
 | Document is stuck on Awaiting first sync | Direct uploads queue automatically. For a source requiring a manual start, select **Sync sources** or the source control. If progress shows failed, check the error and retry after cooldown. |
 | Ready document is missing from visitors' answers | Check **Allow selection for visitors**, library assignment, current per-source approval, **Save knowledge to draft**, **Publish draft** and whether the agent is enabled. Retest signed out. |

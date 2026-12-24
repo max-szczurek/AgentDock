@@ -21,6 +21,7 @@ public class EditModel(IAgentService agents, AgentDraftService drafts, IAnthropi
         public string SystemPrompt { get; set; } = "";
         public string DefaultFamily { get; set; } = "Sonnet";
         public string? PinnedModelId { get; set; }
+        public bool LockModelFamily { get; set; }
         public bool ShowModelSelector { get; set; }
         public bool AllowHaiku { get; set; } = true;
         public bool AllowSonnet { get; set; } = true;
@@ -275,7 +276,7 @@ public class EditModel(IAgentService agents, AgentDraftService drafts, IAnthropi
     private static Form FromInput(AgentInput i, byte[]? stamp) => new()
     {
         Name = i.Name, Description = i.Description, Enabled = i.Enabled, SystemPrompt = i.SystemPrompt,
-        DefaultFamily = i.DefaultModelFamily.ToString(), PinnedModelId = i.PinnedModelId, ShowModelSelector = i.ShowModelSelector,
+        DefaultFamily = i.DefaultModelFamily.ToString(), PinnedModelId = i.PinnedModelId, LockModelFamily = i.LockModelFamily, ShowModelSelector = i.ShowModelSelector,
         AllowHaiku = i.AllowedModelFamilies.Contains(ModelFamily.Haiku), AllowSonnet = i.AllowedModelFamilies.Contains(ModelFamily.Sonnet),
         AllowOpus = i.AllowedModelFamilies.Contains(ModelFamily.Opus), MaxOutputTokens = i.MaxOutputTokens,
         Title = i.Appearance.Title, PrimaryColor = i.Appearance.PrimaryColor, TextOnPrimary = i.Appearance.TextOnPrimary,
@@ -312,7 +313,7 @@ public class EditModel(IAgentService agents, AgentDraftService drafts, IAnthropi
         {
             Name = f.Name ?? "", Description = f.Description, SystemPrompt = f.SystemPrompt ?? "",
             DefaultModelFamily = familyOk && Enum.IsDefined(family) ? family : (ModelFamily)(-1),
-            PinnedModelId = f.PinnedModelId, ShowModelSelector = f.ShowModelSelector, AllowedModelFamilies = allowed,
+            PinnedModelId = f.PinnedModelId, LockModelFamily = f.LockModelFamily, ShowModelSelector = f.ShowModelSelector, AllowedModelFamilies = allowed,
             MaxOutputTokens = f.MaxOutputTokens, Enabled = f.Enabled, ConcurrencyStamp = stamp,
             AllowExternalSessionId = f.AllowExternalSessionId, WebSearchEnabled = f.WebSearchEnabled, WebSearchMaxUses = f.WebSearchMaxUses,
             WebSearchDomainMode = f.WebSearchDomainMode ?? "None",

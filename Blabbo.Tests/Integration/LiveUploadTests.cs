@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json.Nodes;
 using Amazon;
+using Amazon.BedrockAgent;
 using Amazon.BedrockAgentRuntime;
 using Amazon.Runtime;
 using Amazon.S3;
@@ -39,7 +40,10 @@ public sealed class LiveUploadTests
     [TestMethod]
     public Task PublishedWidgetKeepsUntouchedSourceDuringReplacement() => RunUploadAsync(testApproval: false, testReplacement: true);
 
-    private static async Task RunUploadAsync(bool testApproval, bool testReplacement = false)
+    [TestMethod]
+    public Task PublishedWidgetRecoversStoppedReplacementJob() => RunUploadAsync(testApproval: false, testReplacement: true, stopReplacement: true);
+
+    private static async Task RunUploadAsync(bool testApproval, bool testReplacement = false, bool stopReplacement = false)
     {
         TestDb.RequireSql();
         var service = Environment.GetEnvironmentVariable("BLABBO_TEST_UPLOAD_SERVICE");
@@ -60,6 +64,7 @@ public sealed class LiveUploadTests
         await owner.Db.SaveChangesAsync();
         var secret = WebHelpers.NewSecret();
         var claude = new FakeClaudeGateway { Script = (request, _) => Answer(request) };
+        var clock = new RetryClock();
         await using var app = new AppFactory("Staging", new()
         {
             ["BLABBO_DEV_LOGIN_SECRET"] = secret,
@@ -73,6 +78,7 @@ public sealed class LiveUploadTests
             services.AddSingleton<IAnthropicModelsClient>(new FakeModelsClient());
             services.RemoveAll<IClaudeGateway>();
             services.AddSingleton<IClaudeGateway>(claude);
+            if (stopReplacement) services.AddSingleton<TimeProvider>(clock);
             services.AddSingleton(new KnowledgeOptions
             {
                 PilotAccounts = [owner.AccountId, other.AccountId], AwsAccountId = awsAccount,
@@ -203,21 +209,7 @@ public sealed class LiveUploadTests
                 var ct = timeout.Token;
                 await using var scope = app.Services.CreateAsyncScope();
                 var provider = scope.ServiceProvider.GetRequiredService<IKnowledgeProvider>();
-                KnowledgeLibrary indexing;
-                KnowledgeSource source;
-                while (true)
-                {
-                    indexing = await ReadLibrary();
-                    Assert.AreEqual("Syncing", indexing.State, indexing.Failure);
-                    Assert.AreEqual(initial.Id, indexing.SyncSourceId);
-                    source = indexing.Sources.Single(s => s.Id == initial.Id);
-                    if (source.IngestionJobId is not null) break;
-                    await Task.Delay(TimeSpan.FromSeconds(4), ct);
-                    await Post("Refresh");
-                }
-                while ((await provider.SyncStateAsync(indexing, source, ct)).State == "STARTING")
-                    await Task.Delay(TimeSpan.FromSeconds(2), ct);
-                Assert.AreEqual("IN_PROGRESS", (await provider.SyncStateAsync(indexing, source, ct)).State);
+                var (indexing, source) = await ActiveReplacementAsync();
                 var during = await Ask(widget, await NewWidgetConversation(), SortingQuestion);
                 Assert.AreEqual("IN_PROGRESS", (await provider.SyncStateAsync(indexing, source, ct)).State);
                 AssertCitation(during, "untouched-sorting.txt", Untouched);
@@ -227,6 +219,38 @@ public sealed class LiveUploadTests
                 Assert.IsFalse((await widget.GetStringAsync($"/api/widget/v1/conversations/{originalHistory}/messages")).Contains(Original));
                 Console.WriteLine("Visitor cited the untouched file while Bedrock reported IN_PROGRESS before and after the request.");
 
+                if (stopReplacement)
+                {
+                    // Wait for evidence from this object so stopping the job exercises a true zero-change retry.
+                    while (!await provider.HasIndexedDocumentAsync(indexing, source, ct))
+                    {
+                        Assert.AreEqual("IN_PROGRESS", (await provider.SyncStateAsync(indexing, source, ct)).State);
+                        await Task.Delay(TimeSpan.FromSeconds(1), ct);
+                    }
+                    using var bedrock = new AmazonBedrockAgentClient(RegionEndpoint.USEast1);
+                    await bedrock.StopIngestionJobAsync(new()
+                    {
+                        KnowledgeBaseId = indexing.KnowledgeBaseId, DataSourceId = source.DataSourceId,
+                        IngestionJobId = source.IngestionJobId
+                    }, ct);
+                    await WaitForSync("Failed");
+                    var stopped = await provider.SyncStateAsync(indexing, source, ct);
+                    Assert.AreEqual("STOPPED", stopped.State);
+                    Console.WriteLine($"Stopped the replacement job after indexing evidence was available. Bedrock reported {stopped.Indexed} indexed documents.");
+                    AssertCitation(await Ask(widget, await NewWidgetConversation(), SortingQuestion), "untouched-sorting.txt", Untouched);
+                    AssertReplacementExcluded(await Ask(widget, await NewWidgetConversation()));
+
+                    clock.SkipRetryCooldown();
+                    await Post("Sync");
+                    var (retry, retriedSource) = await ActiveReplacementAsync();
+                    Assert.AreNotEqual(source.IngestionJobId, retriedSource.IngestionJobId);
+                    AssertCitation(await Ask(widget, await NewWidgetConversation(), SortingQuestion), "untouched-sorting.txt", Untouched);
+                    AssertReplacementExcluded(await Ask(widget, await NewWidgetConversation()));
+                    Assert.AreEqual("IN_PROGRESS", (await provider.SyncStateAsync(retry, retriedSource, ct)).State);
+                    await WaitForSync("Ready");
+                    Assert.AreEqual(new KnowledgeSync("COMPLETE", 0, 0), await provider.SyncStateAsync(retry, retriedSource, ct));
+                    Console.WriteLine("The zero-change retry reached Ready. Visitor approval is still required for the replacement.");
+                }
                 await WaitForSync("Ready");
                 AssertReplacementExcluded(await Ask(widget, await NewWidgetConversation()));
                 var edit = $"/Agents/Edit/{agent.Id}";
@@ -249,6 +273,25 @@ public sealed class LiveUploadTests
                 AssertCitation(await Ask(widget, await NewWidgetConversation(), SortingQuestion), "untouched-sorting.txt", Untouched);
                 Assert.IsFalse((await widget.GetStringAsync($"/api/widget/v1/conversations/{originalHistory}/messages")).Contains(Original));
                 Console.WriteLine("Ready and draft approval kept both replaced-file versions private. Publication enabled the updated citation only.");
+
+                async Task<(KnowledgeLibrary Library, KnowledgeSource Source)> ActiveReplacementAsync()
+                {
+                    while (true)
+                    {
+                        var library = await ReadLibrary();
+                        Assert.AreEqual("Syncing", library.State, library.Failure);
+                        Assert.AreEqual(initial.Id, library.SyncSourceId);
+                        var replacement = library.Sources.Single(s => s.Id == initial.Id);
+                        if (replacement.IngestionJobId is not null)
+                        {
+                            var status = (await provider.SyncStateAsync(library, replacement, ct)).State;
+                            if (status == "IN_PROGRESS") return (library, replacement);
+                            Assert.AreEqual("STARTING", status);
+                        }
+                        await Task.Delay(TimeSpan.FromSeconds(2), ct);
+                        await Post("Refresh");
+                    }
+                }
             }
 
             static void AssertReplacementExcluded(string response)
@@ -343,6 +386,13 @@ public sealed class LiveUploadTests
         {
             await owner.Db.KnowledgeLibraries.Where(x => x.AccountId == owner.AccountId).ExecuteDeleteAsync();
         }
+    }
+
+    private sealed class RetryClock : TimeProvider
+    {
+        private long offsetTicks;
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UtcNow.AddTicks(Interlocked.Read(ref offsetTicks));
+        public void SkipRetryCooldown() => Interlocked.Exchange(ref offsetTicks, TimeSpan.FromMinutes(6).Ticks);
     }
 
     private static async Task<HttpResponseMessage> Upload(HttpClient client, string token, Guid library, string name,

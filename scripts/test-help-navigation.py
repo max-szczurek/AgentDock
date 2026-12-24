@@ -12,7 +12,14 @@ web = root / "Blabbo.Web/wwwroot"
 frame = b"""<!doctype html>
 <div id="app" data-agent-id="test" data-page-session="1"></div>
 <script>
-window.fetch = async url => {
+window.fetch = async (url, options) => {
+  if (url.endsWith('/sessions')) {
+    const body = JSON.parse(options.body);
+    if (body.helpView === 'viewer' && options.credentials === 'same-origin')
+      return Response.json({reference:'opaque',conversationId:body.reference === 'opaque' ? 'test' : null});
+  }
+  if (url.endsWith('/messages') && options.headers.Authorization === 'Help opaque')
+    return Response.json({messages:[{role:'user',text:'restored question'}]});
   if (url.endsWith('/turns')) return new Response('event: text.delta\\ndata: {"text":"model upload"}\\n\\n',
     {headers:{'Content-Type':'text/event-stream'}});
   return Response.json({token:'fixture',id:'test',appearance:{title:'Fixture'}});

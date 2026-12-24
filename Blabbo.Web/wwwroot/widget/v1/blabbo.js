@@ -83,6 +83,7 @@
 
     var navigation = pageSession && adOrigin === location.origin && window.blabboHelpNavigation;
     var suggest = navigation && navigation.agentId === agentId ? navigation.mount(panel, close) : null;
+    var helpView = suggest && script.dataset.helpView;
     var frame = null;
     function open() {
       if (!frame) {
@@ -102,14 +103,38 @@
       btn.setAttribute('aria-expanded', 'false');
       btn.focus();
     }
-    if (pageSession) window.addEventListener('pagehide', function () {
+    function discard() {
       if (!frame) return;
       if (suggest) suggest([]);
       frame.remove();
       frame = null;
       panel.classList.remove('open');
       btn.setAttribute('aria-expanded', 'false');
-    });
+    }
+    if (pageSession) window.addEventListener('pagehide', discard);
+    if (helpView) {
+      // Do not redisplay a background tab's transcript before checking its browser identity.
+      var check = 0;
+      function validate() {
+        if (!frame) return;
+        var current = ++check;
+        frame.style.visibility = 'hidden';
+        if (document.hidden) return;
+        fetch('/api/widget/v1/help/view', { cache: 'no-store', headers: { 'X-Help-View': helpView } })
+          .then(function (r) {
+            if (current !== check || !frame) return;
+            if (r.status === 204) frame.style.visibility = '';
+            else discard();
+          }).catch(function () { if (current === check) discard(); });
+      }
+      document.addEventListener('visibilitychange', validate);
+      window.addEventListener('focus', validate);
+      if (window.BroadcastChannel) {
+        var channel = new BroadcastChannel('blabbo-help');
+        channel.onmessage = function () { if (!document.hidden) validate(); };
+        channel.postMessage('check');
+      }
+    }
     btn.addEventListener('click', function () { panel.classList.contains('open') ? close() : open(); });
 
     window.addEventListener('message', function (ev) {
@@ -117,7 +142,8 @@
       var d = ev.data;
       if (!d || d.source !== 'agentdock') return;
       if (d.type === 'agentdock:ready') frame.contentWindow.postMessage({ source: 'agentdock', type: 'agentdock:init', v: 1, sessionId: sessionId, fullscreen: fullscreen,
-        topics: suggest ? navigation.topics : undefined }, adOrigin);
+        helpView: helpView || undefined, topics: suggest ? navigation.topics : undefined }, adOrigin);
+      else if (helpView && d.type === 'blabbo:expired') discard();
       else if (suggest && d.type === 'blabbo:suggest' && Array.isArray(d.keys)) suggest(d.keys);
       else if (d.type === 'agentdock:close') close();
       else if (d.type === 'agentdock:unread' && !panel.classList.contains('open')) dot.style.display = 'block';

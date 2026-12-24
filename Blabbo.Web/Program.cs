@@ -111,8 +111,11 @@ if (!string.IsNullOrWhiteSpace(googleId) && !string.IsNullOrWhiteSpace(googleSec
         };
     });
 
+builder.Services.AddSingleton<Blabbo.Web.Help.HelpSessions>();
 builder.Services.ConfigureApplicationCookie(o =>
 {
+    o.Events.OnSigningIn = e => Blabbo.Web.Help.HelpSessions.Rotate(e.HttpContext);
+    o.Events.OnSigningOut = e => Blabbo.Web.Help.HelpSessions.Rotate(e.HttpContext);
     o.LoginPath = "/Account/Login";
     o.AccessDeniedPath = "/Account/Denied";
     o.Cookie.Name = "AgentDock.Auth"; // Preserve existing console sessions on the same host.

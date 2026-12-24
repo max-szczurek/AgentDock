@@ -1,3 +1,4 @@
+using Blabbo.Web.Help;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -9,7 +10,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Blabbo.Web.Widget;
 
-public sealed record SessionRequest(string? HostOrigin, string? SessionId = null);
+public sealed record SessionRequest(string? HostOrigin, string? SessionId = null, string? HelpView = null, string? Reference = null);
 public sealed record ApprovalBody(bool Approve);
 public sealed record TurnBody(string? Text, string? Model, Guid[]? AttachmentIds = null);
 
@@ -26,6 +27,13 @@ public static class WidgetEndpoints
 
     public static void MapWidget(this WebApplication app)
     {
+        app.MapGet("/api/widget/v1/help/view", (HttpContext ctx) =>
+        {
+            ctx.Response.Headers.CacheControl = "no-store";
+            return ctx.Request.Headers["Sec-Fetch-Site"] == "same-origin" &&
+                HelpSessions.Viewer(ctx) is string viewer && viewer == ctx.Request.Headers["X-Help-View"].ToString()
+                ? Results.NoContent() : Results.StatusCode(403);
+        }).AllowAnonymous();
         app.MapGet("/embed/{agentId:guid}", EmbedAsync).AllowAnonymous();
         app.MapGet("/widget/test/{agentId:guid}", TestPublishedAsync).AllowAnonymous();
         app.MapMethods("/api/widget/v1/agents/{agentId:guid}/config", ["GET", "OPTIONS"], ConfigAsync).AllowAnonymous();
@@ -134,7 +142,11 @@ public static class WidgetEndpoints
             return ErrorJson(403, "forbidden", "Sessions can only be created from the chat frame.");
 
         var ip = ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-        if (!limiter.TryAcquire($"sess:{ip}", 10, TimeSpan.FromMinutes(1)))
+        bool CanMint() => limiter.TryAcquire($"sess:{ip}", 10, TimeSpan.FromMinutes(1));
+        var help = body?.HelpView == null ? null : ctx.RequestServices.GetRequiredService<HelpSessions>();
+        var existing = help?.Resolve(ctx, body?.Reference);
+        var resume = existing?.Agent == agentId && existing.Viewer == body?.HelpView;
+        if (!resume && !CanMint())
             return ErrorJson(429, "rate_limited", "Too many sessions. Please try again shortly.");
 
         var agent = await LoadAgentAsync(db, agentId, ct);
@@ -155,6 +167,26 @@ public static class WidgetEndpoints
             externalSessionId = sid;
         }
 
+        if (help != null && body?.HelpView is string viewer)
+        {
+            ctx.Response.Headers.CacheControl = "no-store";
+            if (externalSessionId != null || !selfOrigin.Equals(host, StringComparison.OrdinalIgnoreCase)
+                || !help.Allowed(ctx, agentId, viewer))
+                return ErrorJson(403, "stale_help", "Reload this page to open Help.");
+
+            var key = body.Reference;
+            var entry = resume ? existing : null;
+            if (entry == null || await sessions.AuthenticateAsync(entry.Token, ct) == null)
+            {
+                if (resume && !CanMint())
+                    return ErrorJson(429, "rate_limited", "Too many sessions. Please try again shortly.");
+                var visitor = await sessions.CreateAsync(agent, "Public", host, ip, null, ct);
+                entry = new HelpSessions.Entry(agentId, viewer, visitor.Token);
+                key = help.Add(entry);
+            }
+            return Results.Json(new { reference = key, entry.ConversationId }, Json);
+        }
+
         var issued = await sessions.CreateAsync(agent, "Public", host, ip, externalSessionId, ct);
         return Results.Json(new { token = issued.Token, expiresUtc = issued.Session.ExpiresUtc }, Json);
     }
@@ -165,6 +197,8 @@ public static class WidgetEndpoints
     private static async Task<IResult> CreateConversationAsync(HttpContext ctx, IConversationService conversations, CancellationToken ct)
     {
         var c = await conversations.CreateAsync(ctx.Session(), ct);
+        if (ctx.Items[typeof(HelpSessions.Entry)] is HelpSessions.Entry entry)
+            entry.ConversationId = c.Id.ToString();
         return Results.Json(new { id = c.Id }, Json, statusCode: 201);
     }
 

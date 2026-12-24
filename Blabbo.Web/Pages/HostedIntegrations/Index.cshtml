@@ -19,7 +19,7 @@
             @foreach (var item in Model.Items)
             {
                 <tr>
-                    <td><a asp-page="Edit" asp-route-id="@item.Id">@item.Name</a></td>
+                    <td><a data-help-edit asp-page="Edit" asp-route-id="@item.Id">@item.Name</a></td>
                     <td>@item.Agent</td>
                     <td>@(item.HistoryMode == "Host" ? "Host application" : "Blabbo")</td>
                     <td>@(item.Enabled ? "Enabled" : "Disabled")</td>

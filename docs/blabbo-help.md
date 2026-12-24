@@ -39,6 +39,14 @@ Verify the live revision in [health](https://blabbo.dev/health). Open signed-out
 
 Roll back the launcher by disabling `Blabbo__Help__Enabled`. To also stop direct visitor chat, use **Disable** for Blabbo Help in the dashboard.
 
+## Maintain suggested screens
+
+The site generates destinations from [BlabboSitemap](../Blabbo.Web/Help/BlabboSitemap.cs) and the account-authorized Razor page model. The Help iframe matches phrases from each new user question locally and suggests up to two keys. The [site shell](../Blabbo.Web/wwwroot/js/help-navigation.js) resolves those keys to navigation links. URLs and account IDs stay in the parent page. No model instruction, manual reindex, extra provider request or database change is needed to update the map.
+
+When adding a screen, register a named destination, label and lower-case search phrases. Use server-generated page paths and a stable section ID. Add a selection step for ambiguous resources. Link to a GET view only. Never include credentials, callbacks or form actions. Keep the normal authorization checks on every destination.
+
+Run `dotnet test Blabbo.Tests --filter FullyQualifiedName~HelpNavigationTests` and `python3 scripts/test-help-navigation.py`. Check the live editor with “Where do I change my model?” and “How do I add a knowledge source?” Verify the tab, library picker and signed-out sign-in return link. Same-page editor links retain the draft. Moving to another page still starts a fresh Help chat.
+
 ## Update the manual
 
 Update the Markdown through a PR whenever a user-facing feature changes. Deploy and fetch the exact live file. When a spare Knowledge library slot is available, index the new copy in a separate library, then preview it and switch the agent's library assignment and approval in one publish. Verify live citations before retiring the previous library. Otherwise, plan for a short chat knowledge outage while replacing the upload in place. The replacement becomes usable by Preview when indexed and by visitors after fresh approval and publication. The deployed manual link remains available while the new source indexes.

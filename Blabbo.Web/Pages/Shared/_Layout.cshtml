@@ -1,4 +1,5 @@
 @inject IConfiguration Configuration
+@inject Microsoft.AspNetCore.Routing.LinkGenerator Routes
 @inject Blabbo.Web.Services.AccessGate Gate
 @inject Blabbo.Web.Services.ICurrentAccountAccessor CurrentAccount
 @inject Blabbo.Core.Knowledge.KnowledgeOptions Knowledge
@@ -69,6 +70,13 @@
     && Guid.TryParse(Configuration["Blabbo:Help:AgentId"], out var helpAgentId)
     && helpAgentId != Guid.Empty)
 {
+    var destinations = Blabbo.Web.Help.BlabboSitemap.Build(Routes, signedIn,
+        !User.HasClaim(System.Security.Claims.ClaimTypes.AuthenticationMethod, Blabbo.Web.Services.AccessGate.DevLoginAuthMethod),
+        links.Any(link => link.Url == "/Knowledge"), Knowledge.DocumentsConfigured,
+        Blabbo.Web.Help.BlabboSitemap.CurrentAgent(ViewData.Model),
+        ViewData.Model is Blabbo.Web.Pages.Agents.EditModel { HasDraft: true });
+    <script src="~/js/help-navigation.js" asp-append-version="true" data-agent-id="@helpAgentId"
+            data-routes="@System.Text.Json.JsonSerializer.Serialize(destinations, System.Text.Json.JsonSerializerOptions.Web)"></script>
     <a class="btn site-help-fallback" href="~/help/user-manual.md">Get help</a>
     <script src="~/widget/v1/blabbo.js" asp-append-version="true" data-agent-id="@helpAgentId"
             data-page-session="true" referrerpolicy="no-referrer" async></script>

@@ -10,6 +10,8 @@ on:
       - 'docs/user-manual.md'
       - 'tests/widget-markdown.html'
       - 'scripts/test-widget-markdown.sh'
+      - 'scripts/test-help-navigation.py'
+      - 'tests/help-navigation.html'
       - '.github/workflows/main_blabbo_staging.yml'
   pull_request:
     branches: [main]
@@ -20,6 +22,8 @@ on:
       - 'docs/user-manual.md'
       - 'tests/widget-markdown.html'
       - 'scripts/test-widget-markdown.sh'
+      - 'scripts/test-help-navigation.py'
+      - 'tests/help-navigation.html'
       - '.github/workflows/main_blabbo_staging.yml'
   workflow_dispatch:
 
@@ -51,6 +55,9 @@ jobs:
 
       - name: Test widget Markdown in Chrome
         run: bash scripts/test-widget-markdown.sh
+
+      - name: Test Help navigation in Chrome
+        run: python3 scripts/test-help-navigation.py
 
       - name: Publish
         run: |

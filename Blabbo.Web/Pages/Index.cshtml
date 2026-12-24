@@ -45,13 +45,13 @@ else
             <p class="muted agent-meta"><span class="model-name">@a.DefaultModelFamily</span> · @a.Origins.Count @(a.Origins.Count == 1 ? "site" : "sites") · <time datetime="@a.UpdatedUtc.ToString("O")" title="@a.UpdatedUtc.ToString("u")">@a.UpdatedUtc.ToString("MMM d, yyyy")</time></p>
             <div class="actions">
                 <a class="btn secondary" href="/Agents/Edit/@a.Id">Edit</a>
-                <a class="quiet-action" href="/Agents/Edit/@a.Id?preview=open">Preview</a>
+                <a class="quiet-action" data-help-agent="preview" href="/Agents/Edit/@a.Id?preview=open">Preview</a>
                 <details class="action-menu">
                     <summary aria-label="More actions for @a.Name">•••</summary>
                     <div class="action-dropdown">
-                        <a href="/Agents/Tools/@a.Id">Tools</a>
-                        <a href="/Agents/Transcripts/@a.Id">Transcripts</a>
-                        <a href="/Agents/Embed/@a.Id">Embed</a>
+                        <a data-help-agent="tools" href="/Agents/Tools/@a.Id">Tools</a>
+                        <a data-help-agent="transcripts" href="/Agents/Transcripts/@a.Id">Transcripts</a>
+                        <a data-help-agent="embed" href="/Agents/Embed/@a.Id">Embed</a>
                         <form method="post" asp-page-handler="Duplicate" asp-route-id="@a.Id"><button class="link" type="submit">Duplicate</button></form>
                         @if (a.HasPublished)
                         {

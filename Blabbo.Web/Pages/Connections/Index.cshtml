@@ -17,7 +17,7 @@
             @foreach (var c in Model.Items)
             {
                 <tr data-connection-id="@c.Connection.Id">
-                    <td><a href="/Connections/Edit/@c.Connection.Id">@c.Connection.Name</a></td>
+                    <td><a data-help-edit href="/Connections/Edit/@c.Connection.Id">@c.Connection.Name</a></td>
                     <td>@(c.Connection.Kind == "Http" ? "HTTP API" : "MCP")</td>
                     <td><code>@c.Connection.BaseUrl</code></td>
                     <td>@c.Connection.AuthType@(c.SecretHint != null ? $" ({c.SecretHint})" : "")</td>

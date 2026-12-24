@@ -42,7 +42,7 @@
     </section>
 }
 
-<details class="card" open="@(Model.Libraries.Count == 0 ? "open" : null)">
+<details id="create-website" class="card" open="@(Model.Libraries.Count == 0 ? "open" : null)">
     <summary>Create a library from a website</summary>
     <form method="post" asp-page-handler="Create">
         <label for="name">Library name</label>
@@ -67,7 +67,7 @@
 
 @if (Model.CanUpload)
 {
-    <details class="card">
+    <details id="create-library" class="card">
         <summary>Create an empty library</summary>
         <form method="post" asp-page-handler="CreateDocumentLibrary">
             <label for="document-library-name">Library name</label>
@@ -93,7 +93,7 @@
             <h2>@library.Name</h2>
             <span class="badge" role="status" data-sync-display="state">@state</span>
         </div>
-        <h3>Sources</h3>
+        <h3 id="visibility-@library.Id" data-help-source="visibility">Sources</h3>
         <p class="muted">Eligible sources also need approval in each agent’s draft. Changing visibility withdraws the library’s current visitor approvals.</p>
         <ul>
             @foreach (var source in library.Sources.OrderBy(x => x.DocumentName ?? x.SeedUrl))
@@ -213,7 +213,7 @@
         </ul>
         @if (library.State is not ("Syncing" or "Deleting"))
         {
-            <details>
+            <details id="source-website-@library.Id" data-help-source="website">
                 <summary>Add a website</summary>
                 <form method="post" asp-page-handler="AddWebsite">
                     <input type="hidden" name="libraryId" value="@library.Id" />
@@ -234,7 +234,7 @@
         }
         @if (Model.CanUpload && canUpload)
         {
-            <details>
+            <details id="source-upload-@library.Id" data-help-source="upload">
                 <summary>Upload a document</summary>
                 <form method="post" asp-page-handler="UploadDocument" enctype="multipart/form-data">
                     <input type="hidden" name="libraryId" value="@library.Id" />
@@ -248,7 +248,7 @@
         }
         @if (Model.CanUpload && editable)
         {
-            <details>
+            <details id="source-link-@library.Id" data-help-source="link">
                 <summary>Add a document link</summary>
                 <form method="post" asp-page-handler="ImportDocument">
                     <input type="hidden" name="libraryId" value="@library.Id" />
@@ -260,7 +260,7 @@
                     <button type="submit" class="secondary">Import document</button>
                 </form>
             </details>
-            <details>
+            <details id="source-paste-@library.Id" data-help-source="paste">
                 <summary>Paste text</summary>
                 <form method="post" asp-page-handler="SavePastedText">
                     <input type="hidden" name="libraryId" value="@library.Id" />

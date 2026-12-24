@@ -491,6 +491,23 @@
     }).then(done);
   }
 
+  // Match only the user's question locally. Neither the prompt nor the
+  // navigation message carries the host's URLs or current resource IDs.
+  var topics = [];
+  function suggestScreens(question) {
+    if (!topics.length) return;
+    var words = ' ' + question.toLowerCase().replace(/[^a-z0-9]+/g, ' ') + ' ';
+    var matches = topics.map(function (topic) {
+      var score = topic.terms.split('|').reduce(function (best, term) {
+        if (!words.includes(' ' + term + ' ')) return best;
+        return Math.max(best, term === 'settings' || term === 'agents' ? 1 : term.length);
+      }, 0);
+      return { key: topic.key, score: score };
+    }).filter(function (item) { return item.score; }).sort(function (a, b) { return b.score - a.score; });
+    if (matches.length && matches[0].score > 1) matches = matches.filter(function (item) { return item.score > 1; });
+    toHost({ type: 'blabbo:suggest', keys: matches.slice(0, 2).map(function (item) { return item.key; }) });
+  }
+
   function newConversation() {
     if (uploading) return;
     draftFiles = [];
@@ -498,6 +515,7 @@
     paintDraftFiles();
     following = true;
     if (state.busy) return;
+    suggestScreens('');
     set(K.conv, null); state.convId = null; state.fresh = true;
     loadHistory().then(function () { state.fresh = false; });
   }
@@ -558,6 +576,7 @@
     paintDraftFiles();
     following = true;
     els.input.value = ''; els.input.style.height = 'auto';
+    suggestScreens(text);
     var userEl = addMsg('user', text, { attachments: files });
     runStream(function () {
       return ensureConversation().then(function (cid) {
@@ -706,6 +725,7 @@
       if (ev.source !== window.parent || !ev.data || ev.data.type !== 'agentdock:init') return;
       window.removeEventListener('message', onInit);
       state.hostOrigin = ev.origin;
+      if (pageSession && ev.origin === location.origin && Array.isArray(ev.data.topics)) topics = ev.data.topics;
       state.fullscreen = ev.data.fullscreen === true;
       app.classList.toggle('fullscreen', state.fullscreen);
       var sid = typeof ev.data.sessionId === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(ev.data.sessionId) ? ev.data.sessionId.toLowerCase() : null;

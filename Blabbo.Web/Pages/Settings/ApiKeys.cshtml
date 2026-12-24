@@ -8,7 +8,7 @@
 <section class="card wide">
     <h2>Create a key</h2>
     <p>Use a personal key for server-side automation with the Blabbo management API.
-        <strong>Each key grants full access to every management operation available to your account, including future changes and deletions.</strong></p>
+        <strong>Each key grants full access to every management operation available to your account, including publishing and deleting agents.</strong></p>
     <p class="muted">Keep it out of browser code, chat and source control. Agents use separate Anthropic and hosted integration keys.</p>
     @if (Model.Fresh)
     {
@@ -34,6 +34,11 @@
             <input id="issued-value" type="password" readonly autocomplete="off" spellcheck="false" />
             <button type="button" id="copy-key">Copy key</button>
             <button type="button" id="check-key" class="secondary">Test key</button>
+            <details id="publish-check">
+                <summary>Test draft publishing</summary>
+                <p>Create a temporary disabled agent, edit its draft, verify publication and remove it. No visitor access or model calls. Keep this page open until the test finishes.</p>
+                <button type="button" class="secondary" id="run-publish">Run publish test</button>
+            </details>
             <p role="status" id="key-result"></p>
             <div class="row-between">
                 <button type="button" class="link" id="undo-key">Revoke this key</button>

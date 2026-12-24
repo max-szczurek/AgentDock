@@ -26,7 +26,8 @@ public sealed class ManagementAuth(IOptionsMonitor<AuthenticationSchemeOptions> 
         if (!Request.IsHttps || !header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
             || await keys.AuthenticateAsync(header[7..], Context.RequestAborted) is not Guid account)
             return AuthenticateResult.Fail("Invalid key");
-        var identity = new ClaimsIdentity([new Claim("management_account", account.ToString())], NameOfScheme);
+        var identity = new ClaimsIdentity([new Claim("management_account", account.ToString()),
+            new Claim("management_key", keys.AuthenticatedKey!.Value.ToString())], NameOfScheme);
         return AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), NameOfScheme));
     }
 
@@ -46,6 +47,21 @@ public static class ManagementApi
     public static void MapManagement(this WebApplication app)
     {
         var api = app.MapGroup("/api/v1").RequireAuthorization(ManagementAuth.NameOfScheme);
+        api.MapAgentWrites();
+        api.MapGet("/agents/{id:guid}/preview", async (Guid id, HttpContext ctx, ManagementAgents agents, CancellationToken ct) =>
+        {
+            if (await agents.GetAsync(Account(ctx), id, ct) is not { } agent) return Results.NotFound(new { error = "not_found" });
+            ctx.Response.Headers.ETag = agent.Tag;
+            return Results.Ok(new { url = $"/Agents/Preview/{id}", requiresSignIn = true, settings = agent.Effective });
+        });
+        api.MapGet("/agents/{id:guid}/embed", async (Guid id, HttpContext ctx, ManagementAgents agents, IConfiguration config, CancellationToken ct) =>
+        {
+            if (await agents.GetAsync(Account(ctx), id, ct) is not { } agent) return Results.NotFound(new { error = "not_found" });
+            ctx.Response.Headers.ETag = agent.Tag;
+            var site = config.BlabboValue("BLABBO_PUBLIC_BASE_URL")?.TrimEnd('/') ?? "https://blabbo.dev";
+            return Results.Ok(new { url = $"/Agents/Embed/{id}", agent.Enabled, published = agent.Published != null,
+                origins = agent.Published?.Origins ?? [], snippet = $"<script src=\"{site}/widget/v1/blabbo.js\" data-agent-id=\"{id}\" async></script>" });
+        });
         api.MapGet("/auth/check", () => Results.NoContent());
         api.MapGet("/agents", async (HttpContext ctx, ManagementAgents agents, int? page, int? size, CancellationToken ct) =>
         {
@@ -65,7 +81,7 @@ public static class ManagementApi
     {
         var result = await agents.GetAsync(Account(ctx), id, ct);
         if (result == null) return Results.NotFound(new { error = "not_found" });
-        ctx.Response.Headers.ETag = $"\"{result.Effective.Revision}.{result.Published?.Revision}\"";
+        ctx.Response.Headers.ETag = result.Tag;
         return changes ? Results.Ok(result.Changes()) : Results.Ok(result);
     }
 }

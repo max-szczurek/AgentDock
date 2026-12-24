@@ -1,6 +1,6 @@
 # Blabbo management API
 
-Create a personal key in **Settings → Personal API keys**. Give each application its own expiring key. Grant access only to trusted servers. Keys cover the entire management API, including future writes. Stored provider secrets, login methods and personal key administration remain outside this API. For key rotation and emergency revocation, see the [user manual](user-manual.md#manage-personal-api-keys).
+Create a personal key in **Settings → Personal API keys**. Give each application its own expiring key. Grant access only to trusted servers. Keys cover the entire management API, including publishing and deletion. Stored provider secrets, login methods and personal key administration remain outside this API. For key rotation and emergency revocation, see the [user manual](user-manual.md#manage-personal-api-keys).
 
 ## First request
 
@@ -26,12 +26,70 @@ The [OpenAPI document](management.openapi.json) covers the current endpoints. Al
 | /agents | Root agent names, IDs, published and enabled flags. Page starts at 1, size defaults to 50 and is capped at 100. |
 | /agents/{id} | Draft and published snapshots, either of which may be null. Effective means the editor version, preferring the draft. Visitors use the published version when enabled. |
 | /agents/{id}/changes | Field names that differ in the selected view below. A first draft returns unpublished. |
+| /agents/{id}/preview | Effective settings and an owner-only preview link. Sign into Blabbo to run the preview. |
+| /agents/{id}/embed | Published origins, enabled state, embed page link and loader snippet for public agents. |
 
-The initial view covers name, default model, model lock, model selector, required knowledge, appearance and allowed origins. Changes outside this view, including instructions, limits, knowledge assignments and tool bindings, are omitted. An empty array does not establish that all settings match. The editor remains the complete publishing review. Use a root ID for every lookup. Detail and changes responses include an ETag derived from the saved versions.
+The detail and changes views include model, appearance, origins, limits, attachment policy, session IDs and web search. The changes view reports instruction changes as `systemPrompt` without returning the text. Binding and knowledge approval differences are outside this view. Review the entire draft in the editor before publishing someone else's changes. Use a root ID for every lookup.
+
+## Change an agent
+
+Every write requires a fresh UUID in `Idempotency-Key`. Reuse that UUID with the **same key, operation, target, If-Match and exact body bytes** after a lost response. Blabbo replays the original successful status, ID and revision with `Idempotency-Replayed: true`. A changed request with that UUID returns 409. After replay, read the resource again for its current state.
+
+For existing agents, send the **quoted ETag** from GET /agents/{id} or the preceding write in `If-Match`. This checks both the draft and published versions. A missing precondition returns 428. On 412, reload and review the latest changes before submitting a new operation. A successful create or duplicate returns 201 with the root ID and Location. Other writes return 200 with the root ID, except deletion which returns 204. All successful writes except deletion return a new or current ETag.
+
+| Method and path under /api/v1 | Effect |
+| --- | --- |
+| POST /agents | Create an unpublished, disabled agent. Supply a JSON object with at least a name. |
+| PATCH /agents/{id}/draft | Save partial JSON settings to the private draft. The first edit of a published agent forks its saved settings and assignments. |
+| POST /agents/{id}/publish | Publish the entire draft, including existing assignments, after validation. A live agent starts using the changes. A disabled agent stays disabled. |
+| POST /agents/{id}/discard | Remove a pending draft of a published agent. To remove a never-published agent use DELETE. |
+| POST /agents/{id}/duplicate | Make a disabled copy from the root settings using the dashboard's duplicate operation. Pending edits to a published agent are excluded. |
+| POST /agents/{id}/enable or /disable | Turn visitor access on or off. Publication is required to enable. |
+| DELETE /agents/{id} | Remove the agent and its draft and revoke their visitor sessions. |
+
+Only create and patch take a body. Send application/json up to 256 KiB. Omitted fields are preserved, nested objects merge, arrays replace, and an empty array clears a list where allowed. Clear `description` and `pinnedModelId` with null. Clear `systemPrompt`, `appearance.welcomeMessage` and `appearance.placeholder` with an empty string. Instructions are write-only. Unknown fields, duplicate names, wrong types or empty patches return 400. Invalid combinations return 422 with details. Never send the whole read response as a patch. Knowledge, skills, and tool assignments still use the editor.
+
+Use the [OpenAPI schemas](management.openapi.json) for exact field names. Model families are haiku, sonnet and opus. Include the default family in allowedModelFamilies. Locking a family requires clearing pinnedModelId and disabling showModelSelector.
+
+### Example with an explicit publication checkpoint
+
+Set BLABBO_AGENT_ID to a disposable root agent. This example stops before changing an existing pending draft. Review the settings in Blabbo after the patch. Publication applies to every visitor of an enabled agent.
+
+```python
+import json, os, uuid
+from urllib.request import Request, urlopen
+
+url = "https://blabbo.dev/api/v1/agents/" + str(uuid.UUID(os.environ["BLABBO_AGENT_ID"]))
+headers = {"Authorization": "Bearer " + os.environ["BLABBO_MANAGEMENT_KEY"]}
+
+def call(method, suffix="", version=None, body=None):
+    h = headers.copy()
+    if version:
+        h.update({"If-Match": version, "Idempotency-Key": str(uuid.uuid4())})
+    data = None
+    if body is not None:
+        h["Content-Type"] = "application/json"
+        data = json.dumps(body).encode()
+    with urlopen(Request(url + suffix, data=data, headers=h, method=method), timeout=30) as response:
+        return json.load(response), response.headers["ETag"]
+
+agent, version = call("GET")
+if agent["draft"] and agent["published"]:
+    raise SystemExit("Review the pending draft before making changes.")
+_, saved = call("PATCH", "/draft", version, {"appearance": {"title": "Product support"}})
+review, current = call("GET")
+if current != saved or review["draft"]["appearance"]["title"] != "Product support":
+    raise SystemExit("Draft changed. Review again.")
+if input("Publish the entire reviewed draft? Type publish to continue. ") == "publish":
+    call("POST", "/publish", saved)
+    print(call("GET")[0]["published"]["appearance"]["title"])
+```
+
+To try the flow without changing an existing agent, open **Test draft publishing** in the one-time personal key dialog. Keep the page open until it confirms removal of the temporary disabled agent.
 
 ## Operation inventory
 
-Only the GET operations above are public management routes today. The rest of this table maps the existing UI to proposed interfaces. MCP and signed-in Help access are planned. Review means explicit approval before any write. UI only means no external management operation. The server resolves the actor and account on each request.
+The routes documented above are available now. Other routes below are proposed. MCP and signed-in Help access are planned. Review means explicit approval before any write. UI only means no external management operation. The server resolves the actor and account on each request.
 
 | Screen | Handler or client action | Core method or service | Validation | Affects | REST under /api/v1 | MCP proposal | Help | Regression coverage or next test |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -41,7 +99,7 @@ Only the GET operations above are public management routes today. The rest of th
 | Editor | Post, Save draft | AgentDraftService.CreateAsync, ManagementAgents.SaveAsync | AgentService.Validate, row version | draft, origins, audit | POST /agents, PATCH /agents/{id}/draft | create_agent, update_draft | review | ManagementDraftTests |
 | Editor | SaveSkills, SaveKnowledge, Tools.Post | SaveAssignmentsAsync, KnowledgeAssignments, AgentToolService | ownership, order, grants, revision | draft bindings | PUT /agents/{id}/bindings | update_bindings | review | AgentPagesTests, cross-owner binding |
 | Editor | Publish, Discard | AgentDraftService.PublishAsync, DiscardAsync | revision, available dependencies | live state, visitor sessions | POST /agents/{id}/publish, discard | publish_agent, discard_draft | review | ManagementDraftTests |
-| Editor | TestSearch, Preview.Get, Session | IWebSearchProbe, IVisitorSessionService | owner, provider, quota | private session, costs | POST /agents/{id}/preview, test-search | preview_agent, test_search | review | private preview isolation |
+| Editor | TestSearch, Preview.Get, Session | IWebSearchProbe, IVisitorSessionService | owner, provider, quota | private session, costs | GET /agents/{id}/preview, proposed POST test-search | preview_agent, test_search | review | private preview isolation |
 | Embed, transcripts | Get, copy | AgentService.GetAsync, owned conversation query | owner, visibility | snippet, messages | GET /agents/{id}/embed, transcripts | get_embed, list_transcripts | read if allowed | foreign transcript |
 | Knowledge | Get, Create, CreateDocumentLibrary, Delete | KnowledgeLibraries | pilot, ownership | library and index | GET, POST, DELETE /libraries | manage_libraries | read or review | library isolation |
 | Knowledge | AddWebsite, UploadDocument, ImportDocument, SavePastedText, DeleteDocument | KnowledgeLibraries, KnowledgePublicSources | scope, file scan, size, ownership | source, storage | POST, DELETE /libraries/{id}/sources | manage_sources | review | replacement and deletion |

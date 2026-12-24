@@ -208,3 +208,6 @@ textarea.mono { font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
 #issued-key [hidden] { display: none; }
 #key-result { min-height: 1.6em; }
 #issue-key { max-width: 32rem; }
+
+#publish-check { margin-top: 16px; }
+#publish-check summary { color: var(--link); cursor: pointer; }

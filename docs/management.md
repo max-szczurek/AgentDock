@@ -215,7 +215,7 @@ Transcript pages accept page (starting at 1) and size (1–100, default 50) and 
 
 ## Operation inventory
 
-The routes documented above are available now. Other routes below are proposed. MCP and signed-in Help access are planned. Review means explicit approval before any write. UI only means no external management operation. The server resolves the actor and account on each request.
+The routes documented above are available now. Other routes below are proposed. For current tool names and availability, use the [management MCP server](management-mcp.md) and tools/list. The inventory below includes proposed names. Signed-in Help access is planned. Review means explicit approval before any write. UI only means no external management operation. The server resolves the actor and account on each request.
 
 | Screen | Handler or client action | Core method or service | Validation | Affects | REST under /api/v1 | MCP proposal | Help | Regression coverage or next test |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |

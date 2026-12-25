@@ -1,4 +1,6 @@
 @page
+@using Blabbo.Web.Services
+@inject Microsoft.Extensions.Configuration.IConfiguration Config
 @model Blabbo.Web.Pages.Settings.ApiKeysModel
 @{ ViewData["Title"] = "Personal API keys"; }
 <header class="page-heading row-between">
@@ -10,6 +12,7 @@
     <p>Use a personal key for server-side automation with the Blabbo management API.
         <strong>Each key grants full access to every management operation available to your account, including publishing and deleting agents, reading transcripts, changing provider credentials and issuing hosted keys.</strong></p>
     <p class="muted">Keep it out of browser code, chat and source control. Agents use separate Anthropic and hosted integration keys.</p>
+    <p>For a trusted MCP client, use Streamable HTTP at <code>@((Config.BlabboValue("BLABBO_PUBLIC_BASE_URL") ?? "https://blabbo.dev").TrimEnd('/'))/mcp</code> with this key as a bearer token.</p>
     @if (Model.Fresh)
     {
         <form method="post" asp-page-handler="Create" id="issue-key" autocomplete="off">
@@ -34,6 +37,11 @@
             <input id="issued-value" type="password" readonly autocomplete="off" spellcheck="false" />
             <button type="button" id="copy-key">Copy key</button>
             <button type="button" id="check-key" class="secondary">Test key</button>
+            <details id="mcp-check">
+                <summary>Test MCP publishing</summary>
+                <p>Connect to the management MCP server, list agents, edit and publish a temporary disabled agent, then remove it. No model calls or visitor access. Keep this dialog open until cleanup finishes.</p>
+                <button type="button" class="secondary" id="run-mcp">Run MCP test</button>
+            </details>
             <details id="publish-check">
                 <summary>Test draft publishing</summary>
                 <p>Create a temporary disabled agent, edit its draft, verify publication and remove it. No visitor access or model calls. Keep this page open until the test finishes.</p>
@@ -103,4 +111,5 @@
     <script src="~/js/visitor-check.js" asp-append-version="true" defer></script>
     <script src="~/js/tool-check.js" asp-append-version="true" defer></script>
     <script src="~/js/hosted-check.js" asp-append-version="true" defer></script>
+    <script src="~/js/mcp-check.js" asp-append-version="true" defer></script>
     <script src="~/js/personal-keys.js" asp-append-version="true" defer></script> }

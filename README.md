@@ -106,6 +106,8 @@ The history owner stores the originals and handles scanning. Blabbo-managed file
 
 ## Develop and operate
 
+Manage agents with the [HTTP API](docs/management.md) or [connect an MCP client](docs/management-mcp.md).
+
 With the .NET 10 SDK, run these commands from the repository root.
 
 ```bash

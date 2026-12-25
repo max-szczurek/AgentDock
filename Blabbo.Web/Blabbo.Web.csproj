@@ -8,11 +8,13 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.3.0" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.Google" Version="10.0.16" />
     <PackageReference Include="Azure.Extensions.AspNetCore.DataProtection.Keys" Version="1.6.5" />
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="../docs/management.openapi.json" LogicalName="Blabbo.Management.json" />
     <EmbeddedResource Include="../docs/user-manual.md" LogicalName="Blabbo.UserManual.md" />
     <None Update="Data/common-passwords.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>

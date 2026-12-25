@@ -56,6 +56,10 @@ Use [Settings → Personal API keys](https://blabbo.dev/Settings/ApiKeys) for se
 3. Choose **Create API key**. In the one-time dialog use **Show key** or **Copy key**, save it in a secret manager, and use **Test key** to check authentication. **Done**, Escape, reloading or leaving the page permanently dismisses the secret. The list shows only the last six characters, status and UTC timestamps.
 4. If you lose a key, create its replacement, update your server, test it and choose **Revoke** beside the old key. Revoke a suspected leak immediately. Revocation stops subsequent requests using that key. It leaves other keys active.
 
+To manage agents from a trusted MCP client, choose **Streamable HTTP**, set the URL to https://blabbo.dev/mcp and configure the personal key as a bearer token through the client's secret store. Require confirmation for writes. The key grants full management access. Blabbo Help and visitor widgets do not inherit this access.
+
+While the key is visible, expand **Test MCP publishing** and choose **Run MCP test**. Keep the dialog open until cleanup finishes. This creates a disabled agent, finds it in the list, edits a private draft, publishes it and removes it. If cleanup fails, find the named test agent in Agents and delete it. See the [MCP guide](https://github.com/max-szczurek/blabbo/blob/main/docs/management-mcp.md) for client instructions and errors.
+
 Send the key only through an HTTPS Authorization header using the Bearer scheme. Never put it in a URL, chat, browser application, widget, screenshot or repository. Personal keys can create, edit, publish, duplicate, enable, disable and delete agents. GET /api/v1/auth/check returns 204 for a valid key and 401 for a rejected key. GET /api/v1/agents lists your agents. Append /{id} for selected settings and /{id}/changes for differences in those settings. See the [management reference](https://github.com/max-szczurek/blabbo/blob/main/docs/management.md) for examples and coverage.
 
 ### Issue and rotate hosted keys through the API

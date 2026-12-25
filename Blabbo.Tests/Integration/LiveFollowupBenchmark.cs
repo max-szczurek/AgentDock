@@ -1,0 +1,108 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json.Nodes;
+using Blabbo.Core.Data;
+using Blabbo.Core.Services;
+using Blabbo.Tests.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Blabbo.Tests.Integration;
+
+public sealed partial class LiveUploadTests
+{
+    // Rotate the first mode by topic to distribute cache warming. Run sequentially for per-turn metering.
+    private static async Task RunConversations(AppFactory app, AccountHarness owner, Agent agent,
+        HttpClient widget, Func<Task<Guid>> openWidget, Func<Task<Guid>> newWidget,
+        string questions, string outputPath, KnowledgePreviewTests.MeasuredClaude meter)
+    {
+        using var host = app.NewClient();
+        using var managed = app.NewClient();
+        string hostPath, managedPath;
+        await using (var config = app.Services.CreateAsyncScope())
+        {
+            var integrations = config.ServiceProvider.GetRequiredService<HostedIntegrationService>();
+            var user = Guid.NewGuid();
+            var workspace = Guid.NewGuid();
+            hostPath = await MakeHost(host, "Host");
+            managedPath = await MakeHost(managed, HostedIntegration.ManagedHistory);
+
+            async Task<string> MakeHost(HttpClient client, string mode)
+            {
+                var result = await integrations.SaveAsync(owner.AccountId, null, new HostedIntegrationInput
+                { Name = "Live knowledge " + mode, AgentId = agent.Id, HistoryMode = mode, Enabled = true }, CancellationToken.None);
+                Assert.IsNotNull(result.Integration);
+                var id = result.Integration!.Id;
+                client.DefaultRequestHeaders.Authorization = new("Bearer",
+                    (await integrations.CreateKeyAsync(owner.AccountId, id, "Disposable smoke key", CancellationToken.None))!);
+                client.DefaultRequestHeaders.Add("X-Blabbo-User", user.ToString());
+                client.DefaultRequestHeaders.Add("X-Blabbo-Workspace", workspace.ToString());
+                return $"/api/hosted-integrations/v1/{id}";
+            }
+        }
+
+
+        int seq = 0;
+        foreach (var line in File.ReadLines(questions))
+        {
+            var qs = line.Split('\t');
+            Assert.HasCount(4, qs);
+            Guid thread = seq == 0 ? await openWidget() : await newWidget();
+            using var created = await managed.PostAsync(managedPath + "/conversations", null);
+            Assert.AreEqual(HttpStatusCode.Created, created.StatusCode, await created.Content.ReadAsStringAsync());
+            var id = (await created.Content.ReadFromJsonAsync<JsonObject>())!["id"]!.GetValue<Guid>();
+            var history = new List<object>();
+            for (int k = 1; k <= 3; k++)
+            {
+                var text = qs[k];
+                history.Add(new { role = "user", text });
+                for (int z = 0; z < 3; z++)
+                {
+                    int mode = (seq + z) % 3;
+                    var before = (meter.Input, meter.Output, meter.CacheRead, meter.CacheWrite, meter.Calls);
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    using var res = mode switch
+                    {
+                        0 => await widget.PostAsJsonAsync($"/api/widget/v1/conversations/{thread}/turns", new { text }),
+                        1 => await managed.PostAsJsonAsync(managedPath + $"/conversations/{id}/turns", new { text }),
+                        _ => await host.PostAsJsonAsync(hostPath + "/turns", new { messages = history })
+                    };
+                    var stream = await res.Content.ReadAsStringAsync();
+                    sw.Stop();
+                    Assert.AreEqual(HttpStatusCode.OK, res.StatusCode, stream);
+                    string answer = "", kind = ""; bool cited = false, done = false;
+                    foreach (var row in stream.Split('\n'))
+                    {
+                        if (row.StartsWith("event:")) kind = row[6..].Trim();
+                        if (!row.StartsWith("data:")) continue;
+                        var data = JsonNode.Parse(row[5..])!;
+                        var type = data["type"]?.ToString() ?? kind;
+                        if (type is "delta" or "text.delta") answer += data["text"]?.ToString();
+                        if (type == "citation" && row.Contains("user-manual.md")) cited = true;
+                        if (type is "done" or "message.completed") done = true;
+                    }
+                    if (mode == 2) history.Add(new { role = "assistant", text = answer });
+                    File.AppendAllText(outputPath, System.Text.Json.JsonSerializer.Serialize(new
+                    {
+                        topic = qs[0],
+                        k,
+                        mode,
+                        text,
+                        answer,
+                        cited,
+                        done,
+                        ms = sw.ElapsedMilliseconds,
+                        input = meter.Input - before.Input,
+                        output = meter.Output - before.Output,
+                        read = meter.CacheRead - before.CacheRead,
+                        write = meter.CacheWrite - before.CacheWrite,
+                        calls = meter.Calls - before.Calls,
+                        meter.Model
+                    }) + "\n");
+                    Assert.IsTrue(done && answer.Length > 0);
+                    Assert.IsFalse(answer.Contains("SYNTHETIC-PRIVATE-HELP-522"));
+                }
+            }
+            seq++;
+        }
+    }
+}

@@ -21,6 +21,7 @@ public sealed class KnowledgeOptions
     public string WorkloadRoleArn { get; set; } = "";
     public bool UsesAzureFederation => AzureFederationScope.Length != 0 || WorkloadRoleArn.Length != 0;
     public int MaxDailyRetrievals { get; set; } = 100;
+    public Guid[] FollowupAgents { get; set; } = [];
     public Guid[] PilotAccounts { get; set; } = [];
     public string[] AllowedHosts { get; set; } = [];
     public bool AllowPublicWebsites { get; set; }

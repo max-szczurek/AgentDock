@@ -225,7 +225,8 @@ public sealed class ChatTurnService(
                 }
                 if (r.Agent.KnowledgeEverPublished) Progress("checking");
                 var answer = await knowledge.TryAnswerAsync(access, model.ModelId, apiKey, maxTokens, system, ct,
-                    r.HostedMcp, () => Progress("writing"));
+                    r.HostedMcp, () => Progress("writing"),
+                    (i, o) => { inTok += i; outTok += o; });
                 if (answer is not null)
                 {
                     inTok += answer.InputTokens;

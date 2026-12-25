@@ -22,7 +22,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 namespace Blabbo.Tests.Integration;
 
 [TestClass]
-public sealed class LiveUploadTests
+public sealed partial class LiveUploadTests
 {
     private const string Origin = "https://uploads.example.com";
     private const string Question = "What is the reference phrase for the parcel shipping policy?";
@@ -46,8 +46,11 @@ public sealed class LiveUploadTests
     [TestMethod]
     public Task LiveBlabboHelpManualBenchmark() => RunUploadAsync(testApproval: false, testManual: true);
 
+    [TestMethod]
+    public Task LiveKnowledgeFollowups() => RunUploadAsync(testApproval: false, testManual: true, followups: true);
+
     private static async Task RunUploadAsync(bool testApproval, bool testReplacement = false, bool stopReplacement = false,
-        bool testManual = false)
+        bool testManual = false, bool followups = false)
     {
         TestDb.RequireSql();
         var service = Environment.GetEnvironmentVariable("BLABBO_TEST_UPLOAD_SERVICE");
@@ -60,6 +63,9 @@ public sealed class LiveUploadTests
         var questionPath = testManual ? Environment.GetEnvironmentVariable("BLABBO_TEST_HELP_QUESTIONS") : null;
         if (testManual && (string.IsNullOrWhiteSpace(manualKey) || !File.Exists(manualPath) || !File.Exists(questionPath)))
             Assert.Inconclusive("Configure the opt-in Claude key, manual path and benchmark question set.");
+        var output = Environment.GetEnvironmentVariable("BLABBO_TEST_FOLLOWUP_OUTPUT");
+        if (followups && (string.IsNullOrWhiteSpace(output) || File.Exists(output)))
+            Assert.Inconclusive("Choose a new JSONL output path for the opt-in follow-up benchmark.");
         var awsAccount = service!.Split(':')[4];
         var bucket = $"blabbo-knowledge-{awsAccount}-us-east-1-an";
 
@@ -74,7 +80,7 @@ public sealed class LiveUploadTests
             agent.AllowedModelFamilies = "haiku";
             agent.LockModelFamily = true;
             agent.AllowExternalSessionId = false;
-            agent.LimitsJson = new Blabbo.Core.Services.AgentLimits { TurnsPerSessionPerHour = 100 }.ToJson();
+            agent.LimitsJson = new Blabbo.Core.Services.AgentLimits { TurnsPerSessionPerHour = 100, TurnsPerIpPerHour = followups ? 200 : 60 }.ToJson();
             agent.SystemPrompt = """
                 You are Blabbo Help. Walk users through Blabbo configuration using only the Blabbo user manual.
                 Give concise steps with exact screen and button names. Explain checks and save, publish, or enable steps
@@ -90,6 +96,7 @@ public sealed class LiveUploadTests
         var secret = WebHelpers.NewSecret();
         var claude = new FakeClaudeGateway { Script = (request, _) => Answer(request) };
         using var claudeHttp = new HttpClient { BaseAddress = new Uri("https://api.anthropic.com"), Timeout = TimeSpan.FromSeconds(75) };
+        var meter = new KnowledgePreviewTests.MeasuredClaude(new ClaudeGateway(claudeHttp));
         var clock = new RetryClock();
         await using var app = new AppFactory("Staging", new()
         {
@@ -102,7 +109,7 @@ public sealed class LiveUploadTests
             services.AddSingleton<IKeyWrapper>(new LocalKeyWrapper());
             services.RemoveAll<IClaudeGateway>();
             if (testManual)
-                services.AddSingleton<IClaudeGateway>(new ClaudeGateway(claudeHttp));
+                services.AddSingleton<IClaudeGateway>(meter);
             else
             {
                 services.RemoveAll<IAnthropicModelsClient>();
@@ -112,6 +119,7 @@ public sealed class LiveUploadTests
             if (stopReplacement) services.AddSingleton<TimeProvider>(clock);
             services.AddSingleton(new KnowledgeOptions
             {
+                FollowupAgents = followups ? [agent.Id] : [],
                 PilotAccounts = [owner.AccountId, other.AccountId], AwsAccountId = awsAccount,
                 ServiceRoleArn = service, RetrievalRoleArn = retrieval!, DocumentBucket = bucket
             });
@@ -142,6 +150,12 @@ public sealed class LiveUploadTests
                 await SyncTo("Ready");
                 var manual = (await ReadLibrary()).Sources.Single(s => s.DocumentName == "user-manual.md");
                 await ApproveAndPublish(manual.Id);
+                if (followups)
+                {
+                    await RunConversations(app, owner, agent, widget, OpenWidgetConversation, NewWidgetConversation,
+                        questionPath!, output!, meter);
+                    return;
+                }
                 var conversations = new[] { await OpenWidgetConversation(), await NewWidgetConversation(), await NewWidgetConversation() };
                 await RunManualQuestions(widget, conversations, questionPath!);
                 return;

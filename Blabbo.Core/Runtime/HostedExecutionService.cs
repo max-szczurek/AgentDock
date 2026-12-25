@@ -76,9 +76,9 @@ public sealed class HostedExecutionService(
             if (agent.KnowledgeEverPublished && knowledgeAccess is not null)
             {
                 phase = "knowledge retrieval";
-                var answer = await knowledge.TryAnswerAsync(new(agent, input[^1].Text, Hosted: knowledgeAccess),
+                var answer = await knowledge.TryAnswerAsync(new(agent, input[^1].Text, Hosted: knowledgeAccess, HostMessages: input),
                     model.ModelId, access.Key, Math.Max(256, Math.Min(agent.MaxOutputTokens, model.MaxOutputTokens)),
-                    system, ct, hosted);
+                    system, ct, hosted, resolutionUsage: (i, o) => { inputTokens += i; outputTokens += o; });
                 if (answer is not null)
                 {
                     inputTokens += answer.InputTokens;

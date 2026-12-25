@@ -228,7 +228,7 @@ public sealed partial class KnowledgePreviewTests
         "What exact monetary refund did a particular named customer receive last month?"
     ];
 
-    private sealed class MeasuredClaude(IClaudeGateway inner) : IClaudeGateway
+    internal sealed class MeasuredClaude(IClaudeGateway inner) : IClaudeGateway
     {
         public int Calls { get; private set; }
         public long Input { get; private set; }

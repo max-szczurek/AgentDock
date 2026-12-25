@@ -1,0 +1,10 @@
+upload	DOCX supported subject to scan	10 MB	clean scan required
+visibility	allow visitors, assign, approve and publish	Ready alone insufficient	fresh approval required
+replace	replaced version withdrawn	untouched approved file available	reapprove Ready version and publish
+website	This page and its section	This page only	private login unsupported
+origin	https://example.com:8443 without path	exclude path	include non-default port
+models	Haiku default, lock family, no pin or picker	no fallback, unavailable	leave pin empty
+preview	save draft and preview	discard draft	publish draft
+credential	Settings, Anthropic API key	can interrupt all agents sharing key	refresh under Models
+password	Forgot password and email	request new link	use newest
+host	new hosted integration with Host application	fixed, create another	40 messages

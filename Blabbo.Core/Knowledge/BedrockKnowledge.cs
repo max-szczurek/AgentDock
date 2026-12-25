@@ -267,11 +267,13 @@ public sealed class BedrockKnowledge(KnowledgeOptions options, Func<IAmazonBedro
         }
 
         var results = await RetrieveAsync(library, agentId, revisionId, query, filter, 10, "MANAGED", ct);
+        // For the follow-up pilot, select evidence only after validating results against current source grants.
+        var deferExcerpts = forVisitors && options.FollowupAgents.Contains(agentId);
         var hits = new List<KnowledgeHit>();
         foreach (var result in results)
         {
             if (string.IsNullOrWhiteSpace(result.Content?.Text)) continue;
-            var text = KnowledgeExcerpt.ForQuery(result.Content.Text, query);
+            var text = deferExcerpts ? result.Content.Text : KnowledgeExcerpt.ForQuery(result.Content.Text, query);
             var location = result.Location;
             // AWS reserves this metadata key. Matching a URL alone cannot establish provenance for overlapping crawls.
             var providerId = DataSourceId(result);
@@ -285,7 +287,7 @@ public sealed class BedrockKnowledge(KnowledgeOptions options, Func<IAmazonBedro
             else if (options.DocumentsConfigured && location?.S3Location?.Uri is { } uri
                 && sources.FirstOrDefault(source => KnowledgeDocuments.HasCurrentObject(source, options.DocumentBucket, uri)) is { } document)
                 hits.Add(new(text, "", document.Id, document.DocumentName, document.Id));
-            if (hits.Count == 5) break;
+            if (!deferExcerpts && hits.Count == 5) break;
         }
         return hits;
     }

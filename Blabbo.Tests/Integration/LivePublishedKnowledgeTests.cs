@@ -236,6 +236,7 @@ public sealed partial class KnowledgePreviewTests
         public long CacheRead { get; private set; }
         public long CacheWrite { get; private set; }
         public string Model { get; private set; } = "";
+        public string? LastStopReason { get; private set; }
         public string Documents { get; private set; } = "";
 
         public async IAsyncEnumerable<JsonObject> StreamAsync(ClaudeRequest request, string key,
@@ -258,6 +259,7 @@ public sealed partial class KnowledgePreviewTests
             }
             finally
             {
+                LastStopReason = usage.StopReason;
                 Input += usage.InputTokens;
                 Output += usage.OutputTokens;
                 CacheRead += usage.CacheReadTokens;

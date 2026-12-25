@@ -240,6 +240,12 @@ public sealed partial class KnowledgePreviewTests
                 Assert.IsFalse(claude.Requests.Where(r => r.Tools != null).Any(r =>
                     r.Messages.Any(m => m.ToJsonString().Contains(resolved))));
             }
+            // A truncated reply must not leak partial text or falsely report a library outage.
+            claude.Script = (_, _) => Truncated();
+            var interrupted = await Ask(widgetA, conversation, "Explain receiving rules.");
+            StringAssert.Contains(interrupted, "reached the response limit");
+            Assert.IsFalse(interrupted.Contains("PARTIAL") || interrupted.Contains("event: citation"));
+            Assert.AreEqual(4096, claude.Requests.Last().MaxTokens);
             var searches = provider.Calls.Count;
             claude.Script = (_, _) => FakeClaudeGateway.Text("CLARIFY");
             StringAssert.Contains(await Ask(widgetA, conversation, "Which one?"), "Which item");
@@ -350,6 +356,16 @@ public sealed partial class KnowledgePreviewTests
             FakeClaudeGateway.Ev("""{"type":"message_delta","delta":{"stop_reason":"end_turn"}}""")
         }) yield return chunk;
         await Task.CompletedTask;
+    }
+
+    private static async IAsyncEnumerable<JsonObject> Truncated()
+    {
+        await foreach (var item in FakeClaudeGateway.Text("PARTIAL"))
+        {
+            if (item["type"]?.ToString() == "message_delta")
+                item["delta"]!["stop_reason"] = "max_tokens";
+            yield return item;
+        }
     }
 
     private static async IAsyncEnumerable<JsonObject> PlanStock()

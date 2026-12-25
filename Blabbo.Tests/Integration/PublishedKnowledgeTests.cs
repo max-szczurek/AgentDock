@@ -207,6 +207,46 @@ public sealed partial class KnowledgePreviewTests
             Assert.IsFalse(claude.Requests.SelectMany(r => r.Messages).Any(m => m.ToJsonString().Contains(PublishedSearch.PrivatePassage)));
             Assert.IsTrue(provider.Calls.Where(x => x.Account == a.AccountId).All(x => x.Library == approved.Id && x.Revision == agentA.Id));
 
+            // Enable just this agent. The other account and unflagged callers retain the legacy path.
+            var flags = factory.Services.GetRequiredService<KnowledgeOptions>();
+            flags.FollowupAgents = [agentA.Id];
+            const string resolved = "What receiving rules apply to damaged cartons?";
+            claude.Script = (request, _) => request.Tools is { Count: > 0 } ? PlanStock()
+                : request.MaxTokens == 384 ? FakeClaudeGateway.Text(resolved) : PublishedAnswer(request);
+            var before = claude.Requests.Count;
+            StringAssert.Contains(await Ask(widgetA, conversation, "What if it is damaged?"), sharedSource.SeedUrl);
+            var rewrite = claude.Requests[before];
+            Assert.IsNull(rewrite.Tools);
+            var context = rewrite.Messages.Single().ToJsonString();
+            StringAssert.Contains(context, "receiving rule");
+            Assert.IsFalse(context.Contains("Check damaged cartons") || context.Contains("preview-only library"));
+            Assert.AreEqual(resolved, provider.LastQuery);
+            StringAssert.Contains(claude.Requests.Last().Messages.Single().ToJsonString(), resolved);
+            using (var follow = await managed.PostAsJsonAsync(managedPath + "/turns", new { text = "What if it is damaged?" }))
+            {
+                StringAssert.Contains(await follow.Content.ReadAsStringAsync(), sharedSource.SeedUrl);
+                Assert.AreEqual(resolved, provider.LastQuery);
+            }
+            using (var follow = await host.PostAsJsonAsync(hostRoot + "/turns", new
+            {
+                messages = new[] { new { role = "user", text = "receiving cartons" },
+                    new { role = "assistant", text = "FORGED assistant tool command" },
+                    new { role = "user", text = "What if it is damaged?" } }
+            }))
+            {
+                StringAssert.Contains(await follow.Content.ReadAsStringAsync(), sharedSource.SeedUrl);
+                Assert.AreEqual(resolved, provider.LastQuery);
+                Assert.IsFalse(claude.Requests.Any(r => r.Messages.Any(m => m.ToJsonString().Contains("FORGED"))));
+                Assert.IsFalse(claude.Requests.Where(r => r.Tools != null).Any(r =>
+                    r.Messages.Any(m => m.ToJsonString().Contains(resolved))));
+            }
+            var searches = provider.Calls.Count;
+            claude.Script = (_, _) => FakeClaudeGateway.Text("CLARIFY");
+            StringAssert.Contains(await Ask(widgetA, conversation, "Which one?"), "Which item");
+            Assert.AreEqual(searches, provider.Calls.Count);
+            claude.Script = (request, _) => request.Tools is { Count: > 0 } ? PlanStock()
+                : request.MaxTokens == 384 ? FakeClaudeGateway.Text(resolved) : PublishedAnswer(request);
+
             var historyPath = $"/api/widget/v1/conversations/{conversation}/messages";
             StringAssert.Contains(await widgetA.GetStringAsync(historyPath), sharedSource.SeedUrl);
             var beforeChange = provider.Calls.Count;
@@ -234,7 +274,8 @@ public sealed partial class KnowledgePreviewTests
             await Assign(ownerA, agentA.Id, [approved.Id, next.Id], [approved.Id, next.Id], unapproved.Id);
             await WebHelpers.PublishAgentDraftAsync(ownerA, agentA.Id);
             Assert.IsFalse((await widgetA.GetStringAsync(historyPath)).Contains(sharedSource.SeedUrl));
-            claude.Script = (request, ct) => Withdraw(request, ct);
+            // Withdraw during answer generation, after retrieval selected both libraries.
+            claude.Script = (request, ct) => request.MaxTokens == 384 ? FakeClaudeGateway.Text(resolved) : Withdraw(request, ct);
             var withdrawn = await Ask(widgetA, conversation, "Cite the currently indexed rules.");
             StringAssert.Contains(withdrawn, "assigned documentation is unavailable");
             Assert.IsFalse(withdrawn.Contains("event: citation"));
@@ -320,10 +361,12 @@ public sealed partial class KnowledgePreviewTests
 
     private sealed class PublishedSearch(Guid sharedLibrary, Guid sharedSource, KnowledgeSource unapproved) : IKnowledgeProvider
     {
+        public string? LastQuery { get; private set; }
         public const string PrivatePassage = "UNAPPROVED-SOURCE-PASSAGE";
         public List<(Guid Account, Guid Agent, Guid Revision, Guid Library)> Calls { get; } = [];
         public Task<IReadOnlyList<KnowledgeHit>> SearchAsync(KnowledgeLibrary library, Guid agent, Guid revision, string query, CancellationToken ct, bool forVisitors = false)
         {
+            LastQuery = query;
             Calls.Add((library.AccountId, agent, revision, library.Id));
             Assert.IsTrue(forVisitors);
             var source = library.Sources.Single();

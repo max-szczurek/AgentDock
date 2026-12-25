@@ -10,7 +10,7 @@ public sealed record HostedKnowledgeAccess(Guid User, Guid Workspace, Guid? Inte
 
 // These values are supplied by authenticated server entry points, never bound from a request body.
 public sealed record KnowledgeTurn(Agent Agent, string Text, VisitorSession? Session = null, Conversation? Conversation = null,
-    string? PreviewOwner = null, HostedKnowledgeAccess? Hosted = null)
+    string? PreviewOwner = null, HostedKnowledgeAccess? Hosted = null, IReadOnlyList<ExecutionMessage>? HostMessages = null)
 {
     public bool IsPreview => Session?.Mode == "Preview";
 }
@@ -23,7 +23,8 @@ public sealed class KnowledgeRetrieval(BlabboDbContext db, KnowledgeOptions opti
     private const int PassageLimit = 5;
     private const int CharacterBudget = 6_000;
 
-    public async Task<KnowledgeEvidence> RetrieveAsync(KnowledgeTurn request, CancellationToken ct)
+    public async Task<KnowledgeEvidence> RetrieveAsync(KnowledgeTurn request, CancellationToken ct,
+        Func<string[], Task<string?>>? resolve = null)
     {
         var required = request.Agent.KnowledgeRequired;
         if (request.IsPreview ? request.PreviewOwner is null : !request.Agent.KnowledgeEverPublished)
@@ -37,6 +38,16 @@ public sealed class KnowledgeRetrieval(BlabboDbContext db, KnowledgeOptions opti
 
         var query = request.Text.Trim();
         if (query.Length == 0) return new(true, false, [], []);
+        if (resolve != null && options.FollowupAgents.Contains(request.Agent.Id) && KnowledgeFollowups.Candidate(query))
+        {
+            var prior = await KnowledgeFollowups.PriorAsync(db, request, ct);
+            if (prior.Length > 0 || query.Length > 500)
+            {
+                var resolved = await resolve(prior);
+                if (resolved == null) return new(true, false, [], []);
+                query = resolved;
+            }
+        }
         if (query.Length > 500) query = query[..500].TrimEnd();
         var passages = new List<IReadOnlyList<KnowledgeHit>>();
         var previewReads = new List<KnowledgeRead>();

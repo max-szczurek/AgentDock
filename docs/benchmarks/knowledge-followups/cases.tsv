@@ -1,0 +1,10 @@
+upload	Can I upload a Word document into a knowledge library?	What is the size limit for it?	Does it need to be scanned first?
+visibility	How do I make an uploaded knowledge document available to visitors?	Is Ready alone enough?	If I replace it, must I approve it again?
+replace	What happens to visitors when I replace one approved knowledge file?	Can they still see the untouched one?	How do I let them see the new version?
+website	How do I crawl a website section into a knowledge library?	What if I only want that one page?	Can I use a private one behind a login?
+origin	How do I allow the widget on https://example.com:8443/docs?	Should I include the path?	What about the port?
+models	How do I lock an agent to Haiku only?	What if it becomes unavailable?	Should I leave the pin empty to follow that family?
+preview	How do I try new agent instructions without changing the live widget?	How do I throw those changes away?	How do I make them live instead?
+credential	Where do I configure my Anthropic API key?	If I remove it, what happens to my other agents?	Where can I refresh the list of available models?
+password	How do I reset a forgotten Blabbo password?	What if the link expired?	Which one should I use if I requested several?
+host	How do I configure a hosted integration to store history in my own application?	Can I change that choice later on the same integration?	How many messages can I send in each request in that mode?

@@ -25,6 +25,8 @@ Blabbo lets you configure a Claude agent, test a private draft, and publish it a
 
 ## Quick answers for common settings
 
+**When does Blabbo Help learn about a new release?** The public user manual updates with the deployment. Blabbo Help keeps answering from the previous manual while the new copy is indexed. It switches only after the new file is ready and retrievable. If indexing fails, the previous manual stays available. Open **User manual** in Help for the latest deployed text. This automation applies only to Blabbo Help. Your own uploaded documents still require visitor approval and publication.
+
 **Where do I add an Anthropic API key or refresh the model catalog?** Open **Settings → Anthropic API key**, enter your Anthropic API key, and choose **Verify and save**. Under **Settings → Models**, choose **Refresh models** to recheck model availability. The key field is write-only. Keep the key out of chat.
 
 **How do I throw away an unpublished draft and return to the published settings?** Open the agent, expand **Review and publish**, expand **Discard private changes**, and select **Discard draft**. This is available when there is a published revision to keep. Publishing the draft would apply its changes.

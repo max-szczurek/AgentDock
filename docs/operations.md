@@ -100,7 +100,7 @@ Migration 0017 stops if existing rows share a normalized email. Review those ide
 
 The bundled password screening list uses entries of at least 15 characters from the [NCSC common password dataset](https://github.com/danielmiessler/SecLists/blob/master/Passwords/Common-Credentials/100k-most-used-passwords-NCSC.txt). It is checked locally. The list covers common passwords from the dataset.
 
-The [deployment workflow](../.github/workflows/main_blabbo_staging.yml) runs on pushes to `main` that touch the Web, Core, or Tests projects or the workflow itself. It also supports manual dispatch. Pull requests run the build and unit checks. The deploy job targets `main`. It runs after packaging and verifies that `/health` reports the expected Git revision. Documentation-only changes do not trigger deployment.
+The [deployment workflow](../.github/workflows/main_blabbo_staging.yml) runs on pushes to `main` that touch the Web, Core, or Tests projects or the workflow itself. It also supports manual dispatch. Pull requests run the build and unit checks. The deploy job targets `main`. It runs after packaging and verifies that `/health` reports the expected Git revision. Changes to the [user manual](user-manual.md) also trigger deployment and [automatic Help rotation](blabbo-help.md#update-the-manual).
 
 Publish with `dotnet publish Blabbo.Web -c Release` and deploy the output to the App Service, for example with the `azure/webapps-deploy` GitHub Action. Set the configuration above as application settings first.
 

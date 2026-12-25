@@ -80,10 +80,13 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
                 " Omit unrelated steps and background." +
                 " Aim for under 120 words unless the user asks for detail." +
                 " When giving options or steps, use one numbered list with each item on its own line," +
-                " beginning with a short topic label followed by a colon. Avoid nested lists.";
+                " beginning with a label followed by a colon. Use exact documented names for options and controls," +
+                " even when asked for short names. Shorten descriptions instead. Avoid nested lists.";
         if (evidence.Reference != null)
             instructions["text"] = instructions["text"]!.ToString() +
-                " The search interpretation names the exact item selected. Explain only that item in paragraphs." +
+                " The search interpretation is the selected list label. It may be an abbreviated name." +
+                " Match it to the documented option by meaning. If there is a unique match, use the documented name" +
+                " and cite the supporting passage. If ambiguous, do not guess. Explain only that item in paragraphs." +
                 " Avoid additional lists so the original options remain unambiguous.";
         var question = new JsonArray(evidence.Passages.Select(p => (JsonNode?)Document(p)).ToArray());
         if (facts.Facts.Count > 0)

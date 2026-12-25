@@ -67,11 +67,12 @@
   const publish = byId('run-publish');
   const done = byId('done-key');
   dialog.addEventListener('cancel', e => { if (done.disabled) e.preventDefault(); });
+  const mcp = byId('run-mcp');
   const hosted = byId('run-hosted');
   const tools = byId('run-tools');
   const knowledge = byId('run-knowledge');
   function busy(value, keepOpen = false) {
-    test.disabled = revoke.disabled = publish.disabled = tools.disabled = hosted.disabled = value;
+    test.disabled = revoke.disabled = publish.disabled = tools.disabled = hosted.disabled = mcp.disabled = value;
     if (knowledge) knowledge.disabled = value;
     done.disabled = keepOpen;
   }
@@ -84,6 +85,7 @@
       } finally { busy(false); }
     };
   }
+  wireCheck(mcp, window.blabboCheckMcp);
   wireCheck(hosted, window.blabboCheckHosted);
   wireCheck(tools, window.blabboCheckTools);
   wireCheck(knowledge, window.blabboCheckKnowledge);
@@ -164,6 +166,7 @@
     finally {
       erase();
       field.hidden = byId('copy-key').hidden = test.hidden = revoke.hidden = true;
+      byId('mcp-check').hidden = true;
       byId('hosted-check').hidden = true;
       byId('tool-check').hidden = true;
       byId('publish-check').hidden = true;

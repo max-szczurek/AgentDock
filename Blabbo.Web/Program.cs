@@ -231,6 +231,7 @@ builder.Services.AddSingleton<AttemptLimiter>();
 builder.Services.AddScoped<AccessGate>();
 builder.Services.AddScoped<AccountProvisioner>();
 builder.Services.AddHttpContextAccessor();
+builder.Services.AddManagementMcp();
 builder.Services.Configure<ForwardedHeadersOptions>(o =>
 {
     o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
@@ -285,6 +286,7 @@ app.UseAuthorization();
 app.MapRazorPages();
 app.MapWidget();
 app.MapManagement();
+app.MapManagementMcp();
 app.MapHostedChat();
 app.MapHostedExecution();
 app.MapHostedIntegrations();

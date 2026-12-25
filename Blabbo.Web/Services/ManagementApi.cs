@@ -48,7 +48,7 @@ public static class ManagementApi
 
     public static void MapManagement(this WebApplication app)
     {
-        var api = app.MapGroup("/api/v1").RequireAuthorization(ManagementAuth.NameOfScheme);
+        var api = app.MapGroup("/api/v1").WithMetadata(new ManagementRoute()).RequireAuthorization(ManagementAuth.NameOfScheme);
         api.MapAgentWrites();
         api.MapKnowledge();
         api.MapToolManagement();

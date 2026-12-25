@@ -53,6 +53,9 @@ public sealed partial class ManagementWriteTests
         services.AddSingleton<ProbeRunner>();
         services.AddSingleton<Blabbo.Core.HttpTools.IHttpToolRunner>(sp => sp.GetRequiredService<ProbeRunner>());
         services.AddSingleton<Blabbo.Core.Mcp.IMcpGateway, Discovery>();
+        services.AddSingleton<IAnthropicModelsClient, Models>();
+        services.AddSingleton(new AttachmentBlobs(null));
+        services.AddScoped<ManagedAttachments>();
         services.AddScoped<ManagementKeys>();
         services.AddScoped<ManagementAgents>();
         services.AddScoped<IAgentService, AgentService>();
@@ -76,6 +79,7 @@ public sealed partial class ManagementWriteTests
         app.UseAuthentication();
         app.UseAuthorization();
         app.MapManagement();
+        Blabbo.Web.Widget.HostedIntegrationEndpoints.MapHostedIntegrations(app);
         await app.StartAsync();
         return app;
     }

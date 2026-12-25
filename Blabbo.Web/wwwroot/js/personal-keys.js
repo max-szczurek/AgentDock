@@ -67,25 +67,26 @@
   const publish = byId('run-publish');
   const done = byId('done-key');
   dialog.addEventListener('cancel', e => { if (done.disabled) e.preventDefault(); });
+  const hosted = byId('run-hosted');
   const tools = byId('run-tools');
   const knowledge = byId('run-knowledge');
   function busy(value, keepOpen = false) {
-    test.disabled = revoke.disabled = publish.disabled = tools.disabled = value;
+    test.disabled = revoke.disabled = publish.disabled = tools.disabled = hosted.disabled = value;
     if (knowledge) knowledge.disabled = value;
     done.disabled = keepOpen;
   }
-  tools.onclick = async () => {
-    busy(true, true);
-    try {
-      await window.blabboCheckTools(field.value, message => { status.textContent = message; });
-    } finally { busy(false); }
-  };
-  if (knowledge) knowledge.onclick = async () => {
-    busy(true, true);
-    try {
-      await window.blabboCheckKnowledge(field.value, message => { status.textContent = message; });
-    } finally { busy(false); }
-  };
+  function wireCheck(button, run) {
+    if (!button) return;
+    button.onclick = async () => {
+      busy(true, true);
+      try {
+        await run(field.value, message => { status.textContent = message; });
+      } finally { busy(false); }
+    };
+  }
+  wireCheck(hosted, window.blabboCheckHosted);
+  wireCheck(tools, window.blabboCheckTools);
+  wireCheck(knowledge, window.blabboCheckKnowledge);
   publish.onclick = async () => {
     busy(true, true);
     const name = 'API verification ' + crypto.randomUUID().slice(0, 8);
@@ -163,6 +164,7 @@
     finally {
       erase();
       field.hidden = byId('copy-key').hidden = test.hidden = revoke.hidden = true;
+      byId('hosted-check').hidden = true;
       byId('tool-check').hidden = true;
       byId('publish-check').hidden = true;
       if (knowledge) byId('knowledge-check').hidden = true;

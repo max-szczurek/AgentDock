@@ -6,6 +6,8 @@ Use this API from a trusted backend. The integration key identifies the integrat
 
 ## Configure access
 
+To automate setup, rotation and revocation from a trusted backend, see [Manage hosted integrations](management.md#manage-hosted-integrations).
+
 1. Enable the agent and open **Hosted integrations → New hosted integration**. Choose who stores history. The agent and history owner are fixed for the lifetime of the integration.
 2. For tools, select an MCP connection from **Connections**. List the allowed tool names and choose stored credentials or a bearer token supplied per turn.
 3. Create a server key and copy it to your backend's secret store. Blabbo shows the key once. To rotate, create a second key, switch your backend, then revoke the old key.

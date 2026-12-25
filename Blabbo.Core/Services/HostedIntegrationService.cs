@@ -101,7 +101,10 @@ public sealed class HostedIntegrationService(BlabboDbContext db, IConnectionServ
                orderby key.CreatedUtc descending, key.Id descending
                select new HostedKeySummary(key.Id, key.Name, key.CreatedUtc, key.RevokedUtc)).ToListAsync(ct);
 
-    public async Task<string?> CreateKeyAsync(Guid account, Guid integrationId, string name, CancellationToken ct)
+    public async Task<string?> CreateKeyAsync(Guid account, Guid integrationId, string name, CancellationToken ct) =>
+        (await IssueKeyAsync(account, integrationId, name, ct))?.Secret;
+
+    public async Task<(Guid Id, string Secret)?> IssueKeyAsync(Guid account, Guid integrationId, string name, CancellationToken ct)
     {
         if (name.Length is < 1 or > 100 || await GetAsync(account, integrationId, ct) is null) return null;
         var key = new HostedIntegrationKey { IntegrationId = integrationId, Name = name, CreatedUtc = Now };
@@ -109,7 +112,7 @@ public sealed class HostedIntegrationService(BlabboDbContext db, IConnectionServ
         key.KeyHash = Hash(secret);
         db.HostedIntegrationKeys.Add(key);
         await db.SaveChangesAsync(ct);
-        return secret;
+        return (key.Id, secret);
     }
 
     public async Task<bool> RevokeKeyAsync(Guid account, Guid integrationId, Guid keyId, CancellationToken ct)

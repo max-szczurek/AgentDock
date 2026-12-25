@@ -8,7 +8,7 @@
 <section class="card wide">
     <h2>Create a key</h2>
     <p>Use a personal key for server-side automation with the Blabbo management API.
-        <strong>Each key grants full access to every management operation available to your account, including publishing and deleting agents.</strong></p>
+        <strong>Each key grants full access to every management operation available to your account, including publishing and deleting agents, reading transcripts, changing provider credentials and issuing hosted keys.</strong></p>
     <p class="muted">Keep it out of browser code, chat and source control. Agents use separate Anthropic and hosted integration keys.</p>
     @if (Model.Fresh)
     {
@@ -43,6 +43,11 @@
                 <summary>Test skill and tool access</summary>
                 <p>Publish a temporary agent, read a sample ticket from Blabbo’s public GitHub repository, remove the tool and publish again. Uses your Anthropic key for two visitor questions. Keep this dialog open until cleanup finishes.</p>
                 <button type="button" class="secondary" id="run-tools">Run tool test</button>
+            </details>
+            <details id="hosted-check">
+                <summary>Test hosted key rotation</summary>
+                <p>Create a temporary agent and integration, stream one Haiku reply, then rotate and revoke both hosted keys. Uses your Anthropic key. Keep this dialog open until cleanup finishes.</p>
+                <button type="button" class="secondary" id="run-hosted">Run hosted test</button>
             </details>
             @if (Model.KnowledgePilot)
             {
@@ -97,4 +102,5 @@
     }
     <script src="~/js/visitor-check.js" asp-append-version="true" defer></script>
     <script src="~/js/tool-check.js" asp-append-version="true" defer></script>
+    <script src="~/js/hosted-check.js" asp-append-version="true" defer></script>
     <script src="~/js/personal-keys.js" asp-append-version="true" defer></script> }

@@ -1,6 +1,6 @@
 # Blabbo management API
 
-Create a personal key in **Settings → Personal API keys**. Give each application its own expiring key. Grant access only to trusted servers. Keys cover the entire management API, including publishing and deletion. Stored provider secrets, login methods and personal key administration remain outside this API. For key rotation and emergency revocation, see the [user manual](user-manual.md#manage-personal-api-keys).
+Create a personal key in **Settings → Personal API keys**. Give each application its own expiring key. Grant access only to trusted servers. Keys cover the entire management API, including publishing and deletion. Personal keys also grant transcript access, hosted key issuance and provider replacement. Provider keys are write-only. Login methods and personal key administration remain in the console. For key rotation and emergency revocation, see the [user manual](user-manual.md#manage-personal-api-keys).
 
 ## First request
 
@@ -180,6 +180,39 @@ Omit url when refreshing an existing link by PUT. Add websites with POST and rec
 
 3. Compare effective and published. Review the entire draft, then POST /agents/{id}/publish with the latest agent ETag and a fresh UUID. Check published and test as a visitor. An empty visitorSources array grants no sources. Replacements require fresh review, approval and publication.
 
+## Manage hosted integrations
+
+Use a personal management key on /api/v1. Give the hosted application backend only the integration key issued in step 3. Treat the issuance response as a secret. Never log it. All writes require a fresh UUID in Idempotency-Key. Each write to an existing integration, including a key change, requires the latest quoted integration ETag in If-Match. Read the integration again after every change. On 412, review the current settings and keys before retrying.
+
+1. Publish and enable the target agent. POST /hosted-integrations with the agent root ID. The 201 response contains the new integration id.
+
+~~~json
+{"name":"Support backend","agentId":"11111111-1111-4111-8111-111111111111","historyMode":"Host","enabled":true}
+~~~
+
+2. GET /hosted-integrations/{id} to read the settings, key metadata and ETag. GET /hosted-integrations lists integrations. Host means your backend sends conversation history. Blabbo means Blabbo stores it. The agent and history mode are immutable.
+3. POST /hosted-integrations/{id}/keys with {"name":"Production backend"}. Save the returned id and secret in a trusted server secret store. Only the first 201 response includes the secret. Replaying identical bytes with the original headers returns 200 with id and secretUnavailable. If the secret was lost, revoke that ID and issue another. GET /hosted-integrations/{id}/keys returns metadata only.
+4. Check the key with GET /api/hosted-integrations/v1/{id}/attachment-policy. Supply Authorization with Bearer and the hosted secret, plus X-Blabbo-User and X-Blabbo-Workspace using UUIDs verified by your backend. See [hosted requests and streaming](hosted-integrations.md).
+5. For rotation, issue a second key, switch your service and verify it. Read the latest ETag and DELETE /hosted-integrations/{id}/keys/{keyId} to revoke the first key. Expect 204. The old key returns 401 on subsequent requests. Revoking a personal management key does not revoke hosted credentials it issued.
+6. PUT /hosted-integrations/{id} replaces the full configuration. Include name, agentId, historyMode and enabled. Optional fields are connectionId, credentialMode (Stored or PerTurn, required for MCP), workspaceArgument, allowedTools (array of exact tool names) and pageContextEnabled. Omission clears optional settings. A write: prefix grants standing approval for that tool. Review these grants before saving. Setting enabled to false suspends access for every key. Revoke the keys to prevent reuse on reactivation.
+7. DELETE /hosted-integrations/{id} removes a disabled integration only after all keys are revoked and there are no stored sessions or conversations. A 409 leaves it intact. Disable integrations with retained history.
+
+## Account operations
+
+These routes also require a personal management key. For each mutation use Idempotency-Key and the ETag of the indicated resource. Replaying a search or refresh returns 409 to avoid repeating outbound work.
+
+| Route | Purpose |
+| --- | --- |
+| GET /provider | Anthropic configuration status, cached models and credential revision. No key or hint. |
+| PUT /provider | Send apiKey in a JSON body with the provider ETag. Replaces the account-wide credential used by all agents. GET again to check verification status. |
+| DELETE /provider | Remove the credential using the provider ETag. This interrupts model access for all agents on the account. |
+| POST /provider/refresh | Refresh the model catalog using the provider ETag. Check available and fromSnapshot. |
+| POST /agents/{id}/test-search | Use the agent ETag to run the account’s billable web search check without changing agent settings. |
+| GET /agents/{id}/transcripts | List retained conversations, including previews. |
+| GET /agents/{id}/transcripts/{conversationId} | Read displayed user and assistant text. Raw tool inputs, results and session identifiers are excluded. Treat message text as private. |
+
+Transcript pages accept page (starting at 1) and size (1–100, default 50) and return total and items.
+
 ## Operation inventory
 
 The routes documented above are available now. Other routes below are proposed. MCP and signed-in Help access are planned. Review means explicit approval before any write. UI only means no external management operation. The server resolves the actor and account on each request.
@@ -192,7 +225,7 @@ The routes documented above are available now. Other routes below are proposed. 
 | Editor | Post, Save draft | AgentDraftService.CreateAsync, ManagementAgents.SaveAsync | AgentService.Validate, row version | draft, origins, audit | POST /agents, PATCH /agents/{id}/draft | create_agent, update_draft | review | ManagementDraftTests |
 | Editor | SaveSkills, Tools.Post | SaveAssignmentsAsync, AgentToolService | ownership, order, grants, revision | draft bindings | PUT /agents/{id}/bindings | update_bindings | review | AgentPagesTests, cross-owner binding |
 | Editor | Publish, Discard | AgentDraftService.PublishAsync, DiscardAsync | revision, available dependencies | live state, visitor sessions | POST /agents/{id}/publish, discard | publish_agent, discard_draft | review | ManagementDraftTests |
-| Editor | TestSearch, Preview.Get, Session | IWebSearchProbe, IVisitorSessionService | owner, provider, quota | private session, costs | GET /agents/{id}/preview, proposed POST test-search | preview_agent, test_search | review | private preview isolation |
+| Editor | TestSearch, Preview.Get, Session | IWebSearchProbe, IVisitorSessionService | owner, provider, quota | private session, costs | GET /agents/{id}/preview, POST test-search | preview_agent, test_search | review | private preview isolation |
 | Embed, transcripts | Get, copy | AgentService.GetAsync, owned conversation query | owner, visibility | snippet, messages | GET /agents/{id}/embed, transcripts | get_embed, list_transcripts | read if allowed | foreign transcript |
 | Knowledge | Get, Create, CreateDocumentLibrary, Delete | KnowledgeLibraries | pilot, ownership | library and index | GET, POST, DELETE /libraries | manage_libraries | read or review | library isolation |
 | Knowledge | AddWebsite, UploadDocument, ImportDocument, SavePastedText, DeleteDocument | KnowledgeLibraries, KnowledgePublicSources | scope, file scan, size, ownership | source, storage | POST, DELETE /libraries/{id}/sources | manage_sources | review | replacement and deletion |

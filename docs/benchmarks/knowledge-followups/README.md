@@ -1,5 +1,7 @@
 # Knowledge follow-ups
 
+See [Phase 4 long conversations](long-conversations.md) for the current retrieval limits, test procedure and cross-mode results.
+
 Conversational retrieval is enabled by default for published knowledge agents. Set `Blabbo__Knowledge__ConversationMemory=false` to disable it globally. The original pilot allowlist no longer applies. Existing library access, approval, identity and model restrictions still apply.
 
 For likely follow-ups Blabbo sends up to four recent user questions (1,000 characters each) and the current question to a tool-free call using the selected model. Short standalone messages generally skip it. Detection uses English cues. Long messages also use this step to avoid searching only the first 500 characters. The current question is bounded to its first and last 2,000 characters for rewriting. The final answer receives the full current question and a search interpretation, with newly retrieved evidence. Ambiguous or invalid rewrites request clarification. The rewrite has a 768-token output budget. When a visitor refers to a list item, only the selected label from a protected, reauthorized reference is added. Full assistant answers, documents, tool outputs and attachments are excluded from rewriting. Hosts that own history must supply prior user messages. The host controls their provenance. This does not change history for tool-enabled fallback.

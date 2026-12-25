@@ -14,14 +14,17 @@ internal static partial class KnowledgeExcerpt
         "with", "without", "would", "you", "your"
     };
 
-    internal const int CandidateCount = 10;
+    // Managed retrieval may return fewer passages than requested. Overfetch before
+    // filtering and deduplication without increasing the answer's evidence budget.
+    internal const int FetchCount = 20;
+    private const int CandidateCount = 10;
     internal const int EvidenceBudget = 18_000;
 
     // Preserve provider rank and rotate through libraries. Never combine two source identities.
     internal static List<KnowledgeHit> SelectEvidence(List<IReadOnlyList<KnowledgeHit>> libraries, string query)
     {
         var candidates = new List<KnowledgeHit>();
-        for (var rank = 0; rank < CandidateCount; rank++)
+        for (var rank = 0; rank < FetchCount; rank++)
         {
             foreach (var library in libraries)
             {

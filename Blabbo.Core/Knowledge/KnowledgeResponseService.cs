@@ -74,7 +74,10 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
         var expanded = !request.IsPreview && options.ConversationMemory;
         if (expanded)
             instructions["text"] = instructions["text"]!.ToString() +
-                " Answer the specific question directly. Cite the decisive rule. Omit unrelated steps and background." +
+                " Answer the specific question directly. Check all excerpts for alternative steps, including fallback instructions." +
+                " Use a native document citation on the first supported instruction or decisive rule." +
+                " If the requested information is missing, say so without citations and stop. Do not answer a different question." +
+                " Omit unrelated steps and background." +
                 " Aim for under 120 words unless the user asks for detail." +
                 " When giving options or steps, use one numbered list with each item on its own line," +
                 " beginning with a short topic label followed by a colon. Avoid nested lists.";

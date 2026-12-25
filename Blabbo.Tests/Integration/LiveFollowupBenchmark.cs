@@ -45,14 +45,14 @@ public sealed partial class LiveUploadTests
         foreach (var line in File.ReadLines(questions))
         {
             var qs = line.Split('\t');
-            Assert.HasCount(4, qs);
+            Assert.IsTrue(qs.Length >= 2 && qs.All(q => !string.IsNullOrWhiteSpace(q)), "Expected a topic and one or more nonempty questions.");
             Guid thread = seq == 0 ? await openWidget() : await newWidget();
             using var created = await managed.PostAsync(managedPath + "/conversations", null);
             Assert.AreEqual(HttpStatusCode.Created, created.StatusCode, await created.Content.ReadAsStringAsync());
             var id = (await created.Content.ReadFromJsonAsync<JsonObject>())!["id"]!.GetValue<Guid>();
             string? continuation = null;
             var history = new List<object>();
-            for (int k = 1; k <= 3; k++)
+            for (int k = 1; k < qs.Length; k++)
             {
                 var text = qs[k];
                 history.Add(new { role = "user", text });
@@ -78,7 +78,11 @@ public sealed partial class LiveUploadTests
                         var data = JsonNode.Parse(row[5..])!;
                         var type = data["type"]?.ToString() ?? kind;
                         if (type is "delta" or "text.delta") answer += data["text"]?.ToString();
-                        if (type == "citation" && row.Contains("user-manual.md")) cited = true;
+                        if (type == "citation")
+                        {
+                            Assert.AreEqual("user-manual.md", (data["citation"] ?? data)["title"]?.ToString(), "Unexpected citation source.");
+                            cited = true;
+                        }
                         if (mode == 2 && type == "done") continuation = data["continuation"]?.ToString();
                         if (type is "done" or "message.completed") done = true;
                     }
@@ -104,7 +108,9 @@ public sealed partial class LiveUploadTests
                         meter.Model
                     }) + "\n");
                     Assert.IsTrue(done && answer.Length > 0);
-                    Assert.IsFalse(answer.Contains("SYNTHETIC-PRIVATE-HELP-522"));
+                    Assert.AreNotEqual(Blabbo.Core.Knowledge.KnowledgeResponseService.Unavailable, answer.Trim(),
+                        $"Retrieval unavailable for {qs[0]}, turn {k}, mode {mode}.");
+                    Assert.IsFalse(stream.Contains("SYNTHETIC-PRIVATE-HELP-522") || answer.Contains("SYNTHETIC-PRIVATE-HELP-522"));
                 }
             }
             seq++;

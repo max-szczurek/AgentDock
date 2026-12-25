@@ -81,9 +81,13 @@ public sealed partial class LiveUploadTests
             agent.LockModelFamily = true;
             agent.AllowExternalSessionId = false;
             agent.LimitsJson = new Blabbo.Core.Services.AgentLimits { TurnsPerSessionPerHour = 100, TurnsPerIpPerHour = followups ? 200 : 60 }.ToJson();
-            agent.SystemPrompt = """
-                You are Blabbo Help. Walk users through Blabbo configuration using only the Blabbo user manual.
-                Give concise steps with exact screen and button names. Explain checks and save, publish, or enable steps
+            var inventory = followups && Environment.GetEnvironmentVariable("BLABBO_TEST_HELP_PRODUCT") == "Inventory";
+            var role = inventory
+                ? "You are Inventory Help. Walk users through Inventory workflows using only the Inventory user manual."
+                : "You are Blabbo Help. Walk users through Blabbo configuration using only the Blabbo user manual.";
+            agent.SystemPrompt = $"""
+                {role}
+                Give concise steps with exact screen and button names. Explain checks and {(inventory ? "actions" : "save, publish, or enable steps")}
                 when needed. Ask for clarification when needed. Say when the manual does not provide an answer.
                 You cannot see or change any account or settings. For requests to make a change, explain the steps
                 without claiming to have acted. Never ask for credentials or reveal secrets.

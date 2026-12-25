@@ -1,8 +1,8 @@
-# Knowledge follow-ups pilot
+# Knowledge follow-ups
 
-An operator can opt in an agent with `Blabbo__Knowledge__FollowupAgents__0=<published-agent-guid>` in App Service. Remove that setting to roll back. The default list is empty. Existing library access, approval, identity and model restrictions still apply. No database migration or client contract change is required.
+Conversational retrieval is enabled by default for published knowledge agents. Set `Blabbo__Knowledge__ConversationMemory=false` to disable it globally. The original pilot allowlist no longer applies. Existing library access, approval, identity and model restrictions still apply.
 
-For likely follow-ups Blabbo sends up to four recent user questions (1,000 characters each) and the current question to a tool-free call using the selected model. Short standalone messages generally skip it. Detection uses English cues. Long messages also use this step to avoid searching only the first 500 characters. The current question is bounded to its first and last 2,000 characters for rewriting. The final answer receives the full current question and a search interpretation, with newly retrieved evidence. Ambiguous or invalid rewrites request clarification. Earlier assistant answers, documents, tool outputs and attachments are excluded from rewriting. Hosts that own history must supply prior user messages. The host controls their provenance. This does not change history for tool-enabled fallback.
+For likely follow-ups Blabbo sends up to four recent user questions (1,000 characters each) and the current question to a tool-free call using the selected model. Short standalone messages generally skip it. Detection uses English cues. Long messages also use this step to avoid searching only the first 500 characters. The current question is bounded to its first and last 2,000 characters for rewriting. The final answer receives the full current question and a search interpretation, with newly retrieved evidence. Ambiguous or invalid rewrites request clarification. The rewrite has a 768-token output budget. When a visitor refers to a list item, only the selected label from a protected, reauthorized reference is added. Full assistant answers, documents, tool outputs and attachments are excluded from rewriting. Hosts that own history must supply prior user messages. The host controls their provenance. This does not change history for tool-enabled fallback.
 
 ## Paired comparison
 
@@ -35,7 +35,7 @@ Use the live manual upload fixture with disposable SQL, scoped AWS credentials, 
 
 ## Phase 2.5 evidence selection
 
-The same agent opt-in enables expanded evidence for published knowledge answers. Unflagged agents, preview and direct library searches retain their prior passage limits. To roll back the pilot, remove the agent from the follow-up list. This disables both contextual rewriting and expanded evidence.
+During Phase 2.5, expanded evidence was limited to pilot agents. It now applies by default to all published knowledge agents. Preview and direct library searches retain their prior passage limits.
 
 Bedrock already returned up to ten results per library. Previously Blabbo kept five, trimmed each to 1,600 characters and then truncated the combined results at 6,000. The pilot now validates source identity before allocating a shared 18,000-character budget across up to ten passages. It alternates libraries in rank order, skips redundant text from the same source and redistributes unused space from short passages. Blabbo checks every included source again before releasing the answer. No additional search or model call is required.
 

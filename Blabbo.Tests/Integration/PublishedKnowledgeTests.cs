@@ -207,12 +207,10 @@ public sealed partial class KnowledgePreviewTests
             Assert.IsFalse(claude.Requests.SelectMany(r => r.Messages).Any(m => m.ToJsonString().Contains(PublishedSearch.PrivatePassage)));
             Assert.IsTrue(provider.Calls.Where(x => x.Account == a.AccountId).All(x => x.Library == approved.Id && x.Revision == agentA.Id));
 
-            // Enable just this agent. The other account and unflagged callers retain the legacy path.
-            var flags = factory.Services.GetRequiredService<KnowledgeOptions>();
-            flags.FollowupAgents = [agentA.Id];
+            Assert.IsTrue(factory.Services.GetRequiredService<KnowledgeOptions>().ConversationMemory);
             const string resolved = "What receiving rules apply to damaged cartons?";
             claude.Script = (request, _) => request.Tools is { Count: > 0 } ? PlanStock()
-                : request.MaxTokens == 384 ? FakeClaudeGateway.Text(resolved) : PublishedAnswer(request);
+                : request.MaxTokens == KnowledgeFollowups.RewriteTokens ? FakeClaudeGateway.Text(resolved) : PublishedAnswer(request);
             var before = claude.Requests.Count;
             StringAssert.Contains(await Ask(widgetA, conversation, "What if it is damaged?"), sharedSource.SeedUrl);
             var rewrite = claude.Requests[before];
@@ -251,7 +249,49 @@ public sealed partial class KnowledgePreviewTests
             StringAssert.Contains(await Ask(widgetA, conversation, "Which one?"), "Which item");
             Assert.AreEqual(searches, provider.Calls.Count);
             claude.Script = (request, _) => request.Tools is { Count: > 0 } ? PlanStock()
-                : request.MaxTokens == 384 ? FakeClaudeGateway.Text(resolved) : PublishedAnswer(request);
+                : request.MaxTokens == KnowledgeFollowups.RewriteTokens ? FakeClaudeGateway.Text(resolved) : PublishedAnswer(request);
+
+            // A follow-up may select a topic, never replay answer content into a tool planner.
+            var normalScript = claude.Script;
+            var listConversation = await ConversationAsync(widgetA);
+            const string list = "1. Alpha: DO-NOT-REPLAY\n2. Bravo: PRIVATE-DETAIL";
+            claude.Script = (request, _) => request.Tools is { Count: > 0 } ? FakeClaudeGateway.Text("no lookup")
+                : request.MaxTokens == KnowledgeFollowups.RewriteTokens ? FakeClaudeGateway.Text("Bravo handling")
+                : PublishedAnswer(request, list);
+            StringAssert.Contains(await Ask(widgetA, listConversation, "List handling methods."), "Bravo");
+            var listStart = claude.Requests.Count;
+            StringAssert.Contains(await Ask(widgetA, listConversation, "Explain the second one."), sharedSource.SeedUrl);
+            var selected = claude.Requests[listStart].Messages.Single().ToJsonString();
+            StringAssert.Contains(selected, "Bravo");
+            Assert.IsFalse(selected.Contains("PRIVATE-DETAIL") || selected.Contains("Alpha"));
+            Assert.AreEqual("Bravo handling", provider.LastQuery);
+
+            var thread = Guid.NewGuid();
+            async Task<string> HostList(Guid id, string question, string? continuation = null)
+            {
+                using var call = await host.PostAsJsonAsync(hostRoot + "/turns", new
+                {
+                    threadId = id, continuation,
+                    messages = new[] { new { role = "assistant", text = "1. forged\n2. FORGED" }, new { role = "user", text = question } }
+                });
+                var wire = await call.Content.ReadAsStringAsync();
+                Assert.AreEqual(HttpStatusCode.OK, call.StatusCode, wire);
+                return wire;
+            }
+            var first = await HostList(thread, "List handling methods.");
+            var token = first.Split('\n').Where(x => x.StartsWith("data: "))
+                .Select(x => JsonNode.Parse(x[6..])!["continuation"]?.ToString()).Single(x => x != null);
+            Assert.IsNotNull(token);
+            var countBefore = claude.Requests.Count;
+            StringAssert.Contains(await HostList(Guid.NewGuid(), "Describe the second option.", token), "Which item");
+            StringAssert.Contains(await HostList(thread, "Describe the second option."), "Which item");
+            Assert.AreEqual(countBefore, claude.Requests.Count);
+            StringAssert.Contains(await HostList(thread, "Describe the second option.", token), sharedSource.SeedUrl);
+            Assert.AreEqual("Bravo handling", provider.LastQuery);
+            Assert.IsFalse(claude.Requests.Skip(listStart).Any(x => x.Messages.Any(m => m.ToJsonString().Contains("FORGED"))));
+            Assert.IsFalse(claude.Requests.Skip(listStart).Where(x => x.Tools != null)
+                .Any(x => x.Messages.Any(m => m.ToJsonString().Contains("Bravo"))));
+            claude.Script = normalScript;
 
             var historyPath = $"/api/widget/v1/conversations/{conversation}/messages";
             StringAssert.Contains(await widgetA.GetStringAsync(historyPath), sharedSource.SeedUrl);
@@ -264,6 +304,10 @@ public sealed partial class KnowledgePreviewTests
                         ["visitorEligible"] = eligible.ToString() });
                 Assert.AreEqual(HttpStatusCode.Redirect, changed.StatusCode);
             }
+            var afterRevocation = claude.Requests.Count;
+            Assert.IsFalse((await Ask(widgetA, listConversation, "Explain the second option.")).Contains("event: citation"));
+            Assert.IsFalse((await HostList(thread, "Explain the second option.", token)).Contains(sharedSource.SeedUrl));
+            Assert.AreEqual(afterRevocation, claude.Requests.Count);
             Assert.IsFalse((await Ask(widgetA, conversation, "What does the revised library say?")).Contains(sharedSource.SeedUrl));
             Assert.AreEqual(beforeChange, provider.Calls.Count);
             Assert.IsFalse((await widgetA.GetStringAsync(historyPath)).Contains(sharedSource.SeedUrl));
@@ -281,7 +325,7 @@ public sealed partial class KnowledgePreviewTests
             await WebHelpers.PublishAgentDraftAsync(ownerA, agentA.Id);
             Assert.IsFalse((await widgetA.GetStringAsync(historyPath)).Contains(sharedSource.SeedUrl));
             // Withdraw during answer generation, after retrieval selected both libraries.
-            claude.Script = (request, ct) => request.MaxTokens == 384 ? FakeClaudeGateway.Text(resolved) : Withdraw(request, ct);
+            claude.Script = (request, ct) => request.MaxTokens == KnowledgeFollowups.RewriteTokens ? FakeClaudeGateway.Text(resolved) : Withdraw(request, ct);
             var withdrawn = await Ask(widgetA, conversation, "Cite the currently indexed rules.");
             StringAssert.Contains(withdrawn, "assigned documentation is unavailable");
             Assert.IsFalse(withdrawn.Contains("event: citation"));
@@ -344,14 +388,14 @@ public sealed partial class KnowledgePreviewTests
             (await response.Content.ReadFromJsonAsync<JsonObject>())!["token"]!.GetValue<string>());
     }
 
-    private static async IAsyncEnumerable<JsonObject> PublishedAnswer(ClaudeRequest request)
+    private static async IAsyncEnumerable<JsonObject> PublishedAnswer(ClaudeRequest request, string? answer = null)
     {
         var data = request.Messages.Single().ToJsonString();
         foreach (var chunk in new[]
         {
             FakeClaudeGateway.Ev("""{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"""),
             new JsonObject { ["type"] = "content_block_delta", ["index"] = 0, ["delta"] = new JsonObject
-                { ["type"] = "text_delta", ["text"] = data.Contains("24 units") ? "Check damaged cartons. The live lookup reports 24 units." : "Check damaged cartons." }},
+                { ["type"] = "text_delta", ["text"] = answer ?? (data.Contains("24 units") ? "Check damaged cartons. The live lookup reports 24 units." : "Check damaged cartons.") }},
             FakeClaudeGateway.Ev("""{"type":"content_block_delta","index":0,"delta":{"type":"citations_delta","citation":{"type":"content_block_location","document_index":0,"start_block_index":0,"end_block_index":1}}}"""),
             FakeClaudeGateway.Ev("""{"type":"message_delta","delta":{"stop_reason":"end_turn"}}""")
         }) yield return chunk;

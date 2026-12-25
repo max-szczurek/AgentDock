@@ -1,3 +1,5 @@
+using System.Text.Json;
+using Microsoft.AspNetCore.DataProtection;
 using Blabbo.Core.Data;
 using Blabbo.Core.Runtime;
 using Microsoft.EntityFrameworkCore;
@@ -10,21 +12,46 @@ public sealed record HostedKnowledgeAccess(Guid User, Guid Workspace, Guid? Inte
 
 // These values are supplied by authenticated server entry points, never bound from a request body.
 public sealed record KnowledgeTurn(Agent Agent, string Text, VisitorSession? Session = null, Conversation? Conversation = null,
-    string? PreviewOwner = null, HostedKnowledgeAccess? Hosted = null, IReadOnlyList<ExecutionMessage>? HostMessages = null)
+    string? PreviewOwner = null, HostedKnowledgeAccess? Hosted = null, IReadOnlyList<ExecutionMessage>? HostMessages = null,
+    Guid? ThreadId = null, string? Continuation = null)
 {
     public bool IsPreview => Session?.Mode == "Preview";
 }
 
-public sealed record KnowledgeEvidence(bool Engaged, bool Unavailable, IReadOnlyList<KnowledgeHit> Passages, IReadOnlyList<KnowledgeRead> Reads);
+public sealed record KnowledgeEvidence(bool Engaged, bool Unavailable, IReadOnlyList<KnowledgeHit> Passages, IReadOnlyList<KnowledgeRead> Reads,
+    string? Reference = null, bool Clarify = false);
 
 /// <summary>Resolves the authorized revision and its bindings before accessing any provider.</summary>
-public sealed class KnowledgeRetrieval(BlabboDbContext db, KnowledgeOptions options, KnowledgeLibraries libraries, TimeProvider time)
+public sealed class KnowledgeRetrieval(BlabboDbContext db, KnowledgeOptions options, KnowledgeLibraries libraries, TimeProvider time,
+    IDataProtectionProvider protection)
 {
+    internal AnswerReferences References { get; } = new(protection, time);
+
+    private async Task<string?> PreviousToken(KnowledgeTurn request, CancellationToken ct)
+    {
+        if (request.Conversation is not { } c) return request.Continuation;
+        var json = await db.ConversationMessages.AsNoTracking()
+            .Where(m => m.AccountId == request.Agent.AccountId && m.ConversationId == c.Id && m.Role == "assistant")
+            .OrderByDescending(m => m.Sequence)
+            .Select(m => m.KnowledgePreview && !m.IsIncomplete && m.StopReason == "end_turn" ? m.ContentJson : null)
+            .FirstOrDefaultAsync(ct);
+        if (json == null) return null;
+        try
+        {
+            using var content = JsonDocument.Parse(json);
+            var blocks = content.RootElement;
+            return blocks.ValueKind == JsonValueKind.Array && blocks.GetArrayLength() > 0 &&
+                blocks[0].ValueKind == JsonValueKind.Object && blocks[0].TryGetProperty("answerReference", out var token)
+                && token.ValueKind == JsonValueKind.String ? token.GetString() : null;
+        }
+        catch (JsonException) { return null; }
+    }
+
     private const int PassageLimit = 5;
     private const int CharacterBudget = 6_000;
 
     public async Task<KnowledgeEvidence> RetrieveAsync(KnowledgeTurn request, CancellationToken ct,
-        Func<string[], Task<string?>>? resolve = null)
+        Func<string[], string?, Task<string?>>? resolve = null)
     {
         var required = request.Agent.KnowledgeRequired;
         if (request.IsPreview ? request.PreviewOwner is null : !request.Agent.KnowledgeEverPublished)
@@ -38,18 +65,34 @@ public sealed class KnowledgeRetrieval(BlabboDbContext db, KnowledgeOptions opti
 
         var query = request.Text.Trim();
         if (query.Length == 0) return new(true, false, [], []);
-        if (resolve != null && options.FollowupAgents.Contains(request.Agent.Id) && KnowledgeFollowups.Candidate(query))
+        var expanded = !request.IsPreview && options.ConversationMemory;
+        var position = expanded ? AnswerReferences.Position(query) : null;
+        string? reference = null;
+        string? selected = null;
+        KnowledgeRead[] dependencies = [];
+        if (position is { } index)
+        {
+            reference = await PreviousToken(request, ct);
+            var state = References.Open(request, reference);
+            if (state == null || index == 0 || index > state.Labels.Length ||
+                !await IsCurrentAsync(request, state.Reads, ct))
+                return new(true, false, [], [], Clarify: true);
+            dependencies = state.Reads;
+            selected = index == -1 ? state.Labels[^1] : state.Labels[index - 1];
+        }
+        if (resolve != null && expanded && (selected != null || KnowledgeFollowups.Candidate(query)))
         {
             var prior = await KnowledgeFollowups.PriorAsync(db, request, ct);
-            if (prior.Length > 0 || query.Length > 500)
+            if (selected != null || prior.Length > 0 || query.Length > 500)
             {
-                var resolved = await resolve(prior);
+                var resolved = await resolve(prior, selected);
                 if (resolved == null) return new(true, false, [], []);
                 query = resolved;
             }
         }
         if (query.Length > 500) query = query[..500].TrimEnd();
-        var expanded = !request.IsPreview && options.FollowupAgents.Contains(request.Agent.Id);
+        if (dependencies.Length > 0 && !await IsCurrentAsync(request, dependencies, ct))
+            return new(true, true, [], []);
         var passages = new List<IReadOnlyList<KnowledgeHit>>();
         var previewReads = new List<KnowledgeRead>();
         var unavailable = false;
@@ -86,8 +129,8 @@ public sealed class KnowledgeRetrieval(BlabboDbContext db, KnowledgeOptions opti
         var merged = expanded ? KnowledgeExcerpt.SelectEvidence(passages, query) : Merge(passages);
         // Verify every passage that will enter the answer request, even if the model never cites it.
         if (!request.IsPreview && merged.Any(hit => hit.Read is null)) return new(true, true, [], []);
-        var reads = request.IsPreview ? previewReads.ToArray() : merged.Select(hit => hit.Read!).Distinct().ToArray();
-        return await IsCurrentAsync(request, reads, ct) ? new(true, unavailable, merged, reads) : new(true, true, [], []);
+        var reads = request.IsPreview ? previewReads.ToArray() : merged.Select(hit => hit.Read!).Concat(dependencies).Distinct().ToArray();
+        return await IsCurrentAsync(request, reads, ct) ? new(true, unavailable, merged, reads, reference) : new(true, true, [], []);
     }
 
     private static List<KnowledgeHit> Merge(List<IReadOnlyList<KnowledgeHit>> passages)

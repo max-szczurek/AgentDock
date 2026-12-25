@@ -50,6 +50,7 @@ public sealed partial class LiveUploadTests
             using var created = await managed.PostAsync(managedPath + "/conversations", null);
             Assert.AreEqual(HttpStatusCode.Created, created.StatusCode, await created.Content.ReadAsStringAsync());
             var id = (await created.Content.ReadFromJsonAsync<JsonObject>())!["id"]!.GetValue<Guid>();
+            string? continuation = null;
             var history = new List<object>();
             for (int k = 1; k <= 3; k++)
             {
@@ -64,7 +65,7 @@ public sealed partial class LiveUploadTests
                     {
                         0 => await widget.PostAsJsonAsync($"/api/widget/v1/conversations/{thread}/turns", new { text }),
                         1 => await managed.PostAsJsonAsync(managedPath + $"/conversations/{id}/turns", new { text }),
-                        _ => await host.PostAsJsonAsync(hostPath + "/turns", new { messages = history })
+                        _ => await host.PostAsJsonAsync(hostPath + "/turns", new { messages = history, threadId = thread, continuation })
                     };
                     var stream = await res.Content.ReadAsStringAsync();
                     sw.Stop();
@@ -78,6 +79,7 @@ public sealed partial class LiveUploadTests
                         var type = data["type"]?.ToString() ?? kind;
                         if (type is "delta" or "text.delta") answer += data["text"]?.ToString();
                         if (type == "citation" && row.Contains("user-manual.md")) cited = true;
+                        if (mode == 2 && type == "done") continuation = data["continuation"]?.ToString();
                         if (type is "done" or "message.completed") done = true;
                     }
                     if (mode == 2) history.Add(new { role = "assistant", text = answer });
@@ -96,6 +98,7 @@ public sealed partial class LiveUploadTests
                         read = meter.CacheRead - before.CacheRead,
                         write = meter.CacheWrite - before.CacheWrite,
                         calls = meter.Calls - before.Calls,
+                        hasContinuation = mode == 2 && continuation != null,
                         evidenceChars = meter.Calls > before.Calls ? meter.Documents.Length : 0,
                         stopReason = meter.Calls > before.Calls ? meter.LastStopReason : null,
                         meter.Model

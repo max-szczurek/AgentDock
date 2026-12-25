@@ -18,7 +18,7 @@ public static class HostedExecutionEndpoints
             .AddEndpointFilter(HostedChatEndpoints.AuthorizeHostAsync);
 
     public sealed record ExecuteBody(ExecutionMessage[] Messages, JsonElement? PageContext = null, bool ReadOnly = false,
-        string[]? AllowedMcpTools = null);
+        string[]? AllowedMcpTools = null, Guid? ThreadId = null, string? Continuation = null);
 
     internal static Task<IResult> ExecuteAsync(ExecuteBody body, HttpContext ctx, HostedExecutionService execution, CancellationToken ct) =>
         ExecuteTurn(body, ctx, execution, null, ct);
@@ -28,6 +28,8 @@ public static class HostedExecutionEndpoints
     {
         var hosted = ctx.Hosted();
         var messages = body.Messages;
+        if (body.ThreadId == Guid.Empty || body.Continuation != null &&
+            (body.ThreadId == null || body.Continuation.Length > 16384)) return Results.BadRequest();
         if (messages is not { Length: > 0 and <= HostedExecutionService.MaxMessages } ||
             messages.Any(m => m is null || m.Role is not ("user" or "assistant") || string.IsNullOrWhiteSpace(m.Text)
                 || m.Text.Length > HostedExecutionService.MaxContextLength) ||
@@ -43,7 +45,7 @@ public static class HostedExecutionEndpoints
         if (error is not null) return error;
         return await StreamAsync(ctx, (emit, cancellation) =>
             execution.RunAsync(hosted.Agent, hosted.User, hosted.Workspace, body.ReadOnly ? tools!.AsReadOnly() : tools!,
-                messages, emit, cancellation, pageContext, attachments, hosted.KnowledgeAccess("Host")), ct);
+                messages, emit, cancellation, pageContext, attachments, hosted.KnowledgeAccess("Host"), body.ThreadId, body.Continuation), ct);
     }
 
     internal static async Task<IResult> StreamAsync(HttpContext ctx,

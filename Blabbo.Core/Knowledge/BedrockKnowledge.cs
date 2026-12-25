@@ -21,7 +21,7 @@ public sealed class KnowledgeOptions
     public string WorkloadRoleArn { get; set; } = "";
     public bool UsesAzureFederation => AzureFederationScope.Length != 0 || WorkloadRoleArn.Length != 0;
     public int MaxDailyRetrievals { get; set; } = 100;
-    public Guid[] FollowupAgents { get; set; } = [];
+    public bool ConversationMemory { get; set; } = true;
     public Guid[] PilotAccounts { get; set; } = [];
     public string[] AllowedHosts { get; set; } = [];
     public bool AllowPublicWebsites { get; set; }
@@ -268,7 +268,7 @@ public sealed class BedrockKnowledge(KnowledgeOptions options, Func<IAmazonBedro
 
         var results = await RetrieveAsync(library, agentId, revisionId, query, filter, 10, "MANAGED", ct);
         // For the follow-up pilot, select evidence only after validating results against current source grants.
-        var deferExcerpts = forVisitors && options.FollowupAgents.Contains(agentId);
+        var deferExcerpts = forVisitors && options.ConversationMemory;
         var hits = new List<KnowledgeHit>();
         foreach (var result in results)
         {

@@ -52,6 +52,12 @@ curl --no-buffer "$BLABBO_URL/api/hosted-integrations/v1/$INTEGRATION_UUID/turns
 
 Omit the MCP token header for stored credentials or an integration without tools. Blabbo retains aggregate usage in this history mode. Your host stores the conversation and provides the relevant messages on the next turn.
 
+### Follow up on a list in a knowledge answer
+
+To support questions like “Explain the second option”, send a stable, nonempty UUID in `threadId` from the first turn. Generate a different UUID for each conversation. Save the optional `continuation` string from the final `done` event alongside that thread. Send it unchanged as `continuation` beside `threadId` and `messages` on the next turn. For multipart requests these fields go inside `turn`. Keep sending relevant prior user messages for context. Replace the token after each completed turn and clear it if absent or when resetting the thread.
+
+The encrypted reference expires after 30 minutes. Keep it on the host backend and out of logs. It is bound to the agent revision, integration, user, workspace and thread. It cannot authorize a request. Blabbo checks access again and searches current sources for the answer. If a list reference is missing, expired or no longer valid, ask the question again with the item's name. Widgets and Blabbo-managed conversations handle references automatically.
+
 ## Blabbo stores history
 
 Use the same scope headers on every request. Blabbo looks up conversations by integration, user, and workspace.

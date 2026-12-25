@@ -119,7 +119,7 @@ public sealed partial class LiveUploadTests
             if (stopReplacement) services.AddSingleton<TimeProvider>(clock);
             services.AddSingleton(new KnowledgeOptions
             {
-                FollowupAgents = followups ? [agent.Id] : [],
+                ConversationMemory = followups,
                 PilotAccounts = [owner.AccountId, other.AccountId], AwsAccountId = awsAccount,
                 ServiceRoleArn = service, RetrievalRoleArn = retrieval!, DocumentBucket = bucket
             });

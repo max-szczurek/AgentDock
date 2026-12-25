@@ -11,7 +11,8 @@ namespace Blabbo.Core.Runtime;
 
 public sealed record ExecutionMessage(string Role, string Text);
 public sealed record ExecutionEvent(string Type, string? Text = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CitationSource? Citation = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CitationSource? Citation = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Continuation = null);
 
 /// <summary>Runs one host-owned turn with in-memory conversation state and aggregate usage accounting.</summary>
 public sealed class HostedExecutionService(
@@ -31,7 +32,8 @@ public sealed class HostedExecutionService(
 
     public async Task RunAsync(Agent agent, Guid user, Guid workspace, HostedMcpTurn hosted,
         IReadOnlyList<ExecutionMessage> input, Func<ExecutionEvent, CancellationToken, Task> emit, CancellationToken cancellationToken,
-        string? pageContext = null, AttachmentContext? attachments = null, HostedKnowledgeAccess? knowledgeAccess = null)
+        string? pageContext = null, AttachmentContext? attachments = null, HostedKnowledgeAccess? knowledgeAccess = null,
+        Guid? threadId = null, string? continuation = null)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(ChatTurnService.TurnDeadline);
@@ -76,7 +78,8 @@ public sealed class HostedExecutionService(
             if (agent.KnowledgeEverPublished && knowledgeAccess is not null)
             {
                 phase = "knowledge retrieval";
-                var answer = await knowledge.TryAnswerAsync(new(agent, input[^1].Text, Hosted: knowledgeAccess, HostMessages: input),
+                var answer = await knowledge.TryAnswerAsync(new(agent, input[^1].Text, Hosted: knowledgeAccess, HostMessages: input,
+                    ThreadId: threadId, Continuation: continuation),
                     model.ModelId, access.Key, Math.Max(256, Math.Min(agent.MaxOutputTokens, model.MaxOutputTokens)),
                     system, ct, hosted, resolutionUsage: (i, o) => { inputTokens += i; outputTokens += o; });
                 if (answer is not null)
@@ -87,7 +90,7 @@ public sealed class HostedExecutionService(
                     foreach (var citation in answer.Sources)
                         await emit(new("citation", Citation: citation), ct);
                     await emit(new("delta", answer.Text), ct);
-                    await emit(new("done"), ct);
+                    await emit(new("done", Continuation: answer.Continuation), ct);
                     return;
                 }
             }

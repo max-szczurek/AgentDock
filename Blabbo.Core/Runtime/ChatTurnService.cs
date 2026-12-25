@@ -232,10 +232,12 @@ public sealed class ChatTurnService(
                     inTok += answer.InputTokens;
                     outTok += answer.OutputTokens;
                     toolCalls += answer.ToolCalls;
+                    var content = new JsonObject { ["type"] = "text", ["text"] = answer.Text };
+                    if (answer.Continuation != null) content["answerReference"] = answer.Continuation;
                     var message = await conversations.AppendAsync(r.Conversation, new ConversationMessage
                     {
                         TurnId = turnId, Role = "assistant", DisplayText = answer.DisplayText,
-                        ContentJson = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = answer.Text }).ToJsonString(),
+                        ContentJson = new JsonArray(content).ToJsonString(),
                         ModelId = model.ModelId, ModelFamily = model.Family.ToString().ToLowerInvariant(),
                         StopReason = "end_turn", KnowledgePreview = true, InputTokens = answer.InputTokens, OutputTokens = answer.OutputTokens,
                         CitationsJson = answer.Sources.Count == 0 ? null : System.Text.Json.JsonSerializer.Serialize(answer.Sources),

@@ -16,8 +16,13 @@ window.fetch = async (url, options) => {
   if (url.endsWith('/sessions')) {
     const body = JSON.parse(options.body);
     if (body.helpView === 'viewer' && options.credentials === 'same-origin')
-      return Response.json({reference:'opaque',conversationId:body.reference === 'opaque' ? 'test' : null});
+      return Response.json({reference:'opaque',accountHelp:true,conversationId:body.reference === 'opaque' ? 'test' : null});
   }
+  if (url.endsWith('/help/agents') && options.headers.Authorization === 'Help opaque')
+    return Response.json({items:[{id:'one',name:'Only mine',published:true,enabled:true}]});
+  if (url.endsWith('/help/agents/one/ask') && options.headers.Authorization === 'Help opaque')
+    return new Response('event: text.delta\\ndata: {"text":"private answer"}\\n\\n',
+      {headers:{'Content-Type':'text/event-stream'}});
   if (url.endsWith('/messages') && options.headers.Authorization === 'Help opaque')
     return Response.json({messages:[{role:'user',text:'restored question'}]});
   if (url.endsWith('/turns')) return new Response('event: text.delta\\ndata: {"text":"model upload"}\\n\\n',

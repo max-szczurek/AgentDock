@@ -35,6 +35,14 @@ Blabbo lets you configure a Claude agent, test a private draft, and publish it a
 
 **How do I start a private preview?** Open **Agents → Edit**, save the changes with **Save draft**, and select **Show preview**. The dashboard **Preview** action can also open a private test. Start a fresh conversation with **New chat** to test a setting without previous messages.
 
+### Ask about your saved settings
+
+Sign in, open Blabbo Help, select **My agents** and choose an agent. You can also type “List my agents” in documentation mode. The picker shows each agent’s publication or enabled status. If you have one agent, Help selects it automatically. No personal API key is required.
+
+Try “Which model do visitors get and can they change it?”, “What changed in my draft?”, “Which tools require confirmation?” or “How many indexed sources are approved?”. Help reads saved settings again on each question. Save local edits first. A disabled agent may still have a published version. **Open editor** opens the selected agent in a new tab. **Back to docs** returns to manual questions and citations.
+
+This mode is read-only. Haiku receives your question, up to four recent exchanges for the selected agent and selected settings including model choices, limits, origins, colors, skill and tool names, and knowledge assignment summaries where available. Help cannot inspect instructions, document contents, visitor chats or credentials. Avoid secrets in your questions. Private answers stay separate from visitor transcripts. **New** starts fresh. Sign-out, an account switch or 30 minutes of Help inactivity ends access.
+
 **Can I switch Blabbo Help to Opus?** The Blabbo Help widget uses only Haiku. The instructions above for visitor model choice apply to agents that you own and configure.
 
 ## Create and secure your account

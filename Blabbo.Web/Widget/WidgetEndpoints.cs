@@ -40,6 +40,7 @@ public static class WidgetEndpoints
         app.MapPost("/api/widget/v1/agents/{agentId:guid}/sessions", CreateSessionAsync).AllowAnonymous();
 
         var api = app.MapGroup("/api/widget/v1").RequireAuthorization(VisitorAuth.Policy);
+        AccountHelp.Map(api);
         api.MapGet("/conversations", ListConversationsAsync);
         api.MapPost("/conversations", CreateConversationAsync);
         api.MapGet("/conversations/{id:guid}/messages", MessagesAsync);
@@ -184,7 +185,7 @@ public static class WidgetEndpoints
                 entry = new HelpSessions.Entry(agentId, viewer, visitor.Token);
                 key = help.Add(entry);
             }
-            return Results.Json(new { reference = key, entry.ConversationId }, Json);
+            return Results.Json(new { reference = key, entry.ConversationId, accountHelp = ctx.User.Identity?.IsAuthenticated == true }, Json);
         }
 
         var issued = await sessions.CreateAsync(agent, "Public", host, ip, externalSessionId, ct);

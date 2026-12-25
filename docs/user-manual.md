@@ -41,7 +41,15 @@ Sign in, open Blabbo Help, select **My agents** and choose an agent. You can als
 
 Try “Which model do visitors get and can they change it?”, “What changed in my draft?”, “Which tools require confirmation?” or “How many indexed sources are approved?”. Help reads saved settings again on each question. Save local edits first. A disabled agent may still have a published version. **Open editor** opens the selected agent in a new tab. **Back to docs** returns to manual questions and citations.
 
-This mode is read-only. Haiku receives your question, up to four recent exchanges for the selected agent and selected settings including model choices, limits, origins, colors, skill and tool names, and knowledge assignment summaries where available. Help cannot inspect instructions, document contents, visitor chats or credentials. Avoid secrets in your questions. Private answers stay separate from visitor transcripts. **New** starts fresh. Sign-out, an account switch or 30 minutes of Help inactivity ends access.
+### Review a proposed change
+
+In **My agents**, try “Change the widget title to Customer support” or “Set the output limit to 1200 tokens.” Help can propose edits to the agent name, appearance, default model within the allowed families, model lock and picker, output tokens, and message and turn limits. Use the editor for instructions, permissions, knowledge, integrations and publishing.
+
+1. Check the agent and every **From** and **To** value. These compare saved settings, including an existing draft. Unsaved form edits are invisible to Help.
+2. **Decline** leaves settings alone. **Approve and save draft** writes only the reviewed edit. Typing yes cannot authorize it. A new private question replaces the review. Reviews expire after ten minutes. Ask again if the saved revision changed.
+3. Reload any open editor after saving. Preview and review the full draft before publishing separately. Visitors keep the existing published version until you publish.
+
+Haiku receives your question, up to four recent exchanges for the selected agent and selected settings including model choices, limits, origins, colors, skill and tool names, and knowledge assignment summaries where available. Help cannot inspect instructions, document contents, visitor chats or credentials. Avoid secrets in your questions. Private answers stay separate from visitor transcripts. **New** starts fresh. Sign-out, an account switch or 30 minutes of Help inactivity ends access.
 
 **Can I switch Blabbo Help to Opus?** The Blabbo Help widget uses only Haiku. The instructions above for visitor model choice apply to agents that you own and configure.
 

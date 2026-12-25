@@ -21,6 +21,12 @@ namespace Blabbo.Tests.Unit;
 
 public sealed partial class ManagementWriteTests
 {
+    private sealed class HelpClock : TimeProvider
+    {
+        public TimeSpan Offset;
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UtcNow + Offset;
+    }
+
     private sealed class HelpMeter : IUsageService
     {
         public int Turns;
@@ -58,7 +64,8 @@ public sealed partial class ManagementWriteTests
         var services = builder.Services;
         services.AddScoped<BlabboDbContext>(_ => new FixtureDb(options));
         Blabbo.Core.ServiceCollectionExtensions.AddBlabboCore(services);
-        services.AddSingleton(TimeProvider.System);
+        var clock = new HelpClock();
+        services.AddSingleton<TimeProvider>(clock);
         services.AddSingleton<Blabbo.Core.Security.IKeyWrapper, Blabbo.Core.Security.LocalKeyWrapper>();
         services.AddScoped<ManagementAgents>();
         services.AddScoped<KnowledgeAssignments>();
@@ -131,7 +138,7 @@ public sealed partial class ManagementWriteTests
         Assert.AreEqual(0, gateway.Requests.Count);
         StringAssert.Contains(await Request(200, auth, cookie, own.Id), "text.delta");
         var call = gateway.Requests.Single();
-        Assert.IsNull(call.Tools);
+        Assert.AreEqual("propose_draft", call.Tools!.Single()["name"]!.ToString());
         StringAssert.Contains(call.ModelId, "haiku");
         var payload = call.Messages.Single().ToString();
         foreach (var expected in new[] { "Owned", "Revision", "sonnet", "opus" }) StringAssert.Contains(payload, expected);
@@ -143,9 +150,77 @@ public sealed partial class ManagementWriteTests
         await Request(429, auth, cookie, own.Id);
         Assert.IsTrue(meter.Tokens > 0);
         Assert.AreEqual(0, await db.Conversations.CountAsync());
+        // Exercise real streamed tool input, cookie authentication, revision checks and SQL writes.
+        meter.Turns = -20;
+        async IAsyncEnumerable<System.Text.Json.Nodes.JsonObject> Propose(string patch)
+        {
+            await foreach (var ev in FakeClaudeGateway.ToolUse("review"))
+            {
+                if (ev["content_block"] is System.Text.Json.Nodes.JsonObject block)
+                {
+                    block["name"] = "propose_draft";
+                    block["input"] = System.Text.Json.Nodes.JsonNode.Parse(patch);
+                }
+                yield return ev;
+            }
+        }
+        gateway.Script = (_, _) => Propose("""{"systemPrompt":"disallowed"}""");
+        StringAssert.Contains(await Request(200, auth, cookie, own.Id), "No changes saved");
+        gateway.Script = (_, _) => Propose("""{"appearance.title":"New label","maxOutputTokens":1200}""");
+        async Task<Guid> Review()
+        {
+            var output = await Request(200, auth, cookie, own.Id);
+            StringAssert.Contains(output, "event: draft.review");
+            var card = JsonDocument.Parse(await Request(200, auth, cookie)).RootElement.GetProperty("proposal");
+            Assert.AreEqual(2, card.GetProperty("changes").GetArrayLength());
+            StringAssert.Contains(card.ToString(), "Ask us");
+            StringAssert.Contains(card.ToString(), "New label");
+            Assert.IsFalse(card.ToString().Contains("private instruction"));
+            return card.GetProperty("id").GetGuid();
+        }
+        async Task Decide(Guid proposal, bool approve, int expected, Guid? agent = null, string? login = null,
+            string? reference = null, bool tamper = false)
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"/api/widget/v1/help/agents/{agent ?? own.Id}/decision");
+            req.Headers.Add("Cookie", nonce + "; " + (login ?? cookie));
+            req.Headers.Add("Sec-Fetch-Site", "same-origin");
+            req.Headers.Add("Authorization", reference ?? auth);
+            req.Content = tamper ? JsonContent.Create(new { proposalId = proposal, approve, patch = "replace" })
+                : JsonContent.Create(new { proposalId = proposal, approve });
+            using var response = await client.SendAsync(req);
+            Assert.AreEqual(expected, (int)response.StatusCode, await response.Content.ReadAsStringAsync());
+        }
+        var rejected = await Review();
+        await Decide(rejected, false, 200);
+        await Decide(rejected, true, 409);
+        var expired = await Review();
+        clock.Offset = TimeSpan.FromMinutes(11);
+        await Decide(expired, true, 412);
+        var stale = await Review();
+        draft.WebSearchMaxUses++;
+        await db.SaveChangesAsync();
+        await Decide(stale, true, 412);
+        var superseded = await Review();
+        var current = await Review();
+        await Decide(superseded, true, 409);
+        await Decide(current, true, 409, other.Id);
+        await Decide(current, true, 401, login: second);
+        await Decide(current, true, 409, reference: Reference(site.Id));
+        await Decide(current, true, 400, tamper: true);
+        Assert.AreEqual(4096, (await db.Agents.AsNoTracking().SingleAsync(x => x.Id == draft.Id)).MaxOutputTokens);
+        Assert.AreEqual(0, await db.ManagementEvents.CountAsync());
+        await Decide(current, true, 200);
+        await Decide(current, true, 409);
+        var updated = await db.Agents.AsNoTracking().SingleAsync(x => x.Id == draft.Id);
+        Assert.AreEqual(1200, updated.MaxOutputTokens);
+        Assert.AreEqual("New label", AppearanceSettings.FromJson(updated.AppearanceJson).Title);
+        Assert.AreEqual(6, updated.WebSearchMaxUses);
+        Assert.AreEqual(4096, (await db.Agents.AsNoTracking().SingleAsync(x => x.Id == own.Id)).MaxOutputTokens);
+        Assert.AreEqual(1, await db.ManagementEvents.CountAsync(x => x.Operation == "help.draft.approved" && x.ActorId == "a"));
+        var calls = gateway.Requests.Count;
         a.Status = "Suspended";
         await db.SaveChangesAsync();
         await Request(403, auth, cookie);
-        Assert.AreEqual(2, gateway.Requests.Count);
+        Assert.AreEqual(calls, gateway.Requests.Count);
     }
 }

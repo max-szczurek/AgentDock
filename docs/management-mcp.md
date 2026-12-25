@@ -1,6 +1,6 @@
 # Manage Blabbo with MCP
 
-Use a trusted desktop or backend client that supports Streamable HTTP and a bearer header. This endpoint manages the owner's account. It is separate from connecting a visitor agent to an external tool server. Blabbo Help stays read-only.
+Use a trusted desktop or backend client that supports Streamable HTTP and a bearer header. This endpoint manages the owner's account. It is separate from connecting a visitor agent to an external tool server. Blabbo Help uses separate session checks and requires explicit review before saving a draft.
 
 1. In [Personal API keys](https://blabbo.dev/Settings/ApiKeys), create a dedicated expiring key. Save it immediately in the client's secret store.
 2. Set the server URL to `https://blabbo.dev/mcp`. Configure the client to inject `Authorization: Bearer <personal key>` on each request. Keep credentials out of prompts, tool arguments, URLs and logs. Browser requests are restricted to the configured Blabbo origin. Signing into the website alone does not authorize MCP.

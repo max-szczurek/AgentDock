@@ -1,10 +1,10 @@
 # Operate Blabbo Help
 
-Blabbo Help is the read-only documentation agent for blabbo.dev. Its source is [the Blabbo user manual](user-manual.md). The signed-out copy at [blabbo.dev/help/user-manual.md](https://blabbo.dev/help/user-manual.md) is built from that same file.
+Blabbo Help is the documentation and settings assistant for blabbo.dev. Its source is [the Blabbo user manual](user-manual.md). The signed-out copy at [blabbo.dev/help/user-manual.md](https://blabbo.dev/help/user-manual.md) is built from that same file.
 
 ## Signed-in My agents mode
 
-The documentation prompt below applies only to manual chat. My agents uses AccountHelp and the authenticated site session. This path requires the configured public Help agent, its bound Help reference, same-origin browser context and the active owner cookie. The selected ID is scoped to that owner. The site pays for Haiku and the normal Help turn limits apply. There is no personal key, external tool loop or visitor transcript. Only the last four completed exchanges for one agent are retained in the temporary Help session.
+The documentation prompt below applies only to manual chat. My agents uses AccountHelp and the authenticated site session. This path requires the configured public Help agent, its bound Help reference, same-origin browser context and the active owner cookie. The selected ID is scoped to that owner. The site pays for Haiku and the normal Help turn limits apply. Haiku can request a draft review with propose_draft. The server validates the requested fields, computes the diff and keeps one pending proposal for ten minutes. The decision endpoint requires the same Help session and owner, consumes the proposal once and rechecks the draft and published versions before saving. Check help.draft.approved in ManagementEvent for successful saves. There is no personal key, external tool loop or visitor transcript. Only the last four completed exchanges for one agent are retained in the temporary Help session.
 
 Verify My agents on a signed-in page. Ask about model choice and compare with Open editor. Switch back to docs and confirm the private exchange disappears. Verify no picker in signed-out Help or a regular widget. Run AccountHelpTests via the PrivateHelp test name and the Help navigation browser check.
 

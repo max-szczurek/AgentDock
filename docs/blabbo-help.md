@@ -35,6 +35,8 @@ Use a short welcome message that tells visitors what they can ask and reminds th
 
 ## Manual revision
 
+The Phase 4 refresh published the manual from `71631b8b1ccc126bb3a710e99e15f6080fd32998` in the dedicated **Blabbo User Manual · 71631b8** library. The verified file SHA-256 is `1754127e69140454045d46ac46fa1b074d1742ad207a0cc11525f7364ad9ba8f`. The launch library was detached and retained for rollback. When checking a refresh, ask about hosted key rotation, then ask which status the revoked key returns (401) and whether personal keys remain active (yes).
+
 The launch upload uses the manual from `29f82e0730ea55bb44456a62122e4a85e358f8a3`. Its SHA-256 is `4fd2dac1e9b75383434c800a88b8dc99271d8a2cf8fe8f272e9b890ddab78003`.
 
 ## Deploy the site launcher

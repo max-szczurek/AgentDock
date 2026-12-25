@@ -57,8 +57,10 @@ function verify(el) {
   check(!el.querySelector('img,button,iframe,form'), 'untrusted content');
 }
 async function run() {
-  await tick();
+  // History loads asynchronously. Wait for the actual fixture messages before inspecting them.
+  for (let i = 0; i < 100 && document.querySelectorAll('.assistant').length < 3; i++) await tick();
   const history = document.querySelectorAll('.assistant');
+  check(history.length >= 3, 'saved messages did not render');
   verify(history[0]);
   check(history[1].querySelector('a') && history[1].querySelector('strong'), 'ordinary chat');
   check(history[1].querySelector('button.attachment-source'), 'attachment reference');

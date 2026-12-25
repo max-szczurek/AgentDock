@@ -53,7 +53,7 @@ public sealed partial class ManagementWriteTests
         var b = new Account { OwnerUserId = "b" };
         var site = new Agent { AccountId = b.Id, Name = "Site Help", Status = "Enabled" };
         var own = new Agent { AccountId = a.Id, Name = "Owned", SystemPrompt = "private instruction", Description = "private description" };
-        var draft = new Agent { AccountId = a.Id, Name = "Revision", DraftOfId = own.Id, HasPublished = false, DefaultModelFamily = "opus" };
+        var draft = new Agent { AccountId = a.Id, Name = "Revision", DraftOfId = own.Id, HasPublished = false, DefaultModelFamily = "opus", LockModelFamily = true, SystemPrompt = "draft instructions" };
         var other = new Agent { AccountId = b.Id, Name = "Foreign" };
         db.AddRange(a, b, site, own, draft, other);
         await db.SaveChangesAsync();
@@ -110,14 +110,15 @@ public sealed partial class ManagementWriteTests
         var guest = Reference(site.Id);
         browser.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "a")], scheme));
         var auth = Reference(site.Id);
-        async Task<string> Request(int status, string header, string login, Guid? id = null, string origin = "same-origin")
+        async Task<string> Request(int status, string header, string login, Guid? id = null, string origin = "same-origin",
+            bool inspect = false, bool includeText = false)
         {
-            using var req = new HttpRequestMessage(id == null ? HttpMethod.Get : HttpMethod.Post,
-                "/api/widget/v1/help/agents" + (id == null ? "" : $"/{id}/ask"));
+            using var req = new HttpRequestMessage(id == null || inspect ? HttpMethod.Get : HttpMethod.Post,
+                "/api/widget/v1/help/agents" + (id == null ? "" : inspect ? $"/{id}/settings" : $"/{id}/ask"));
             req.Headers.Add("Cookie", nonce + "; " + login);
             req.Headers.Add("Sec-Fetch-Site", origin);
             req.Headers.Add("Authorization", header);
-            if (id != null) req.Content = JsonContent.Create(new { text = "Compare my models", accountId = b.Id, model = "opus" });
+            if (id != null && !inspect) req.Content = JsonContent.Create(new { includeText, text = "Compare my models", accountId = b.Id, model = "opus" });
             using var res = await client.SendAsync(req);
             var body = await res.Content.ReadAsStringAsync();
             Assert.AreEqual(status, (int)res.StatusCode, body);
@@ -217,6 +218,48 @@ public sealed partial class ManagementWriteTests
         Assert.AreEqual(6, updated.WebSearchMaxUses);
         Assert.AreEqual(4096, (await db.Agents.AsNoTracking().SingleAsync(x => x.Id == own.Id)).MaxOutputTokens);
         Assert.AreEqual(1, await db.ManagementEvents.CountAsync(x => x.Operation == "help.draft.approved" && x.ActorId == "a"));
+        await Request(404, auth, cookie, other.Id, inspect: true);
+        await Request(403, guest, "", own.Id, inspect: true);
+        var original = await Request(200, auth, cookie, own.Id, inspect: true);
+        Assert.IsFalse(gateway.Requests.Last().Messages.Last().ToString().Contains("draft instructions"));
+        const string fullEdit = """
+            {
+              "name":"Test assistant","description":" A sample ","systemPrompt":"Be helpful.\nUse short sentences.",
+              "defaultModel":"haiku","allowedModelFamilies":["sonnet","haiku"],"pinnedModelId":"claude-test",
+              "lockModelFamily":false,"showModelSelector":true,"maxOutputTokens":2048,
+              "webSearchEnabled":true,"webSearchMaxUses":3,"webSearchDomainMode":"Allow","webSearchDomains":["Example.COM"],
+              "origins":["https://EXAMPLE.com:443"],"allowExternalSessionId":false,
+              "appearance.title":"Test title","appearance.primaryColor":"#102030","appearance.textOnPrimary":"#FFFFEE",
+              "appearance.panelBackground":"#EEEEEE","appearance.iconPreset":"sparkle","appearance.position":"bottom-left",
+              "appearance.panelWidth":420,"appearance.panelHeight":680,"appearance.welcomeMessage":"Hello","appearance.placeholder":"Ask",
+              "limits.turnsPerSessionPerHour":11,"limits.turnsPerIpPerHour":22,"limits.turnsPerDay":333,"limits.maxMessageChars":6000,
+              "limits.attachments.enabled":true,"limits.attachments.allowedTypes":["pdf","md"],"limits.attachments.maxFileMiB":4,
+              "limits.attachments.maxTotalMiB":8,"limits.attachments.maxFiles":2,"limits.attachments.retentionDays":7,
+              "limits.attachments.allowPageOverrides":false
+            }
+            """;
+        gateway.Script = (_, _) => Propose(fullEdit);
+        var full = await Request(200, auth, cookie, own.Id, includeText: true);
+        StringAssert.Contains(full, "draft.review");
+        var context = gateway.Requests.Last().Messages.Last().ToString();
+        StringAssert.Contains(context, "draft instructions");
+        Assert.IsFalse(context.Contains("private instruction"));
+        var proposal = JsonDocument.Parse(await Request(200, auth, cookie)).RootElement.GetProperty("proposal");
+        var changes = proposal.GetProperty("changes");
+        Assert.AreEqual(36, changes.GetArrayLength());
+        Assert.AreEqual(original, await Request(200, auth, cookie, own.Id, inspect: true));
+        await Decide(proposal.GetProperty("id").GetGuid(), true, 200);
+        var saved = JsonDocument.Parse(await Request(200, auth, cookie, own.Id, inspect: true)).RootElement.GetProperty("settings");
+        Assert.AreEqual(36, saved.GetArrayLength());
+        foreach (var change in changes.EnumerateArray())
+        {
+            var label = change.GetProperty("field").GetString();
+            var row = saved.EnumerateArray().Single(r => r.GetProperty("field").GetString() == label);
+            Assert.AreEqual(change.GetProperty("after").GetString(), row.GetProperty("after").GetString(), label);
+        }
+        Assert.AreEqual("private instruction", (await db.Agents.AsNoTracking().SingleAsync(x => x.Id == own.Id)).SystemPrompt);
+        gateway.Script = (_, _) => Propose("""{"limits.attachments.maxFiles":9,"origins":["https://example.org"]}""");
+        StringAssert.Contains(await Request(200, auth, cookie, own.Id), "No changes saved");
         var calls = gateway.Requests.Count;
         a.Status = "Suspended";
         await db.SaveChangesAsync();

@@ -385,18 +385,14 @@
 
   // Only bootstrapped by the first-party Help session. Separate the private
   // composer and history from the documentation agent's visitor transcript.
-  var accountHelp = false, privateMode = false, privateHistory, modeBar, picker, modeButton;
+  var accountHelp = false, privateMode = false, privateHistory, modeBar, picker, modeButton, settingsBar, shareText, compareSettings, carriedQuestion;
   var pendingDraft;
-  function draftReview(review) {
-    if (!privateMode || picker.value !== review.agentId) return;
-    pendingDraft = review;
-    var card = el('section', 'approval draft-review');
-    card.setAttribute('aria-label', 'Review draft changes');
-    card.append(el('strong', null, 'Review draft · ' + review.agentName));
-    review.changes.forEach(function (change) {
+  function appendSettings(card, changes, labels) {
+    changes.forEach(function (change) {
       var row = el('div', 'draft-field');
       row.append(el('strong', null, change.field));
-      [['From', change.before], ['To', change.after]].forEach(function (pair) {
+      [[labels[0], change.before], [labels[1], change.after]].forEach(function (pair) {
+        if (!pair[0]) return;
         var line = el('div');
         var value = el('bdi', null, pair[1] === '' ? '(empty)' : pair[1]);
         line.append(el('span', null, pair[0]), value);
@@ -404,6 +400,45 @@
       });
       card.appendChild(row);
     });
+  }
+
+  async function inspectSettings() {
+    var id = picker.value;
+    if (!privateMode || state.busy || picker.disabled || !id) return;
+    compareSettings.disabled = true;
+    try {
+      var response = await api('/help/agents/' + encodeURIComponent(id) + '/settings', { cache: 'no-store' });
+      if (!response.ok) throw Error();
+      var data = await response.json();
+      if (!privateMode || picker.value !== id) return;
+      els.msgs.querySelector('.settings-comparison')?.remove();
+      var panel = el('details', 'draft-review settings-comparison');
+      var changed = data.settings.filter(function (row) { return row.before !== row.after; });
+      var both = data.hasPublished && data.hasDraft;
+      var status = both ? changed.length + ' draft changes' : data.hasDraft ? 'Draft only' : 'Published · no draft';
+      panel.append(el('summary', null, data.name + ' · ' + status));
+      panel.open = true;
+      if (both) appendSettings(panel, changed, ['Live', 'Draft']);
+      var rest = el('details');
+      rest.append(el('summary', null, both ? 'Unchanged settings' : 'All settings'));
+      rest.open = !both;
+      appendSettings(rest, both ? data.settings.filter(function (row) { return row.before === row.after; }) : data.settings,
+        [null, data.hasDraft ? 'Draft' : 'Live']);
+      panel.append(rest);
+      els.msgs.append(panel);
+      panel.scrollIntoView({ block: 'start' });
+    } catch (_) {
+      if (privateMode && picker.value === id) note('Could not load settings. Reopen My agents.', 'err');
+    } finally { compareSettings.disabled = false; }
+  }
+
+  function draftReview(review) {
+    if (!privateMode || picker.value !== review.agentId) return;
+    pendingDraft = review;
+    var card = el('section', 'approval draft-review');
+    card.setAttribute('aria-label', 'Review draft changes');
+    card.append(el('strong', null, 'Review draft · ' + review.agentName));
+    appendSettings(card, review.changes, ['From', 'To']);
     var until = new Date(review.expires);
     var info = el('div', 'draft-info', 'Only the private draft will change. Visitors keep the published version. Review expires at ' +
       until.toLocaleTimeString() + '. A new question replaces this review.');
@@ -437,6 +472,7 @@
         if (!response.ok) throw Error();
         var result = await response.json();
         if (result.saved !== approve) throw Error();
+        if (approve) els.msgs.querySelector('.settings-comparison')?.remove();
         finish(approve ? 'Draft saved. Nothing published. Reload any open editor before editing further.' : 'Declined. Nothing saved.');
       } catch (_) {
         finish('Could not confirm the result. Check the draft in the editor.');
@@ -451,6 +487,12 @@
   function showAgent() {
     els.msgs.replaceChildren();
     els.input.value = '';
+    shareText.checked = false;
+    settingsBar.hidden = !picker.value;
+    if (picker.value && carriedQuestion) {
+      els.input.value = carriedQuestion;
+      carriedQuestion = null;
+    }
     els.input.disabled = els.send.disabled = !picker.value;
     suggestScreens('');
     following = true;
@@ -476,6 +518,8 @@
   function switchHelp(makePrivate, resume) {
     if (state.busy || uploading || draftFiles.length) return;
     if (!resume && els.input.value.trim() && !confirm('Discard your unsent question and switch Help modes?')) return;
+    settingsBar.hidden = true;
+    if (!makePrivate) carriedQuestion = null;
     privateMode = makePrivate;
     els.input.value = '';
     modeButton.textContent = makePrivate ? 'Back to docs' : 'My agents';
@@ -526,7 +570,17 @@
     picker.setAttribute('aria-label', 'Agent to inspect');
     picker.addEventListener('change', showAgent);
     modeBar.append(el('span', null, 'Documentation'), picker, modeButton);
-    header.after(modeBar);
+    settingsBar = el('div', 'help-settings');
+    settingsBar.hidden = true;
+    compareSettings = el('button', null, 'Compare settings');
+    compareSettings.type = 'button';
+    compareSettings.addEventListener('click', inspectSettings);
+    var label = el('label');
+    shareText = el('input');
+    shareText.type = 'checkbox';
+    label.append(shareText, 'Share instructions and description with Haiku once');
+    settingsBar.append(compareSettings, label);
+    header.after(modeBar, settingsBar);
   }
 
   function buildUi(cfg) {
@@ -788,6 +842,8 @@
     if (!text || state.busy || uploading || draftFiles.some(function (file) { return file.status !== 'ready'; })) return;
     if (privateMode) {
       if (!picker.value) return;
+      var includeText = shareText.checked;
+      shareText.checked = false;
       if (pendingDraft) {
         pendingDraft = null;
         els.msgs.querySelector('.draft-review .approval-actions')?.closest('.draft-review').remove();
@@ -799,7 +855,7 @@
       runStream(function () {
         return api('/help/agents/' + encodeURIComponent(picker.value) + '/ask', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text: text }), signal: state.ctrl.signal
+          body: JSON.stringify({ text: text, includeText: includeText }), signal: state.ctrl.signal
         });
       }, function (d, status) {
         var errors = { 429: 'Help has reached a usage limit. Try again later.', 404: 'Agent unavailable. Return to docs and reopen My agents.',
@@ -807,6 +863,11 @@
         note(errors[status] || 'Settings unavailable. Check the selected agent or try again later.', 'err');
       }, text);
       return;
+    }
+    if (accountHelp && !draftFiles.length && /^(?:(?:can|could) you |please )?(?:change|set|update|edit|review|compare|show|enable|disable|adjust|increase|reduce) .{0,80}\bmy (?:agent|widget|draft)\b/i.test(text)) {
+      carriedQuestion = text;
+      els.input.value = '';
+      return switchHelp(true);
     }
     if (accountHelp && /^(?:please )?(?:list|show(?: me)?|what are|which) (?:all )?(?:of )?my agents[?.! ]*$/i.test(text)) {
       els.input.value = '';

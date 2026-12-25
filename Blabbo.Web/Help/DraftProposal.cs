@@ -17,6 +17,23 @@ internal sealed record DraftProposal(Guid Owner, string Version, JsonElement Pat
     private static readonly Dictionary<string, (string Label, string Type)> Fields = new()
     {
         ["name"] = ("Agent name", "string"),
+        ["description"] = ("Description", "string"),
+        ["systemPrompt"] = ("System instructions", "string"),
+        ["pinnedModelId"] = ("Pinned model ID", "string"),
+        ["allowedModelFamilies"] = ("Allowed model families", "array"),
+        ["origins"] = ("Allowed origins", "array"),
+        ["allowExternalSessionId"] = ("Allow external session ID", "boolean"),
+        ["webSearchEnabled"] = ("Web search", "boolean"),
+        ["webSearchMaxUses"] = ("Max searches per turn", "integer"),
+        ["webSearchDomainMode"] = ("Search domain mode", "string"),
+        ["webSearchDomains"] = ("Search domains", "array"),
+        ["limits.attachments.enabled"] = ("Allow attachments", "boolean"),
+        ["limits.attachments.allowedTypes"] = ("Allowed file types", "array"),
+        ["limits.attachments.maxFileMiB"] = ("Max per file (MiB)", "integer"),
+        ["limits.attachments.maxTotalMiB"] = ("Max total (MiB)", "integer"),
+        ["limits.attachments.maxFiles"] = ("Max files", "integer"),
+        ["limits.attachments.retentionDays"] = ("Retention (days)", "integer"),
+        ["limits.attachments.allowPageOverrides"] = ("Allow attachment page overrides", "boolean"),
         ["maxOutputTokens"] = ("Max output tokens", "integer"),
         ["defaultModel"] = ("Default model family", "string"),
         ["showModelSelector"] = ("Let visitors choose a model", "boolean"),
@@ -37,21 +54,33 @@ internal sealed record DraftProposal(Guid Owner, string Version, JsonElement Pat
         ["limits.maxMessageChars"] = ("Max characters per message", "integer")
     };
 
-    internal static JsonObject Tool()
+    internal static JsonObject Tool(bool includeText)
     {
         var props = new JsonObject();
         foreach (var (key, field) in Fields)
-            props[key] = new JsonObject { ["type"] = field.Type, ["description"] = field.Label };
+        {
+            if (!includeText && IsText(key)) continue;
+            var spec = new JsonObject { ["type"] = field.Type, ["description"] = field.Label };
+            if (field.Type == "array") spec["items"] = new JsonObject { ["type"] = "string" };
+            props[key] = spec;
+        }
         return new JsonObject
         {
             ["name"] = "propose_draft",
-            ["description"] = "Prepare one private draft review for an explicitly requested edit. Only include changed keys. Use literal dotted property names. Colors #RRGGBB, position bottom-left or bottom-right, icon chat/sparkle/help, defaultModel haiku/sonnet/opus within allowed families. Never executes a change.",
+            ["description"] = "Prepare one private draft review for an explicitly requested edit. Only include changed keys. Use literal dotted property names. Colors #RRGGBB, position bottom-left or bottom-right, icon chat/sparkle/help, defaultModel and allowedModelFamilies use haiku/sonnet/opus. Lock requires selector off and no pin. Clear pin with empty string. Arrays replace the whole list, preserve existing entries unless asked to remove. Origins include scheme. webSearchDomainMode None (clears domains), Allow or Block, domains without scheme. Attachment types lowercase without dot. Max 10 MiB/file, 20 total, 5 files, 1-90 days. For instructions return full updated text preserving unrelated content. Never executes a change.",
             ["input_schema"] = new JsonObject { ["type"] = "object", ["properties"] = props, ["additionalProperties"] = false }
         };
     }
 
     private static JsonObject Values(AgentInput input) => new()
     {
+        ["description"] = input.Description, ["systemPrompt"] = input.SystemPrompt,
+        ["pinnedModelId"] = input.PinnedModelId,
+        ["allowedModelFamilies"] = JsonSerializer.SerializeToNode(input.AllowedModelFamilies.Select(f => f.ToString().ToLowerInvariant())),
+        ["origins"] = JsonSerializer.SerializeToNode(input.Origins), ["allowExternalSessionId"] = input.AllowExternalSessionId,
+        ["webSearchEnabled"] = input.WebSearchEnabled, ["webSearchMaxUses"] = input.WebSearchMaxUses,
+        ["webSearchDomainMode"] = input.WebSearchDomainMode,
+        ["webSearchDomains"] = JsonSerializer.SerializeToNode(input.WebSearchDomains),
         ["name"] = input.Name, ["defaultModel"] = input.DefaultModelFamily.ToString().ToLowerInvariant(),
         ["maxOutputTokens"] = input.MaxOutputTokens, ["showModelSelector"] = input.ShowModelSelector,
         ["lockModelFamily"] = input.LockModelFamily,
@@ -59,45 +88,73 @@ internal sealed record DraftProposal(Guid Owner, string Version, JsonElement Pat
         ["limits"] = JsonSerializer.SerializeToNode(input.Limits, JsonSerializerOptions.Web)
     };
 
-    internal static DraftProposal? Create(Agent root, Agent working, JsonObject block, DateTimeOffset now)
+    private static bool IsText(string path) => path is "systemPrompt" or "description";
+
+    private static bool Valid(string path, string type, JsonNode? node)
+    {
+        if (type == "array")
+            return node is JsonArray items && items.Count <= 50 && items.All(x =>
+                Valid(path, "string", x) && !string.IsNullOrWhiteSpace(x!.ToString()));
+        if (node is not JsonValue value) return false;
+        if (type == "integer") return value.TryGetValue<int>(out _);
+        if (type == "boolean") return value.TryGetValue<bool>(out _);
+        if (!value.TryGetValue<string>(out var text) || text.Length > AgentService.MaxSystemPromptChars ||
+            text.Any(c => char.IsControl(c) && c is not ('\n' or '\r' or '\t') ||
+                char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format)) return false;
+        return path is not ("allowedModelFamilies" or "defaultModel") || text is "haiku" or "sonnet" or "opus";
+    }
+
+    internal static DraftProposal? Create(Agent root, Agent working, JsonObject block, DateTimeOffset now, bool includeText)
     {
         if (block["name"]?.ToString() != "propose_draft" || block["input"] is not JsonObject args ||
-            args.Count is < 1 or > 10) return null;
+            args.Count < 1 || args.Count > Fields.Count) return null;
         var patch = new JsonObject();
         foreach (var (path, value) in args)
         {
-            if (!Fields.TryGetValue(path, out var field) || value is not JsonValue scalar) return null;
-            if (field.Type == "integer" && !scalar.TryGetValue<int>(out _) ||
-                field.Type == "boolean" && !scalar.TryGetValue<bool>(out _) ||
-                field.Type == "string" && (!scalar.TryGetValue<string>(out var text) || text.Length > 500 ||
-                    text.Any(c => char.IsControl(c) && c != '\n' || char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format)))
-                return null;
-            if (path == "defaultModel" && scalar.ToString() is not ("haiku" or "sonnet" or "opus")) return null;
+            if (!Fields.TryGetValue(path, out var field) || !includeText && IsText(path) ||
+                !Valid(path, field.Type, value)) return null;
             var parts = path.Split('.');
-            var parent = parts.Length == 1 ? patch : (patch[parts[0]] ??= new JsonObject()).AsObject();
-            parent[parts[^1]] = scalar.DeepClone();
+            var parent = patch;
+            foreach (var key in parts[..^1]) parent = (parent[key] ??= new JsonObject()).AsObject();
+            parent[parts[^1]] = value!.DeepClone();
         }
         var json = JsonSerializer.SerializeToElement(patch);
-        var before = AgentService.ToInput(working);
         var after = Apply(working, json);
-        if (AgentService.Validate(after, out _, out _).Count != 0) return null;
-        var oldValues = Values(before);
+        if (after == null) return null;
+        var changes = Compare(AgentService.ToInput(working), after, false);
+        return changes.Length == 0 ? null : new(root.AccountId, AgentDetail.VersionTag(working, root), json,
+            new(Guid.NewGuid(), root.Id, root.Name, now.AddMinutes(10), changes));
+    }
+
+    internal static Change[] Compare(AgentInput? before, AgentInput after, bool all)
+    {
+        var oldValues = before == null ? null : Values(before);
         var newValues = Values(after);
         var changes = new List<Change>();
         foreach (var (path, field) in Fields)
         {
-            string Get(JsonObject source) => path.Split('.').Aggregate((JsonNode)source, (n, key) => n[key]!).ToString();
+            string Get(JsonObject? source)
+            {
+                var node = path.Split('.').Aggregate((JsonNode?)source, (n, key) => n?[key]);
+                return node is JsonArray list ? string.Join("\n", list.Select(item => item!.ToString())) : node?.ToString() ?? "";
+            }
             string old = Get(oldValues), next = Get(newValues);
-            if (old != next) changes.Add(new(field.Label, old, next));
+            if (all || old != next) changes.Add(new(field.Label, old, next));
         }
-        return changes.Count == 0 ? null : new(root.AccountId, AgentDetail.VersionTag(working, root), json,
-            new(Guid.NewGuid(), root.Id, root.Name, now.AddMinutes(10), changes.ToArray()));
+        return changes.ToArray();
     }
 
-    private static AgentInput Apply(Agent working, JsonElement patch)
+    private static AgentInput? Apply(Agent working, JsonElement patch)
     {
         var input = AgentSettingsPatch.Apply(AgentService.ToInput(working), patch);
         input.Name = input.Name.Trim();
+        input.Description = input.Description?.Trim();
+        input.PinnedModelId = input.PinnedModelId?.Trim();
+        if (AgentService.Validate(input, out var origins, out var allowed).Count != 0) return null;
+        input.Origins = origins.Order().ToList();
+        input.AllowedModelFamilies = allowed;
+        input.WebSearchDomains = input.WebSearchDomainMode == "None" ? [] :
+            AgentService.NormalizeDomains(input.WebSearchDomains, out _);
         return input;
     }
 
@@ -117,7 +174,10 @@ internal sealed record DraftProposal(Guid Owner, string Version, JsonElement Pat
         if (Card.Expires <= clock.GetUtcNow() || Version != AgentDetail.VersionTag(working, root))
             return Results.StatusCode(412);
 
-        var result = await drafts.SaveAsync(Owner, id, Apply(working, Patch), ct, user);
+        var input = Apply(working, Patch);
+        if (input == null || !Compare(AgentService.ToInput(working), input, false).SequenceEqual(Card.Changes))
+            return Results.StatusCode(412);
+        var result = await drafts.SaveAsync(Owner, id, input, ct, user);
         if (!result.Success) return Results.StatusCode(result.Conflict ? 412 : 422);
         db.ManagementEvents.Add(new ManagementEvent { AccountId = Owner, ActorId = user, ResourceId = id,
             CreatedUtc = clock.GetUtcNow().UtcDateTime, Operation = "help.draft.approved", RequestId = Card.Id });

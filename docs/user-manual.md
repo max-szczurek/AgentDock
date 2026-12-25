@@ -45,13 +45,18 @@ Try “Which model do visitors get and can they change it?”, “What changed i
 
 ### Review a proposed change
 
-In **My agents**, try “Change the widget title to Customer support” or “Set the output limit to 1200 tokens.” Help can propose edits to the agent name, appearance, default model within the allowed families, model lock and picker, output tokens, and message and turn limits. Use the editor for instructions, permissions, knowledge, integrations and publishing.
+In **My agents**, try “Change the widget title to Customer support” or “Set the output limit to 1200 tokens.” Help can propose all 36 draft settings, including the name, description, instructions, model families and pin, visitor model selection, output tokens, web search and domain filters, allowed origins, external session ID, attachment policy, appearance and usage limits. Use the editor for knowledge, skills, tools, integrations, enablement and publishing.
+
+- For a description or instruction edit, check **Share instructions and description with Haiku once** before sending. This includes the selected agent’s saved draft text (or published text if no draft exists) in that request. The checkbox resets after sending. Avoid including secrets. For long rewrites that exceed the response budget, use **Open editor**.
+- Try “Allow web search only on docs.example.com, up to three searches per turn” or “Allow two PDF attachments, 4 MiB each and 8 MiB total.” Check the complete new list when changing domains, origins, file types or model families. Choosing unrestricted search clears the domain filter.
+- **Compare settings** reads all saved editor values directly, including instructions. It shows differences between the saved draft and the live version without sending them to Haiku or consuming a chat turn. Pending proposals and unsaved editor changes are excluded. If there is only one version, expand **All settings**.
+- In documentation mode, a request such as “Change my widget title to Support” opens **My agents**. Select the intended agent, check the question and send it there.
 
 1. Check the agent and every **From** and **To** value. These compare saved settings, including an existing draft. Unsaved form edits are invisible to Help.
 2. **Decline** leaves settings alone. **Approve and save draft** writes only the reviewed edit. Typing yes cannot authorize it. A new private question replaces the review. Reviews expire after ten minutes. Ask again if the saved revision changed.
 3. Reload any open editor after saving. Preview and review the full draft before publishing separately. Visitors keep the existing published version until you publish.
 
-Haiku receives your question, up to four recent exchanges for the selected agent and selected settings including model choices, limits, origins, colors, skill and tool names, and knowledge assignment summaries where available. Help cannot inspect instructions, document contents, visitor chats or credentials. Avoid secrets in your questions. Private answers stay separate from visitor transcripts. **New** starts fresh. Sign-out, an account switch or 30 minutes of Help inactivity ends access.
+Haiku receives your question, up to four recent exchanges for the selected agent and selected settings including model choices, limits, origins, colors, skill and tool names, and knowledge assignment summaries where available. The comparison stays in the signed-in interface. Haiku receives saved instructions and description only when you check the sharing option. Help cannot inspect document contents, visitor chats or credentials. Avoid secrets in your questions. Private answers stay separate from visitor transcripts. **New** starts fresh. Sign-out, an account switch or 30 minutes of Help inactivity ends access.
 
 **Can I switch Blabbo Help to Opus?** The Blabbo Help widget uses only Haiku. The instructions above for visitor model choice apply to agents that you own and configure.
 

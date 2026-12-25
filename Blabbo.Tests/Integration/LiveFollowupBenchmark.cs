@@ -96,6 +96,8 @@ public sealed partial class LiveUploadTests
                         read = meter.CacheRead - before.CacheRead,
                         write = meter.CacheWrite - before.CacheWrite,
                         calls = meter.Calls - before.Calls,
+                        evidenceChars = meter.Calls > before.Calls ? meter.Documents.Length : 0,
+                        stopReason = meter.Calls > before.Calls ? meter.LastStopReason : null,
                         meter.Model
                     }) + "\n");
                     Assert.IsTrue(done && answer.Length > 0);

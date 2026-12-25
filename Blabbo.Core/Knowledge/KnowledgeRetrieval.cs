@@ -49,6 +49,7 @@ public sealed class KnowledgeRetrieval(BlabboDbContext db, KnowledgeOptions opti
             }
         }
         if (query.Length > 500) query = query[..500].TrimEnd();
+        var expanded = !request.IsPreview && options.FollowupAgents.Contains(request.Agent.Id);
         var passages = new List<IReadOnlyList<KnowledgeHit>>();
         var previewReads = new List<KnowledgeRead>();
         var unavailable = false;
@@ -70,7 +71,7 @@ public sealed class KnowledgeRetrieval(BlabboDbContext db, KnowledgeOptions opti
                 var hits = await libraries.SearchRevisionAsync(request.Agent.AccountId, library.Id,
                     request.Agent.DraftOfId ?? request.Agent.Id, request.Agent.Id, query, timeout.Token, forVisitors: !request.IsPreview);
                 if (request.IsPreview) previewReads.Add(read);
-                passages.Add(hits.Take(PassageLimit).ToList());
+                passages.Add(hits.Take(expanded ? KnowledgeExcerpt.CandidateCount : PassageLimit).ToList());
             }
             catch (Exception ex) when (ex is KeyNotFoundException or KnowledgeInputException)
             {
@@ -82,6 +83,15 @@ public sealed class KnowledgeRetrieval(BlabboDbContext db, KnowledgeOptions opti
                 break;
             }
         }
+        var merged = expanded ? KnowledgeExcerpt.SelectEvidence(passages, query) : Merge(passages);
+        // Verify every passage that will enter the answer request, even if the model never cites it.
+        if (!request.IsPreview && merged.Any(hit => hit.Read is null)) return new(true, true, [], []);
+        var reads = request.IsPreview ? previewReads.ToArray() : merged.Select(hit => hit.Read!).Distinct().ToArray();
+        return await IsCurrentAsync(request, reads, ct) ? new(true, unavailable, merged, reads) : new(true, true, [], []);
+    }
+
+    private static List<KnowledgeHit> Merge(List<IReadOnlyList<KnowledgeHit>> passages)
+    {
         // Round robin across libraries so the first library cannot consume the whole budget.
         var merged = new List<KnowledgeHit>();
         var seen = new HashSet<(string Url, Guid? Document, string Text)>();
@@ -98,10 +108,7 @@ public sealed class KnowledgeRetrieval(BlabboDbContext db, KnowledgeOptions opti
                 used += length;
             }
         }
-        // Verify every passage that will enter the answer request, even if the model never cites it.
-        if (!request.IsPreview && merged.Any(hit => hit.Read is null)) return new(true, true, [], []);
-        var reads = request.IsPreview ? previewReads.ToArray() : merged.Select(hit => hit.Read!).Distinct().ToArray();
-        return await IsCurrentAsync(request, reads, ct) ? new(true, unavailable, merged, reads) : new(true, true, [], []);
+        return merged;
     }
 
     public async Task<bool> IsCurrentAsync(KnowledgeTurn request, IReadOnlyList<KnowledgeRead> reads, CancellationToken ct)

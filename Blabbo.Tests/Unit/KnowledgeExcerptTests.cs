@@ -23,4 +23,50 @@ public class KnowledgeExcerptTests
         const string passage = "Reviewed copy. Select Save knowledge to draft.";
         Assert.AreEqual(passage, KnowledgeExcerpt.ForQuery(passage, "How can I save a draft?"));
     }
+
+    [TestMethod]
+    public void EvidencePreservesQualificationsOutsideTheOldWindow()
+    {
+        var source = Guid.NewGuid();
+        var read = new KnowledgeRead(Guid.NewGuid(), null, Guid.NewGuid(), source, 2);
+        var hit = new KnowledgeHit("Rotate access keys. " + new string('a', 1800) +
+            " Removing a key interrupts all dependent applications.", "", source, "guide.md", source) { Read = read };
+        var selected = KnowledgeExcerpt.SelectEvidence([[hit]], "How do I rotate access keys?");
+        Assert.AreEqual(hit, selected.Single());
+        Assert.AreEqual(read, selected.Single().Read);
+    }
+
+    [TestMethod]
+    public void RepeatsCannotCrowdOutLowerRankedEvidenceOrOtherLibraries()
+    {
+        var source = Guid.NewGuid();
+        var hit = new KnowledgeHit("A statement with a shared phrase.", "", source, "a.md", source);
+        var other = new KnowledgeHit(hit.Text, "https://example.com/other", SourceId: Guid.NewGuid());
+        var later = hit with { Text = "The limit is 47." };
+        var first = Enumerable.Repeat(hit, 8).Append(hit with { Text = "shared phrase" }).Append(later).ToList();
+        var selected = KnowledgeExcerpt.SelectEvidence([first, [other]], "What is the limit?");
+        CollectionAssert.AreEqual(new[] { hit, other, later }, selected);
+    }
+
+    [TestMethod]
+    public void ShortEvidenceFreesRoomForOtherPassagesWithinTheTotalBudget()
+    {
+        var hits = Enumerable.Range(0, 12).Select(i =>
+            new KnowledgeHit(new string('x', i == 0 ? 90 : 9000), $"https://example.com/{i}")).ToList();
+        var selected = KnowledgeExcerpt.SelectEvidence([hits], "unknown");
+        Assert.HasCount(10, selected);
+        Assert.AreEqual(90, selected[0].Text.Length);
+        Assert.IsTrue(selected.Skip(1).All(x => x.Text.Length == 1990));
+        Assert.AreEqual(KnowledgeExcerpt.EvidenceBudget, selected.Sum(x => x.Text.Length));
+    }
+
+    [TestMethod]
+    public void DenseTextAndLongIdentifiersRemainUsableAtUnicodeBoundaries()
+    {
+        var text = new string('x', 1599) + "😀" + new string('y', 3000);
+        var excerpt = KnowledgeExcerpt.ForQuery(text, "unrelated");
+        Assert.AreEqual(1599, excerpt.Length);
+        Assert.IsFalse(char.IsSurrogate(excerpt[^1]));
+        Assert.IsEmpty(KnowledgeExcerpt.SelectEvidence([[], [new("  ", "")]], "missing"));
+    }
 }

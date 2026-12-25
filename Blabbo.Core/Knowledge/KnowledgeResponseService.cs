@@ -25,10 +25,11 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
         bool clarify = false;
         var evidence = await retrieval.RetrieveAsync(request, ct, async (prior, selected) =>
         {
-            interpretation = await KnowledgeFollowups.ResolveAsync(claude, model, apiKey, request.Text, prior,
+            var search = await KnowledgeFollowups.ResolveAsync(claude, model, apiKey, request.Text, prior,
                 (input, output) => resolutionUsage?.Invoke(input, output), ct, selected);
-            clarify = interpretation == null;
-            return interpretation;
+            interpretation = selected ?? search;
+            clarify = search == null;
+            return search;
         });
         if (evidence.Clarify) return Plain("Which item do you mean? Please include its name so I can check the current documentation.");
         if (clarify) return Plain("Which item or feature do you mean? Please include its name in your question.");
@@ -77,6 +78,10 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
                 " Aim for under 120 words unless the user asks for detail." +
                 " When giving options or steps, use one numbered list with each item on its own line," +
                 " beginning with a short topic label followed by a colon. Avoid nested lists.";
+        if (evidence.Reference != null)
+            instructions["text"] = instructions["text"]!.ToString() +
+                " The search interpretation names the exact item selected. Explain only that item in paragraphs." +
+                " Avoid additional lists so the original options remain unambiguous.";
         var question = new JsonArray(evidence.Passages.Select(p => (JsonNode?)Document(p)).ToArray());
         if (facts.Facts.Count > 0)
             question.Add(new JsonObject
@@ -145,7 +150,7 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
 
         string? continuation = null;
         if (expanded && sources.Count > 0 && facts.ToolCalls == 0 && facts.Facts.Count == 0)
-            continuation = retrieval.References.Issue(request, answer.ToString(), evidence.Reads) ?? evidence.Reference;
+            continuation = evidence.Reference ?? retrieval.References.Issue(request, answer.ToString(), evidence.Reads);
         return sources.Count == 0
             ? Plain(NoAnswer, input, output, facts.ToolCalls)
             : new(answer.ToString().Trim(), display.ToString().Trim(), sources, input, output, facts.ToolCalls,

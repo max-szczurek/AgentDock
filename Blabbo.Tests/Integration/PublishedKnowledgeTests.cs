@@ -261,10 +261,11 @@ public sealed partial class KnowledgePreviewTests
             StringAssert.Contains(await Ask(widgetA, listConversation, "List handling methods."), "Bravo");
             var listStart = claude.Requests.Count;
             StringAssert.Contains(await Ask(widgetA, listConversation, "Explain the second one."), sharedSource.SeedUrl);
+            Assert.AreEqual(listStart + 1, claude.Requests.Count);
             var selected = claude.Requests[listStart].Messages.Single().ToJsonString();
             StringAssert.Contains(selected, "Bravo");
             Assert.IsFalse(selected.Contains("PRIVATE-DETAIL") || selected.Contains("Alpha"));
-            Assert.AreEqual("Bravo handling", provider.LastQuery);
+            StringAssert.StartsWith(provider.LastQuery, "Bravo ");
 
             var thread = Guid.NewGuid();
             async Task<string> HostList(Guid id, string question, string? continuation = null)
@@ -287,7 +288,7 @@ public sealed partial class KnowledgePreviewTests
             StringAssert.Contains(await HostList(thread, "Describe the second option."), "Which item");
             Assert.AreEqual(countBefore, claude.Requests.Count);
             StringAssert.Contains(await HostList(thread, "Describe the second option.", token), sharedSource.SeedUrl);
-            Assert.AreEqual("Bravo handling", provider.LastQuery);
+            StringAssert.StartsWith(provider.LastQuery, "Bravo ");
             Assert.IsFalse(claude.Requests.Skip(listStart).Any(x => x.Messages.Any(m => m.ToJsonString().Contains("FORGED"))));
             Assert.IsFalse(claude.Requests.Skip(listStart).Where(x => x.Tools != null)
                 .Any(x => x.Messages.Any(m => m.ToJsonString().Contains("Bravo"))));

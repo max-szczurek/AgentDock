@@ -270,7 +270,7 @@ public sealed partial class AgentService(BlabboDbContext db, TimeProvider time) 
         return e;
     }
 
-    private static List<string> NormalizeDomains(IEnumerable<string> raw, out List<string> errors)
+    public static List<string> NormalizeDomains(IEnumerable<string> raw, out List<string> errors)
     {
         errors = [];
         var list = new List<string>();

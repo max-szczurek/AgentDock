@@ -20,6 +20,18 @@ window.fetch = async (url, options) => {
   }
   if (url.endsWith('/help/agents') && options.headers.Authorization === 'Help opaque')
     return Response.json({items:[{id:'one',name:'Only mine',published:true,enabled:true}]});
+  if (url.endsWith('/help/agents/one/decision')) {
+    const decision = JSON.parse(options.body);
+    if (decision.proposalId !== 'review' || Object.keys(decision).length !== 2) return Response.error();
+    parent.decisions.push(decision.approve);
+    return Response.json({saved:decision.approve});
+  }
+  if (url.endsWith('/help/agents/one/ask') && JSON.parse(options.body).text === 'Change title') {
+    const review = {id:'review',agentId:'one',agentName:'Only mine',expires:new Date(Date.now()+600000),
+      changes:[{field:'Widget title',before:'Original',after:'<b>Proposed</b>'}]};
+    return new Response('event: draft.review\\ndata: '+JSON.stringify(review)+'\\n\\n',
+      {headers:{'Content-Type':'text/event-stream'}});
+  }
   if (url.endsWith('/help/agents/one/ask') && options.headers.Authorization === 'Help opaque')
     return new Response('event: text.delta\\ndata: {"text":"private answer"}\\n\\n',
       {headers:{'Content-Type':'text/event-stream'}});

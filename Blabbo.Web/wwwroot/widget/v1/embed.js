@@ -386,6 +386,68 @@
   // Only bootstrapped by the first-party Help session. Separate the private
   // composer and history from the documentation agent's visitor transcript.
   var accountHelp = false, privateMode = false, privateHistory, modeBar, picker, modeButton;
+  var pendingDraft;
+  function draftReview(review) {
+    if (!privateMode || picker.value !== review.agentId) return;
+    pendingDraft = review;
+    var card = el('section', 'approval draft-review');
+    card.setAttribute('aria-label', 'Review draft changes');
+    card.append(el('strong', null, 'Review draft · ' + review.agentName));
+    review.changes.forEach(function (change) {
+      var row = el('div', 'draft-field');
+      row.append(el('strong', null, change.field));
+      [['From', change.before], ['To', change.after]].forEach(function (pair) {
+        var line = el('div');
+        var value = el('bdi', null, pair[1] === '' ? '(empty)' : pair[1]);
+        line.append(el('span', null, pair[0]), value);
+        row.appendChild(line);
+      });
+      card.appendChild(row);
+    });
+    var until = new Date(review.expires);
+    var info = el('div', 'draft-info', 'Only the private draft will change. Visitors keep the published version. Review expires at ' +
+      until.toLocaleTimeString() + '. A new question replaces this review.');
+    var actions = el('div', 'approval-actions');
+    var save = el('button', 'approve', 'Approve and save draft');
+    var decline = el('button', null, 'Decline');
+    actions.append(save, decline);
+    card.append(info, actions);
+    els.msgs.appendChild(card);
+    scroll();
+    function finish(message) {
+      pendingDraft = null;
+      actions.remove();
+      info.textContent = message;
+      scroll();
+    }
+    async function decide(approve) {
+      if (state.busy || save.disabled || pendingDraft !== review || picker.value !== review.agentId) return;
+      if (until <= new Date()) return finish('Review expired. Ask again for a fresh comparison.');
+      save.disabled = decline.disabled = true;
+      modeButton.disabled = picker.disabled = els.newConversation.disabled = els.input.disabled = els.send.disabled = true;
+      info.textContent = approve ? 'Saving draft…' : 'Declining…';
+      try {
+        var response = await api('/help/agents/' + encodeURIComponent(review.agentId) + '/decision', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ proposalId: review.id, approve: approve })
+        });
+        if (response.status === 412) return finish('The settings changed or the review expired. Nothing saved. Ask again.');
+        if (response.status === 409) return finish('Review no longer active. Check the draft before trying again.');
+        if (response.status === 422) return finish('The editor rejected these values. Nothing saved.');
+        if (!response.ok) throw Error();
+        var result = await response.json();
+        if (result.saved !== approve) throw Error();
+        finish(approve ? 'Draft saved. Nothing published. Reload any open editor before editing further.' : 'Declined. Nothing saved.');
+      } catch (_) {
+        finish('Could not confirm the result. Check the draft in the editor.');
+      } finally {
+        modeButton.disabled = picker.disabled = els.newConversation.disabled = els.input.disabled = els.send.disabled = false;
+      }
+    }
+    save.addEventListener('click', function () { decide(true); });
+    decline.addEventListener('click', function () { decide(false); });
+  }
+
   function showAgent() {
     els.msgs.replaceChildren();
     els.input.value = '';
@@ -396,7 +458,7 @@
       note(picker.options.length > 1 ? 'Choose an agent to ask about its saved settings.' : 'Create an agent first to inspect its settings.');
       return;
     }
-    var details = note('Read-only · Haiku receives your question and selected settings. The last four replies stay in this Help session. ');
+    var details = note('Haiku receives your question and selected settings. Only your approval can save a draft. ');
     var link = el('a', null, 'Open editor');
     link.href = '/Agents/Edit/' + encodeURIComponent(picker.value);
     link.target = '_blank';
@@ -406,7 +468,8 @@
       addMsg('user', turn.question);
       addMsg('assistant', turn.answer);
     });
-    els.input.placeholder = 'Ask about this agent’s settings…';
+    if (pendingDraft) draftReview(pendingDraft);
+    els.input.placeholder = 'Ask about settings or propose an edit…';
     scroll();
   }
 
@@ -441,6 +504,7 @@
       data.items.forEach(function (item) {
         picker.add(new Option(item.name + (item.published ? item.enabled ? ' · Enabled' : ' · Disabled' : ' · Draft'), item.id));
       });
+      pendingDraft = data.proposal;
       privateHistory = data.history;
       if (privateHistory) picker.value = privateHistory.agentId;
       else if (data.items.length === 1) picker.selectedIndex = 1;
@@ -660,6 +724,7 @@
     if (state.busy) return;
     suggestScreens('');
     if (accountHelp) {
+      pendingDraft = null;
       privateHistory = null;
       picker.replaceChildren();
       els.msgs.replaceChildren();
@@ -723,6 +788,10 @@
     if (!text || state.busy || uploading || draftFiles.some(function (file) { return file.status !== 'ready'; })) return;
     if (privateMode) {
       if (!picker.value) return;
+      if (pendingDraft) {
+        pendingDraft = null;
+        els.msgs.querySelector('.draft-review .approval-actions')?.closest('.draft-review').remove();
+      }
       following = true;
       els.input.value = '';
       els.input.style.height = 'auto';
@@ -781,6 +850,7 @@
     progress.append(label, dots);
     els.msgs.appendChild(progress);
     scroll();
+    var review = null;
     var botEl = null, raw = '', raf = 0, stopped = false, chip = null, toolChip = null, sources = {}, nSources = 0;
 
     function paint() { raf = 0; if (botEl) { renderMarkdown(botEl, raw, sources, true); scroll(); } }
@@ -795,6 +865,7 @@
         var block = sourcesBlock(Object.keys(sources).map(function (k) { return sources[k]; }).sort(function (a, b) { return a.index - b.index; }));
         if (block) { els.msgs.appendChild(block); scroll(); }
       }
+      if (privateMode && review && !opts?.incomplete) draftReview(review);
       if (privateMode && botEl && !opts?.incomplete) {
         var turns = privateHistory?.agentId === picker.value ? privateHistory.turns : [];
         privateHistory = { agentId: picker.value, turns: turns.concat({
@@ -810,6 +881,7 @@
         return r.json().catch(function () { return {}; }).then(function (d) { onReject(d, r.status); finish(); });
       }
       if ((r.headers.get('content-type') || '').indexOf('text/event-stream') < 0) {
+        if (privateMode) { onReject({}, r.status); finish(); return; }
         return r.json().catch(function () { return {}; }).then(function () { finish(); loadHistory(); });
       }
       var reader = r.body.getReader(), dec = new TextDecoder(), buf = '';
@@ -843,6 +915,8 @@
         } else if (name === 'tool.failed') {
           if (toolChip) toolChip.textContent = data.name + ' failed: ' + (data.message || 'unavailable');
           toolChip = null;
+        } else if (name === 'draft.review' && privateMode && privateQuestion) {
+          review = data;
         } else if (name === 'approval.required') {
           progress.remove();
           approvalCard(data);

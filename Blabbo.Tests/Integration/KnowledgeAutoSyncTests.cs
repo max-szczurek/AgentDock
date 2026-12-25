@@ -12,6 +12,121 @@ namespace Blabbo.Tests.Integration;
 public sealed class KnowledgeAutoSyncTests
 {
     [TestMethod]
+    public async Task ManualRotationKeepsVisitorAccessUntilEvidenceAndRejectsOwnerEdits()
+    {
+        TestDb.RequireSql();
+        await using var owner = await AccountHarness.StartAsync();
+        var provider = new SyncProvider();
+        var secret = WebHelpers.NewSecret();
+        await using var app = new AppFactory("Staging", new()
+        {
+            ["BLABBO_DEV_LOGIN_SECRET"] = secret,
+            ["BLABBO_DEV_LOGIN_EMAILS"] = owner.Email
+        }, s =>
+        {
+            s.AddSingleton<IKnowledgeProvider>(provider);
+            s.AddSingleton<IKnowledgeDocumentStore, DocumentStore>();
+            s.AddSingleton(new KnowledgeOptions
+            {
+                AwsAccountId = "123456789012", ServiceRoleArn = "arn:aws:iam::123456789012:role/service",
+                RetrievalRoleArn = "arn:aws:iam::123456789012:role/retrieval",
+                DocumentBucket = "blabbo-knowledge-123456789012-us-east-1-an", PilotAccounts = [owner.AccountId]
+            });
+        }, runKnowledgeWorker: false);
+
+        var account = owner.AccountId;
+        var agent = new Agent { AccountId = account, Name = "Help", Status = "Enabled",
+            HasPublished = true, KnowledgeRequired = true, KnowledgeEverPublished = true };
+        owner.Db.Agents.Add(agent);
+        var first = Seed("LIBRARY001");
+        var second = Seed("LIBRARY002");
+        var target = new ManualTarget(agent.Id, first, second);
+        await owner.Db.SaveChangesAsync();
+        var ids = await owner.Db.KnowledgeLibraries.Where(l => l.AccountId == account).Select(l => l.Id).ToArrayAsync();
+        var active = owner.Db.KnowledgeSources.Local.Single(s => s.Id == first.SourceId).LibraryId;
+        var spare = ids.Single(x => x != active);
+        var ct = CancellationToken.None;
+        await using var scope = app.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<BlabboDbContext>();
+        var service = scope.ServiceProvider.GetRequiredService<KnowledgeLibraries>();
+        var assignments = scope.ServiceProvider.GetRequiredService<KnowledgeAssignments>();
+        try
+        {
+            Assert.AreEqual(0, (await assignments.ReplaceAsync(account, agent.Id, [active], true,
+                [new(first.SourceId, 2)], ct)).Count);
+            await db.SaveChangesAsync();
+            var original = await Read();
+            Assert.AreEqual(ManualState.Blocked, await Sync(false));
+            Assert.AreEqual(ManualState.Indexing, await Sync());
+            Assert.AreEqual(original, await Read());
+            await Tick();
+            Assert.AreEqual(ManualState.Indexing, await Sync());
+            Assert.AreEqual(original, await Read());
+            provider.Evidence = true;
+            Assert.AreEqual(true, await service.ProbeActiveManualAsync(target, ct));
+            provider.Evidence = false;
+            provider.CanComplete = true;
+            await Tick();
+            await db.KnowledgeLibraries.Where(l => l.Id == spare)
+                .ExecuteUpdateAsync(u => u.SetProperty(l => l.State, "Failed"));
+            Assert.AreEqual(ManualState.Failed, await Sync());
+            Assert.AreEqual(original, await Read());
+            await db.KnowledgeLibraries.Where(l => l.Id == spare)
+                .ExecuteUpdateAsync(u => u.SetProperty(l => l.State, "Ready"));
+            Assert.AreEqual(ManualState.Checking, await Sync());
+            Assert.AreEqual(original, await Read());
+            provider.Evidence = true;
+            Assert.AreEqual(ManualState.Blocked, await Sync(false));
+            Assert.AreEqual(original, await Read());
+            Assert.AreEqual(ManualState.Published, await Sync());
+            Assert.AreEqual(second.SourceId, (await Read()).SourceId);
+            Assert.AreEqual(ManualState.Current, await Sync());
+            Assert.AreEqual(1, provider.StartCount);
+            await db.KnowledgeSources.Where(s => s.Id == first.SourceId)
+                .ExecuteUpdateAsync(u => u.SetProperty(s => s.ApprovalVersion, 3));
+            Assert.AreEqual(ManualState.Blocked, await Sync());
+            Assert.AreEqual(second.SourceId, (await Read()).SourceId);
+        }
+        finally
+        {
+            await db.AgentKnowledgeLibraries.Where(x => x.AccountId == account).ExecuteDeleteAsync();
+            await db.KnowledgeLibraries.Where(x => x.AccountId == account).ExecuteDeleteAsync();
+        }
+
+        ManualSlot Seed(string name)
+        {
+            var lib = new KnowledgeLibrary { AccountId = account, Name = name, State = "Ready",
+                KnowledgeBaseId = name, SyncRequestId = Guid.NewGuid(), LastSuccessfulSyncUtc = DateTime.UtcNow };
+            var source = new KnowledgeSource { AccountId = account, LibraryId = lib.Id, Kind = KnowledgeSource.Document,
+                DocumentName = "user-manual.md", DocumentState = "Stored", VisitorEligible = true, ApprovalVersion = 2,
+                DataSourceId = name, PermissionConfirmedUtc = DateTime.UtcNow, LastSuccessfulSyncUtc = DateTime.UtcNow,
+                CompletedSyncRequestId = lib.SyncRequestId };
+            var key = Guid.NewGuid();
+            source.DocumentKey = KnowledgeDocuments.Prefix(source) + $"{key:N}.md";
+            lib.Sources.Add(source);
+            owner.Db.KnowledgeLibraries.Add(lib);
+            return new(source.Id, key, 2);
+        }
+
+        async Task<KnowledgeRead> Read() =>
+            (await KnowledgeVisitorAccess.CurrentReadsAsync(db, account, agent.Id, ids, ct)).Single();
+
+        Task<ManualState> Sync(bool live = true)
+        {
+            db.ChangeTracker.Clear();
+            return service.SyncManualAsync(target, "# New help manual"u8.ToArray(), _ => Task.FromResult(live), ct);
+        }
+
+        async Task Tick()
+        {
+            db.ChangeTracker.Clear();
+            await db.KnowledgeLibraries.Where(l => l.Id == spare)
+                .ExecuteUpdateAsync(u => u.SetProperty(l => l.NextSyncCheckUtc, (DateTime?)null));
+            await service.AdvancePendingSyncAsync(account, spare, ct);
+        }
+    }
+
+    [TestMethod]
     public async Task UploadedDocumentsReachReadyAfterRestartWithoutProgressPosts()
     {
         TestDb.RequireSql();
@@ -119,6 +234,9 @@ public sealed class KnowledgeAutoSyncTests
 
     private sealed class SyncProvider : IKnowledgeProvider
     {
+        public bool Evidence;
+        public Task<bool> HasIndexedDocumentAsync(KnowledgeLibrary library, KnowledgeSource source, CancellationToken ct)
+            => Task.FromResult(Evidence);
         private int starts;
         public int StartCount => Volatile.Read(ref starts);
         public volatile bool CanComplete;

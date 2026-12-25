@@ -128,3 +128,22 @@ jobs:
           done
           echo "::error::blabbo.dev did not become healthy on $GITHUB_SHA."
           exit 1
+
+      - name: Verify Help has indexed the deployed manual
+        run: |
+          digest=$(curl -fsS --max-time 30 https://blabbo.dev/help/user-manual.md | sha256sum | cut -d' ' -f1)
+          for attempt in {1..45}; do
+            response=$(curl -fsS --max-time 10 https://blabbo.dev/health || true)
+            if jq -e --arg sha "$GITHUB_SHA" '.revision == $sha and .helpManual == "disabled"' <<< "$response" >/dev/null; then
+              echo "Help sync is disabled."
+              exit 0
+            fi
+            if jq -e --arg sha "$GITHUB_SHA" --arg digest "$digest" '.revision == $sha and .manualSha256 == $digest and (.helpManual == "published" or .helpManual == "current")' <<< "$response" >/dev/null; then
+              echo "Help is serving manual $digest"
+              exit 0
+            fi
+            echo "Waiting for manual $digest. $(jq -r '.helpManual' <<< "$response" || true)"
+            sleep 20
+          done
+          echo "::error::Help manual has not switched. Check the inactive library, approvals and pending drafts."
+          exit 1

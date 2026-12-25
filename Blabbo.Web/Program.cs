@@ -216,6 +216,8 @@ builder.Services.AddScoped<Blabbo.Core.Knowledge.IKnowledgeProvider>(sp => new B
 builder.Services.AddScoped<Blabbo.Core.Knowledge.KnowledgePublicSources>();
 builder.Services.AddScoped<Blabbo.Core.Knowledge.KnowledgeLibraries>();
 builder.Services.AddHostedService<Blabbo.Web.Services.KnowledgeSyncWorker>();
+builder.Services.AddSingleton<HelpManualWorker>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<HelpManualWorker>());
 builder.Services.AddScoped<Blabbo.Core.Knowledge.KnowledgeAssignments>();
 builder.Services.AddScoped<Blabbo.Core.Knowledge.KnowledgeRetrieval>();
 builder.Services.AddScoped<Blabbo.Core.Knowledge.KnowledgeResponseService>();
@@ -292,17 +294,18 @@ app.MapHostedChat();
 app.MapHostedExecution();
 app.MapHostedIntegrations();
 app.MapGet("/help/user-manual.md", () =>
-    Results.Stream(typeof(Program).Assembly.GetManifestResourceStream("Blabbo.UserManual.md")!,
+    Results.Stream(HelpManualWorker.OpenManual(),
         contentType: "text/plain; charset=utf-8"))
     .AllowAnonymous();
 
 var buildRevision = typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
-app.MapGet("/health", async (HttpContext context, BlabboDbContext db, CancellationToken ct) =>
+app.MapGet("/health", async (HttpContext context, BlabboDbContext db, HelpManualWorker manual, CancellationToken ct) =>
 {
     if (context.RequestServices.GetService<HostedAgentWarmup>() is { Finished: false })
         return Results.StatusCode(503);
     return await db.Database.CanConnectAsync(ct)
-        ? Results.Ok(new { status = "ok", revision = buildRevision })
+        ? Results.Ok(new { status = "ok", revision = buildRevision, helpManual = manual.State, manualSha256 = manual.Digest,
+            previousManualVerified = manual.PreviousVerified })
         : Results.StatusCode(503);
 })
     .AllowAnonymous();

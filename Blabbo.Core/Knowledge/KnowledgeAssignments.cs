@@ -70,7 +70,7 @@ public sealed class KnowledgeAssignments(BlabboDbContext db, AgentDraftService d
             workingId => ReplaceAsync(accountId, workingId, ids, required, approvals, ct), ct);
     }
 
-    private async Task<IReadOnlyList<string>> ReplaceAsync(Guid accountId, Guid workingId, Guid[] ids, bool required,
+    internal async Task<IReadOnlyList<string>> ReplaceAsync(Guid accountId, Guid workingId, Guid[] ids, bool required,
         KnowledgeSourceApproval[] approvals, CancellationToken ct)
     {
         var libraries = await db.KnowledgeLibraries.AsNoTracking().Include(l => l.Sources)

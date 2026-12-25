@@ -67,6 +67,16 @@ public sealed partial class KnowledgeLibraries
     private async Task StoreDocumentAsync(KnowledgeLibrary library, KnowledgeSource source, ValidatedKnowledgeDocument upload,
         bool isNew, CancellationToken ct)
     {
+        if (source.DocumentState == "Uploading" && source.DocumentKey?.StartsWith(
+            KnowledgeDocuments.Prefix(source) + "help-", StringComparison.Ordinal) == true)
+            throw new KnowledgeInputException("This upload is reserved for automatic Help updates.");
+        await PrepareDocumentAsync(library, source, upload, isNew, ct);
+        await WriteDocumentAsync(library, source, upload, ct);
+    }
+
+    private async Task PrepareDocumentAsync(KnowledgeLibrary library, KnowledgeSource source,
+        ValidatedKnowledgeDocument upload, bool isNew, CancellationToken ct, string? manualKey = null)
+    {
         var retry = source.DocumentState == "Uploading";
         if (retry)
         {
@@ -76,7 +86,7 @@ public sealed partial class KnowledgeLibraries
         else
         {
             source.PreviousDocumentKey = source.DocumentKey;
-            source.DocumentKey = KnowledgeDocuments.Prefix(source) + Guid.NewGuid().ToString("N") + upload.Extension;
+            source.DocumentKey = manualKey ?? KnowledgeDocuments.Prefix(source) + Guid.NewGuid().ToString("N") + upload.Extension;
         }
         source.DocumentName = upload.Name;
         source.DocumentState = "Uploading";
@@ -98,6 +108,11 @@ public sealed partial class KnowledgeLibraries
         else InvalidateVisitorApprovals(library);
 
         await BeginDocumentChangeAsync(library, ct);
+    }
+
+    private async Task WriteDocumentAsync(KnowledgeLibrary library, KnowledgeSource source,
+        ValidatedKnowledgeDocument upload, CancellationToken ct)
+    {
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);

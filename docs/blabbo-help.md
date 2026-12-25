@@ -57,4 +57,16 @@ Run `dotnet test Blabbo.Tests --filter FullyQualifiedName~HelpNavigationTests` a
 
 ## Update the manual
 
-Update the Markdown through a PR whenever a user-facing feature changes. Deploy and fetch the exact live file. When a spare Knowledge library slot is available, index the new copy in a separate library, then preview it and switch the agent's library assignment and approval in one publish. Verify live citations before retiring the previous library. Otherwise, plan for a short chat knowledge outage while replacing the upload in place. The replacement becomes usable by Preview when indexed and by visitors after fresh approval and publication. The deployed manual link remains available while the new source indexes.
+Update [the manual](user-manual.md) in the same PR as the feature. A manual-only edit also triggers deployment. The public link and the sync worker read the same embedded bytes. On startup, the worker skips an already active SHA-256. Otherwise it writes only to the detached library, waits for indexing and verifies Bedrock can retrieve the exact new object. It checks the public revision before each change. A single database transaction replaces the Help assignment and visitor grant. The previous library stays indexed until the next update needs that slot.
+
+### Enable rotation
+
+1. Reserve two dedicated libraries in the Help owner account, each with one visitor-eligible upload named `user-manual.md`. Start with both Ready. Assign and approve just one on the published, enabled Help agent with knowledge required. Leave the spare detached. Neither library can be shared with another agent.
+2. Check both source IDs, original object filenames and approval versions against trusted uploads. Set `Blabbo__Help__ManualSlots` to `source-guid:object-guid-without-dashes:approval-version,source-guid:object-guid-without-dashes:approval-version`. Omit the filename extension. These initial pins remain fixed as the worker creates versioned objects. Never pin an unreviewed upload. This worker is specific to blabbo.dev.
+3. Check [health](https://blabbo.dev/health). The deployment workflow checks the public file digest against `manualSha256` and waits up to 15 minutes for `helpManual` to reach `published` or `current`. This is a startup result for that instance. During indexing, `previousManualVerified` reports whether Bedrock returned content from the still-approved file. A null means the probe hasn't run or missed a short indexing window.
+
+### Recovery
+
+A failed verification step leaves the app deployed. Inspect the detached library for indexing failures and use **Retry sync** after the cooldown. The worker rechecks failed or blocked rotations every two minutes. For `blocked`, check the revision, outstanding Help drafts, assignments, eligibility and source pins. Resolve drafts normally. Owner uploads are never automatically adopted. If an upload was interrupted, restart the same release to resume. For a superseded interrupted upload, disable rotation and repair the spare before reconfiguring it.
+
+To stop automation, remove the slots setting and restart. To roll back the manual, revert the Markdown and deploy again. A matching indexed managed copy can be reused after verification. For emergency manual recovery, stop rotation, approve the retained library in Help and publish only the intended changes. Confirm a cited answer before re-enabling rotation.

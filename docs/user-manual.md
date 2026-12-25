@@ -52,11 +52,19 @@ Blabbo lets you configure a Claude agent, test a private draft, and publish it a
 Use [Settings → Personal API keys](https://blabbo.dev/Settings/ApiKeys) for server-side automation of your Blabbo account. Blabbo Help works without a personal key. Anthropic keys pay for model calls. Hosted integration keys connect a backend to a specific hosted integration. Keep all three kinds of credentials separate.
 
 1. Sign in again if prompted. Key creation requires a sign-in within the last ten minutes.
-2. Enter a descriptive name for the application. Choose an expiration of 7, 30, 90 or 365 days, or no expiration. The default is 30 days. Every key has full access to all management operations, including publishing and deleting agents. There are no restricted scopes.
+2. Enter a descriptive name for the application. Choose an expiration of 7, 30, 90 or 365 days, or no expiration. The default is 30 days. Every key has full access to all management operations, including publishing and deleting agents, reading transcripts, issuing hosted keys and changing the provider credential. There are no restricted scopes.
 3. Choose **Create API key**. In the one-time dialog use **Show key** or **Copy key**, save it in a secret manager, and use **Test key** to check authentication. **Done**, Escape, reloading or leaving the page permanently dismisses the secret. The list shows only the last six characters, status and UTC timestamps.
 4. If you lose a key, create its replacement, update your server, test it and choose **Revoke** beside the old key. Revoke a suspected leak immediately. Revocation stops subsequent requests using that key. It leaves other keys active.
 
 Send the key only through an HTTPS Authorization header using the Bearer scheme. Never put it in a URL, chat, browser application, widget, screenshot or repository. Personal keys can create, edit, publish, duplicate, enable, disable and delete agents. GET /api/v1/auth/check returns 204 for a valid key and 401 for a rejected key. GET /api/v1/agents lists your agents. Append /{id} for selected settings and /{id}/changes for differences in those settings. See the [management reference](https://github.com/max-szczurek/blabbo/blob/main/docs/management.md) for examples and coverage.
+
+### Issue and rotate hosted keys through the API
+
+Use a personal key to [manage hosted integrations](https://github.com/max-szczurek/blabbo/blob/main/docs/management.md#manage-hosted-integrations). Create the integration for a published, enabled agent. Choose Host for application-managed history or Blabbo for stored conversations. Read the integration ETag before each key change. Save a newly issued hosted secret immediately. It appears only in the first successful response. If you lose it, revoke the key and issue another.
+
+To rotate without downtime, issue a replacement, switch the trusted backend to it, check a hosted request, then revoke the old key. Confirm that the old key returns 401 and the new one still works. Personal and hosted keys are revoked separately.
+
+For an isolated check, choose **Test hosted key rotation → Run hosted test** in the personal key dialog. The test creates a temporary agent and integration, uses one Haiku turn, verifies rotation and removes the test resources. Keep the dialog open through cleanup. If interrupted, disable the matching Hosted check integration, revoke its keys and disable the temporary agent. Revoke the temporary personal key when finished.
 
 ### Manage skills and tools with a personal key
 

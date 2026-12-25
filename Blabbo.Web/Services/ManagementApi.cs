@@ -52,6 +52,7 @@ public static class ManagementApi
         api.MapAgentWrites();
         api.MapKnowledge();
         api.MapToolManagement();
+        api.MapHostedManagement();
         api.MapGet("/agents/{id:guid}/bindings", (Guid id, HttpContext ctx) => ManagementBindings.ReadAsync(Account(ctx), id, ctx));
         api.MapGet("/agents/{id:guid}/preview", async (Guid id, HttpContext ctx, ManagementAgents agents, CancellationToken ct) =>
         {

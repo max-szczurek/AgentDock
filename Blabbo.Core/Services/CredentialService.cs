@@ -79,7 +79,7 @@ public sealed class AnthropicCredentialService(
             LastVerifiedUtc = check.Status == ModelsFetchStatus.Ok ? now : null, LastErrorCode = check.ErrorCode,
         };
 
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await using var tx = db.Database.CurrentTransaction == null ? await db.Database.BeginTransactionAsync(ct) : null;
         var old = await ActiveAsync(accountId, ct);
         if (old != null)
         {
@@ -88,7 +88,7 @@ public sealed class AnthropicCredentialService(
         }
         db.ProviderCredentials.Add(cred);
         await db.SaveChangesAsync(ct);
-        await tx.CommitAsync(ct);
+        if (tx != null) await tx.CommitAsync(ct);
 
         if (old != null)
         {

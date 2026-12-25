@@ -21,6 +21,7 @@
   }
   function expire() {
     remember(null);
+    try { sessionStorage.removeItem(tabKey + ':private'); } catch (_) {}
     app.replaceChildren();
     window.parent.postMessage({ source: 'agentdock', type: 'blabbo:expired' }, location.origin);
   }
@@ -239,7 +240,7 @@
 
   function renderMarkdown(target, text, sources, streaming) {
     var knowledge = sources && Object.values(sources).some(isKnowledgeCitation);
-    var restricted = streaming || knowledge;
+    var restricted = streaming || knowledge || privateMode;
     var citations = restricted ? [] : Array.from(text.matchAll(fileMarker));
     text = text.replace(fileMarker, '');
     target.classList.toggle('knowledge-answer', !!knowledge);
@@ -324,6 +325,7 @@
       if (helpView) {
         if (!d.reference) throw Error('Missing Help reference');
         reference = d.reference;
+        accountHelp = d.accountHelp === true;
         remember(reference);
         set(K.conv, d.conversationId || null);
         touch();
@@ -379,6 +381,88 @@
     });
     var luminance = values[0] * 0.2126 + values[1] * 0.7152 + values[2] * 0.0722;
     return luminance < 0.179 ? '#ffffff' : '#000000';
+  }
+
+  // Only bootstrapped by the first-party Help session. Separate the private
+  // composer and history from the documentation agent's visitor transcript.
+  var accountHelp = false, privateMode = false, privateHistory, modeBar, picker, modeButton;
+  function showAgent() {
+    els.msgs.replaceChildren();
+    els.input.value = '';
+    els.input.disabled = els.send.disabled = !picker.value;
+    suggestScreens('');
+    following = true;
+    if (!picker.value) {
+      note(picker.options.length > 1 ? 'Choose an agent to ask about its saved settings.' : 'Create an agent first to inspect its settings.');
+      return;
+    }
+    var details = note('Read-only · Haiku receives your question and selected settings. The last four replies stay in this Help session. ');
+    var link = el('a', null, 'Open editor');
+    link.href = '/Agents/Edit/' + encodeURIComponent(picker.value);
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    details.appendChild(link);
+    if (privateHistory?.agentId === picker.value) privateHistory.turns.forEach(function (turn) {
+      addMsg('user', turn.question);
+      addMsg('assistant', turn.answer);
+    });
+    els.input.placeholder = 'Ask about this agent’s settings…';
+    scroll();
+  }
+
+  function switchHelp(makePrivate, resume) {
+    if (state.busy || uploading || draftFiles.length) return;
+    if (!resume && els.input.value.trim() && !confirm('Discard your unsent question and switch Help modes?')) return;
+    privateMode = makePrivate;
+    els.input.value = '';
+    modeButton.textContent = makePrivate ? 'Back to docs' : 'My agents';
+    modeButton.setAttribute('aria-pressed', String(makePrivate));
+    picker.hidden = !makePrivate;
+    modeBar.querySelector('span').hidden = makePrivate;
+    suggestScreens('');
+    if (!makePrivate) {
+      els.input.disabled = els.send.disabled = false;
+      els.input.placeholder = state.config.appearance.placeholder || 'Type a message…';
+      try { sessionStorage.removeItem(tabKey + ':private'); } catch (_) {}
+      modeButton.disabled = els.newConversation.disabled = els.input.disabled = els.send.disabled = true;
+      return loadHistory().finally(function () {
+        modeButton.disabled = els.newConversation.disabled = els.input.disabled = els.send.disabled = false;
+      });
+    }
+    els.msgs.replaceChildren();
+    note('Loading your agents…');
+    picker.replaceChildren();
+    picker.disabled = modeButton.disabled = els.input.disabled = els.send.disabled = els.newConversation.disabled = true;
+    return api('/help/agents', { cache: 'no-store' }).then(function (r) {
+      if (!r.ok) throw Error('Unavailable');
+      return r.json();
+    }).then(function (data) {
+      picker.add(new Option('Choose an agent', ''));
+      data.items.forEach(function (item) {
+        picker.add(new Option(item.name + (item.published ? item.enabled ? ' · Enabled' : ' · Disabled' : ' · Draft'), item.id));
+      });
+      privateHistory = data.history;
+      if (privateHistory) picker.value = privateHistory.agentId;
+      else if (data.items.length === 1) picker.selectedIndex = 1;
+      try { sessionStorage.setItem(tabKey + ':private', reference); } catch (_) {}
+      showAgent();
+    }).catch(function () {
+      els.msgs.replaceChildren();
+      note('Unable to load settings. Return to docs or sign in again.', 'err');
+    }).finally(function () { picker.disabled = modeButton.disabled = els.newConversation.disabled = false; });
+  }
+
+  function installAccountHelp(header) {
+    modeBar = el('div', 'help-mode');
+    modeButton = el('button', null, 'My agents');
+    modeButton.type = 'button';
+    modeButton.addEventListener('click', function () { switchHelp(!privateMode); });
+    picker = el('select');
+    picker.hidden = true;
+    picker.setAttribute('aria-label', 'Agent to inspect');
+    picker.addEventListener('change', showAgent);
+    modeBar.append(el('span', null, 'Documentation'), picker, modeButton);
+    header.after(modeBar);
   }
 
   function buildUi(cfg) {
@@ -448,7 +532,7 @@
     });
     ft.appendChild(els.input); ft.appendChild(els.send);
 
-    if (cfg.attachmentPolicy?.enabled && cfg.attachmentPolicy.allowedTypes.length) {
+    if (!accountHelp && cfg.attachmentPolicy?.enabled && cfg.attachmentPolicy.allowedTypes.length) {
       els.files = el('div', 'attachment-list');
       els.files.setAttribute('aria-live', 'polite');
       var picker = el('input'); picker.type = 'file'; picker.multiple = true; picker.hidden = true;
@@ -484,10 +568,12 @@
       });
       app.replaceChildren(hd, els.msgs, els.files, ft);
     } else app.replaceChildren(hd, els.msgs, ft);
+    if (accountHelp) installAccountHelp(hd);
   }
 
   function setBusy(b) {
     state.busy = b;
+    if (modeButton) modeButton.disabled = picker.disabled = b;
     els.send.textContent = b ? 'Stop' : 'Send';
     els.send.classList.toggle('stop', b);
     if (els.model) els.model.disabled = b;
@@ -551,6 +637,20 @@
     toHost({ type: 'blabbo:suggest', keys: matches.slice(0, 2).map(function (item) { return item.key; }) });
   }
 
+  async function createFreshHelp(makePrivate = true) {
+    els.input.disabled = els.send.disabled = modeButton.disabled = els.newConversation.disabled = true;
+    els.msgs.replaceChildren();
+    try { sessionStorage.removeItem(tabKey + ':private'); } catch (_) {}
+    remember(null);
+    reference = null;
+    state.convId = null;
+    try {
+      await createSession();
+      els.newConversation.disabled = modeButton.disabled = false;
+      await switchHelp(makePrivate, true);
+    } catch (_) { expire(); }
+  }
+
   function newConversation() {
     if (uploading) return;
     draftFiles = [];
@@ -559,6 +659,13 @@
     following = true;
     if (state.busy) return;
     suggestScreens('');
+    if (accountHelp) {
+      privateHistory = null;
+      picker.replaceChildren();
+      els.msgs.replaceChildren();
+      els.input.disabled = els.send.disabled = modeButton.disabled = els.newConversation.disabled = true;
+      return createFreshHelp(privateMode);
+    }
     if (helpView) remember(null);
     set(K.conv, null); state.convId = null; state.fresh = true;
     loadHistory().then(function () { state.fresh = false; });
@@ -574,7 +681,7 @@
 
   function stop() {
     if (!state.busy || state.ctrl.signal.aborted) return;
-    if (state.convId) api('/conversations/' + state.convId + '/cancel', { method: 'POST' }).catch(function () {});
+    if (!privateMode && state.convId) api('/conversations/' + state.convId + '/cancel', { method: 'POST' }).catch(function () {});
     state.ctrl.abort();
   }
 
@@ -614,6 +721,28 @@
   function send() {
     var text = els.input.value.trim();
     if (!text || state.busy || uploading || draftFiles.some(function (file) { return file.status !== 'ready'; })) return;
+    if (privateMode) {
+      if (!picker.value) return;
+      following = true;
+      els.input.value = '';
+      els.input.style.height = 'auto';
+      addMsg('user', text);
+      runStream(function () {
+        return api('/help/agents/' + encodeURIComponent(picker.value) + '/ask', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: text }), signal: state.ctrl.signal
+        });
+      }, function (d, status) {
+        var errors = { 429: 'Help has reached a usage limit. Try again later.', 404: 'Agent unavailable. Return to docs and reopen My agents.',
+          413: 'This configuration is too large for Help. Use Open editor to review it.' };
+        note(errors[status] || 'Settings unavailable. Check the selected agent or try again later.', 'err');
+      }, text);
+      return;
+    }
+    if (accountHelp && /^(?:please )?(?:list|show(?: me)?|what are|which) (?:all )?(?:of )?my agents[?.! ]*$/i.test(text)) {
+      els.input.value = '';
+      return switchHelp(true);
+    }
     var files = draftFiles.slice();
     draftFiles = [];
     paintDraftFiles();
@@ -640,7 +769,7 @@
   }
 
   // Runs one streamed request (a chat turn or an approval decision) and renders its events.
-  function runStream(request, onReject) {
+  function runStream(request, onReject, privateQuestion) {
     state.ctrl = new AbortController();
     setBusy(true);
     var progress = el('div', 'reply-progress');
@@ -666,13 +795,19 @@
         var block = sourcesBlock(Object.keys(sources).map(function (k) { return sources[k]; }).sort(function (a, b) { return a.index - b.index; }));
         if (block) { els.msgs.appendChild(block); scroll(); }
       }
+      if (privateMode && botEl && !opts?.incomplete) {
+        var turns = privateHistory?.agentId === picker.value ? privateHistory.turns : [];
+        privateHistory = { agentId: picker.value, turns: turns.concat({
+          question: privateQuestion, answer: raw
+        }).slice(-4) };
+      }
       if (botEl) { botEl.classList.remove('streaming'); if (opts && opts.incomplete) botEl.classList.add('incomplete'); }
       setBusy(false);
     }
 
     request().then(function (r) {
       if (!r.ok) {
-        return r.json().catch(function () { return {}; }).then(function (d) { onReject(d); finish(); });
+        return r.json().catch(function () { return {}; }).then(function (d) { onReject(d, r.status); finish(); });
       }
       if ((r.headers.get('content-type') || '').indexOf('text/event-stream') < 0) {
         return r.json().catch(function () { return {}; }).then(function () { finish(); loadHistory(); });
@@ -759,7 +894,11 @@
     }).then(function (cfg) {
       state.config = cfg;
       buildUi(cfg);
-      return loadHistory();
+      if (accountHelp) {
+        try { if (sessionStorage.getItem(tabKey + ':private') === reference) return switchHelp(true, true); } catch (_) {}
+      }
+      if (modeButton) modeButton.disabled = true;
+      return loadHistory().finally(function () { if (modeButton) modeButton.disabled = false; });
     });
   }
 

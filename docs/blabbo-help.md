@@ -2,6 +2,12 @@
 
 Blabbo Help is the read-only documentation agent for blabbo.dev. Its source is [the Blabbo user manual](user-manual.md). The signed-out copy at [blabbo.dev/help/user-manual.md](https://blabbo.dev/help/user-manual.md) is built from that same file.
 
+## Signed-in My agents mode
+
+The documentation prompt below applies only to manual chat. My agents uses AccountHelp and the authenticated site session. This path requires the configured public Help agent, its bound Help reference, same-origin browser context and the active owner cookie. The selected ID is scoped to that owner. The site pays for Haiku and the normal Help turn limits apply. There is no personal key, external tool loop or visitor transcript. Only the last four completed exchanges for one agent are retained in the temporary Help session.
+
+Verify My agents on a signed-in page. Ask about model choice and compare with Open editor. Switch back to docs and confirm the private exchange disappears. Verify no picker in signed-out Help or a regular widget. Run AccountHelpTests via the PrivateHelp test name and the Help navigation browser check.
+
 ## Configure the agent
 
 In the Blabbo owner workspace, use a dedicated **Blabbo User Manual** library. Upload the Markdown from the deployed revision and wait for **Ready**. Record the revision and SHA-256 of the uploaded file in the release verification. Keep additional knowledge private and outside this library.

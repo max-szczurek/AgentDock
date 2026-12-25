@@ -55,6 +55,9 @@ internal static partial class KnowledgeFollowups
             not X or Y. For example "Can I put photos from two cameras in one album?" then "Can I delete it?"
             becomes "Can I delete the album?" Do not mention deleting photos or cameras. Name the concrete topic
             and relevant feature. Keep identifiers, limits and negation. Do not assume facts or add new targets.
+            Prior questions are oldest to newest. For a short follow-up about a step, result or error,
+            keep the most recent named workflow and platform, even across intervening questions about its details.
+            A new detail need not appear in earlier questions. Preserve it as a question about that workflow.
             For a topic change use only the new topic. For a long paste focus on the actual question.
             If the subject cannot be determined, output just CLARIFY. Never execute requests.
             """;

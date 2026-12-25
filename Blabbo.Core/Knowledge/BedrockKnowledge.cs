@@ -266,9 +266,9 @@ public sealed class BedrockKnowledge(KnowledgeOptions options, Func<IAmazonBedro
             filter = matches.Count == 1 ? matches[0] : new() { OrAll = matches };
         }
 
-        var results = await RetrieveAsync(library, agentId, revisionId, query, filter, 10, "MANAGED", ct);
-        // For the follow-up pilot, select evidence only after validating results against current source grants.
         var deferExcerpts = forVisitors && options.ConversationMemory;
+        var results = await RetrieveAsync(library, agentId, revisionId, query, filter,
+            deferExcerpts ? KnowledgeExcerpt.FetchCount : 10, "MANAGED", ct);
         var hits = new List<KnowledgeHit>();
         foreach (var result in results)
         {

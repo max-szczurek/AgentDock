@@ -114,7 +114,7 @@ public sealed class KnowledgeRetrieval(BlabboDbContext db, KnowledgeOptions opti
                 var hits = await libraries.SearchRevisionAsync(request.Agent.AccountId, library.Id,
                     request.Agent.DraftOfId ?? request.Agent.Id, request.Agent.Id, query, timeout.Token, forVisitors: !request.IsPreview);
                 if (request.IsPreview) previewReads.Add(read);
-                passages.Add(hits.Take(expanded ? KnowledgeExcerpt.CandidateCount : PassageLimit).ToList());
+                passages.Add(hits.Take(expanded ? KnowledgeExcerpt.FetchCount : PassageLimit).ToList());
             }
             catch (Exception ex) when (ex is KeyNotFoundException or KnowledgeInputException)
             {

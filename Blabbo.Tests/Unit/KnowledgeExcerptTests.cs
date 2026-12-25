@@ -43,7 +43,7 @@ public class KnowledgeExcerptTests
         var hit = new KnowledgeHit("A statement with a shared phrase.", "", source, "a.md", source);
         var other = new KnowledgeHit(hit.Text, "https://example.com/other", SourceId: Guid.NewGuid());
         var later = hit with { Text = "The limit is 47." };
-        var first = Enumerable.Repeat(hit, 8).Append(hit with { Text = "shared phrase" }).Append(later).ToList();
+        var first = Enumerable.Repeat(hit, 12).Append(hit with { Text = "shared phrase" }).Append(later).ToList();
         var selected = KnowledgeExcerpt.SelectEvidence([first, [other]], "What is the limit?");
         CollectionAssert.AreEqual(new[] { hit, other, later }, selected);
     }

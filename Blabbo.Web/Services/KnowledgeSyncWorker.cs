@@ -37,7 +37,7 @@ public sealed class KnowledgeSyncWorker(IServiceScopeFactory scopes, KnowledgeOp
                 && (l.LeaseUntilUtc == null || l.LeaseUntilUtc <= now)
                 && (l.NextSyncCheckUtc == null || l.NextSyncCheckUtc <= now)
                 && (l.State == "Syncing" || (l.State == "New" || l.State == "Failed")
-                    && l.Sources.Any(s => s.SyncQueued && s.DocumentState == "Stored")))
+                    && l.Sources.Any(s => s.SyncQueued && (s.Kind == KnowledgeSource.Website || s.DocumentState == "Stored"))))
             .OrderBy(l => l.NextSyncCheckUtc)
             .Select(l => new { l.AccountId, l.Id }).ToListAsync(ct);
         foreach (var next in due)

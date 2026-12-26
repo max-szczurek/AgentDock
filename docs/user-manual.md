@@ -45,7 +45,7 @@ Try “Which model do visitors get and can they change it?”, “What changed i
 
 ### Review a proposed change
 
-In **My agents**, try “Change the widget title to Customer support” or “Set the output limit to 1200 tokens.” Help can propose all 36 draft settings, including the name, description, instructions, model families and pin, visitor model selection, output tokens, web search and domain filters, allowed origins, external session ID, attachment policy, appearance and usage limits. Use the editor for knowledge, skills, tools, integrations, enablement and publishing.
+In **My agents**, try “Change the widget title to Customer support” or “Set the output limit to 1200 tokens.” Help can propose all 36 draft settings, including the name, description, instructions, model families and pin, visitor model selection, output tokens, web search and domain filters, allowed origins, external session ID, attachment policy, appearance and usage limits. Use the editor for skills, tools, integrations, enablement and publishing.
 
 - For a description or instruction edit, check **Share instructions and description with Haiku once** before sending. This includes the selected agent’s saved draft text (or published text if no draft exists) in that request. The checkbox resets after sending. Avoid including secrets. For long rewrites that exceed the response budget, use **Open editor**.
 - Try “Allow web search only on docs.example.com, up to three searches per turn” or “Allow two PDF attachments, 4 MiB each and 8 MiB total.” Check the complete new list when changing domains, origins, file types or model families. Choosing unrestricted search clears the domain filter.
@@ -57,6 +57,17 @@ In **My agents**, try “Change the widget title to Customer support” or “Se
 3. Reload any open editor after saving. Preview and review the full draft before publishing separately. Visitors keep the existing published version until you publish.
 
 Haiku receives your question, up to four recent exchanges for the selected agent and selected settings including model choices, limits, origins, colors, skill and tool names, and knowledge assignment summaries where available. The comparison stays in the signed-in interface. Haiku receives saved instructions and description only when you check the sharing option. Help cannot inspect document contents, visitor chats or credentials. Avoid secrets in your questions. Private answers stay separate from visitor transcripts. **New** starts fresh. Sign-out, an account switch or 30 minutes of Help inactivity ends access.
+
+### Add knowledge through Blabbo Help
+
+Sign in to a knowledge pilot account. Open **My agents** and select the intended agent. Each request gets its own review. You can decline any step without undoing previously approved steps.
+
+1. Ask “Add https://example.com/guide to a new knowledge library named Product guide.” Substitute a real public HTTPS page you have permission to index. Check the library and full page address. **Approve and index page** authorizes Bedrock indexing and possible charges. Only that page is queued. It starts as preview only. This creates a workspace resource, even if you later discard the agent draft.
+2. Ask “Assign Product guide to this agent.” Check the library and select **Approve and save draft**. This gives private preview access to the library, including later indexed sources. No visitor access is added. Check **Knowledge** for indexing progress. Wait for **Ready** and test the source in Preview.
+3. Ask “Prepare visitor approval for the example.com source in Product guide.” Check the exact source, crawl scope and indexing time. **Approve and save draft** makes that source eligible for selection in this workspace if needed, and approves the indexed version for this agent’s draft. No other agent gets approval.
+4. Review the full draft in the editor and publish separately when ready. Visitors need an enabled, published agent. Approval in Help alone never publishes.
+
+Use **Knowledge** for file uploads, pasted text, direct document imports, broader crawls, replacement and removal. Help can assign libraries containing these sources and propose approval for an indexed source by name. If names are ambiguous or changing the library would invalidate existing approvals, use the editor to review the impact. Automatic Help manual libraries are reserved. If a page, draft or library changes during review, request a fresh proposal.
 
 **Can I switch Blabbo Help to Opus?** The Blabbo Help widget uses only Haiku. The instructions above for visitor model choice apply to agents that you own and configure.
 

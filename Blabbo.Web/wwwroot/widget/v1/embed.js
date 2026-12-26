@@ -437,13 +437,19 @@
     pendingDraft = review;
     var card = el('section', 'approval draft-review');
     card.setAttribute('aria-label', 'Review draft changes');
-    card.append(el('strong', null, 'Review draft · ' + review.agentName));
+    var page = review.action === 'add_page';
+    var heading = page ? 'Index a page' : review.action === 'assign' ? 'Assign library' :
+      review.action === 'approve' ? 'Review visitor access' : 'Review draft';
+    card.append(el('strong', null, heading + ' · ' + review.agentName));
     appendSettings(card, review.changes, ['From', 'To']);
     var until = new Date(review.expires);
-    var info = el('div', 'draft-info', 'Only the private draft will change. Visitors keep the published version. Review expires at ' +
+    var scope = page ? 'Approve only if you have permission to index this page in Bedrock. Indexing may incur charges.' :
+      review.action === 'approve' ? 'Eligibility is shared across the workspace. Only this draft gets approval. Publish separately.' :
+      'Only the private draft will change. Visitors keep the published version.';
+    var info = el('div', 'draft-info', scope + ' Review expires at ' +
       until.toLocaleTimeString() + '. A new question replaces this review.');
     var actions = el('div', 'approval-actions');
-    var save = el('button', 'approve', 'Approve and save draft');
+    var save = el('button', 'approve', page ? 'Approve and index page' : 'Approve and save draft');
     var decline = el('button', null, 'Decline');
     actions.append(save, decline);
     card.append(info, actions);
@@ -460,7 +466,7 @@
       if (until <= new Date()) return finish('Review expired. Ask again for a fresh comparison.');
       save.disabled = decline.disabled = true;
       modeButton.disabled = picker.disabled = els.newConversation.disabled = els.input.disabled = els.send.disabled = true;
-      info.textContent = approve ? 'Saving draft…' : 'Declining…';
+      info.textContent = approve ? (page ? 'Queuing page…' : 'Saving draft…') : 'Declining…';
       try {
         var response = await api('/help/agents/' + encodeURIComponent(review.agentId) + '/decision', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -468,11 +474,15 @@
         });
         if (response.status === 412) return finish('The settings changed or the review expired. Nothing saved. Ask again.');
         if (response.status === 409) return finish('Review no longer active. Check the draft before trying again.');
-        if (response.status === 422) return finish('The editor rejected these values. Nothing saved.');
+        if (response.status === 422) {
+          var error = await response.json().catch(function () { return {}; });
+          return finish((error.message || 'The editor rejected these values.') + ' Nothing saved.');
+        }
         if (!response.ok) throw Error();
         var result = await response.json();
         if (result.saved !== approve) throw Error();
         if (approve) els.msgs.querySelector('.settings-comparison')?.remove();
+        if (approve && page) return finish('Page queued for indexing. Check Knowledge for progress. Ask me to assign the library separately.');
         finish(approve ? 'Draft saved. Nothing published. Reload any open editor before editing further.' : 'Declined. Nothing saved.');
       } catch (_) {
         finish('Could not confirm the result. Check the draft in the editor.');
@@ -864,7 +874,7 @@
       }, text);
       return;
     }
-    if (accountHelp && !draftFiles.length && /^(?:(?:can|could) you |please )?(?:change|set|update|edit|review|compare|show|enable|disable|adjust|increase|reduce) .{0,80}\bmy (?:agent|widget|draft)\b/i.test(text)) {
+    if (accountHelp && !draftFiles.length && (/^(?:add|assign|approve|attach|index) .*\b(?:knowledge|library|source|visitors)\b/i.test(text) || /^(?:(?:can|could) you |please )?(?:change|set|update|edit|review|compare|show|enable|disable|adjust|increase|reduce) .{0,80}\bmy (?:agent|widget|draft)\b/i.test(text))) {
       carriedQuestion = text;
       els.input.value = '';
       return switchHelp(true);

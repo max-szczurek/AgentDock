@@ -54,7 +54,8 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
         if (name is not { Length: > 0 and <= 140 })
             throw new KnowledgeInputException("Enter a library name of up to 140 characters.");
 
-        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        await using var transaction = db.Database.CurrentTransaction == null
+            ? await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct) : null;
         if (await db.KnowledgeLibraries.CountAsync(ct) >= MaxLibraries
             || await Owned(accountId).CountAsync(ct) >= MaxLibrariesPerAccount)
             throw new KnowledgeInputException("The pilot library limit has been reached.");
@@ -70,7 +71,7 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
         }
         db.KnowledgeLibraries.Add(library);
         await db.SaveChangesAsync(ct);
-        await transaction.CommitAsync(ct);
+        if (transaction != null) await transaction.CommitAsync(ct);
         return library.Id;
     }
 
@@ -78,16 +79,31 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
         bool permission, CancellationToken ct, bool crawlHost = false)
     {
         RequirePilot(accountId);
+        var source = await WebsiteSourceAsync(url, depth, permission, crawlHost, ct);
+        await AppendWebsiteAsync(accountId, libraryId, source, ct);
+    }
+
+    // An approved Help action queues one page in the same transaction as its audit record.
+    public async Task QueueHelpPageAsync(Guid accountId, Guid? libraryId, string name, string url, CancellationToken ct)
+    {
+        RequirePilot(accountId);
+        var source = await WebsiteSourceAsync(url, 0, true, false, ct);
+        source.SyncQueued = true;
+        if (libraryId is Guid id) await AppendWebsiteAsync(accountId, id, source, ct);
+        else await CreateLibraryAsync(accountId, name, source, ct, null);
+    }
+
+    private async Task AppendWebsiteAsync(Guid accountId, Guid libraryId, KnowledgeSource source, CancellationToken ct)
+    {
         var library = await Owned(accountId).Include(x => x.Sources).SingleOrDefaultAsync(x => x.Id == libraryId, ct)
             ?? throw new KeyNotFoundException();
         if (library.State is "Syncing" or "Deleting" || library.LeaseUntilUtc > Now)
             throw new KnowledgeInputException("Wait for the current library operation to finish.");
-        var source = await WebsiteSourceAsync(url, depth, permission, crawlHost, ct);
         if (library.Sources.Count >= MaxSourcesPerLibrary)
             throw new KnowledgeInputException("This pilot supports up to five sources per library.");
         var seedPath = source.SeedUrl.TrimEnd('/');
         if (library.Sources.Any(x => x.Kind == KnowledgeSource.Website && x.SeedUrl.TrimEnd('/') == seedPath
-            && x.CrawlDepth == depth && x.CrawlHost == crawlHost))
+            && x.CrawlDepth == source.CrawlDepth && x.CrawlHost == source.CrawlHost))
             throw new KnowledgeInputException("This website is already in the library.");
 
         library.Sources.Add(source);
@@ -219,7 +235,7 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
             if (library.State == "Deleting" || library.LeaseUntilUtc > now || library.NextSyncCheckUtc > now) return;
             if (library.State != "Syncing")
             {
-                var queued = library.Sources.Where(s => s.SyncQueued && s.DocumentState == "Stored")
+                var queued = library.Sources.Where(s => s.SyncQueued && (s.Kind == KnowledgeSource.Website || s.DocumentState == "Stored"))
                     .OrderBy(s => s.PermissionConfirmedUtc).ThenBy(s => s.Id).FirstOrDefault();
                 if (queued is null) return;
                 BeginSync(library, queued.Id, [queued], now);

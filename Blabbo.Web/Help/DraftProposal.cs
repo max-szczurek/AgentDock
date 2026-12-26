@@ -2,6 +2,7 @@ using System.Data;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Blabbo.Core.Data;
+using Blabbo.Core.Knowledge;
 using Blabbo.Core.Services;
 using Microsoft.EntityFrameworkCore;
 
@@ -9,10 +10,10 @@ namespace Blabbo.Web.Help;
 
 // The model can describe an edit. It cannot address an account, select an agent,
 // decide a proposal, publish, or dispatch a management tool.
-internal sealed record DraftProposal(Guid Owner, string Version, JsonElement Patch, DraftProposal.Review Card)
+internal sealed record DraftProposal(Guid Owner, string Version, JsonElement Patch, DraftProposal.Review Card, KnowledgeProposal? Knowledge = null)
 {
     internal sealed record Change(string Field, string Before, string After);
-    internal sealed record Review(Guid Id, Guid AgentId, string AgentName, DateTimeOffset Expires, Change[] Changes);
+    internal sealed record Review(Guid Id, Guid AgentId, string AgentName, DateTimeOffset Expires, Change[] Changes, string? Action = null);
 
     private static readonly Dictionary<string, (string Label, string Type)> Fields = new()
     {
@@ -159,7 +160,7 @@ internal sealed record DraftProposal(Guid Owner, string Version, JsonElement Pat
     }
 
     internal async Task<IResult> SaveAsync(BlabboDbContext db, AgentDraftService drafts, string user,
-        TimeProvider clock, CancellationToken ct)
+        TimeProvider clock, IServiceProvider services, CancellationToken ct)
     {
         var id = Card.AgentId;
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
@@ -174,13 +175,23 @@ internal sealed record DraftProposal(Guid Owner, string Version, JsonElement Pat
         if (Card.Expires <= clock.GetUtcNow() || Version != AgentDetail.VersionTag(working, root))
             return Results.StatusCode(412);
 
-        var input = Apply(working, Patch);
-        if (input == null || !Compare(AgentService.ToInput(working), input, false).SequenceEqual(Card.Changes))
-            return Results.StatusCode(412);
-        var result = await drafts.SaveAsync(Owner, id, input, ct, user);
-        if (!result.Success) return Results.StatusCode(result.Conflict ? 412 : 422);
+        if (Knowledge != null)
+        {
+            try { await Knowledge.ApplyAsync(db, working, id, services, ct); }
+            catch (DbUpdateConcurrencyException) { return Results.StatusCode(412); }
+            catch (KeyNotFoundException) { return Results.NotFound(); }
+            catch (KnowledgeInputException ex) { return Results.UnprocessableEntity(new { message = ex.Message }); }
+        }
+        else
+        {
+            var input = Apply(working, Patch);
+            if (input == null || !Compare(AgentService.ToInput(working), input, false).SequenceEqual(Card.Changes))
+                return Results.StatusCode(412);
+            var result = await drafts.SaveAsync(Owner, id, input, ct, user);
+            if (!result.Success) return Results.StatusCode(result.Conflict ? 412 : 422);
+        }
         db.ManagementEvents.Add(new ManagementEvent { AccountId = Owner, ActorId = user, ResourceId = id,
-            CreatedUtc = clock.GetUtcNow().UtcDateTime, Operation = "help.draft.approved", RequestId = Card.Id });
+            CreatedUtc = clock.GetUtcNow().UtcDateTime, Operation = Knowledge == null ? "help.draft.approved" : $"help.knowledge.{Knowledge.Action}", RequestId = Card.Id });
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         return Results.Ok(new { saved = true });

@@ -42,7 +42,9 @@ public sealed partial class ManagementWriteTests
     }
 
     [TestMethod]
-    public async Task PrivateHelpRequiresBothIdentitiesAndReadsOnlyTheSelectedOwnersSettings()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task PrivateHelpRequiresBothIdentitiesAndReadsOnlyTheSelectedOwnersSettings(bool pilot)
     {
         await using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=False");
         await connection.OpenAsync();
@@ -52,7 +54,7 @@ public sealed partial class ManagementWriteTests
         var a = new Account { OwnerUserId = "a" };
         var b = new Account { OwnerUserId = "b" };
         var site = new Agent { AccountId = b.Id, Name = "Site Help", Status = "Enabled" };
-        var own = new Agent { AccountId = a.Id, Name = "Owned", SystemPrompt = "private instruction", Description = "private description" };
+        var own = new Agent { AccountId = a.Id, Name = "Owned", Status = "Enabled", SystemPrompt = "private instruction", Description = "private description" };
         var draft = new Agent { AccountId = a.Id, Name = "Revision", DraftOfId = own.Id, HasPublished = false, DefaultModelFamily = "opus", LockModelFamily = true, SystemPrompt = "draft instructions" };
         var other = new Agent { AccountId = b.Id, Name = "Foreign" };
         db.AddRange(a, b, site, own, draft, other);
@@ -69,7 +71,15 @@ public sealed partial class ManagementWriteTests
         services.AddSingleton<Blabbo.Core.Security.IKeyWrapper, Blabbo.Core.Security.LocalKeyWrapper>();
         services.AddScoped<ManagementAgents>();
         services.AddScoped<KnowledgeAssignments>();
-        services.AddSingleton(new KnowledgeOptions());
+        services.AddSingleton(new KnowledgeOptions
+        {
+            PilotAccounts = pilot ? [a.Id] : [], AwsAccountId = "123456789012",
+            ServiceRoleArn = "arn:aws:iam::123456789012:role/service",
+            RetrievalRoleArn = "arn:aws:iam::123456789012:role/search",
+            AllowedHosts = ["docs.example.org"]
+        });
+        services.AddScoped<KnowledgeLibraries>();
+        services.AddSingleton<IKnowledgeProvider, Provider>();
         services.AddScoped<AccountHelp>();
         services.AddSingleton<HelpSessions>();
         services.AddSingleton<IAnthropicModelsClient, FakeModelsClient>();
@@ -111,14 +121,14 @@ public sealed partial class ManagementWriteTests
         browser.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "a")], scheme));
         var auth = Reference(site.Id);
         async Task<string> Request(int status, string header, string login, Guid? id = null, string origin = "same-origin",
-            bool inspect = false, bool includeText = false)
+            bool inspect = false, bool includeText = false, string question = "Compare my models")
         {
             using var req = new HttpRequestMessage(id == null || inspect ? HttpMethod.Get : HttpMethod.Post,
                 "/api/widget/v1/help/agents" + (id == null ? "" : inspect ? $"/{id}/settings" : $"/{id}/ask"));
             req.Headers.Add("Cookie", nonce + "; " + login);
             req.Headers.Add("Sec-Fetch-Site", origin);
             req.Headers.Add("Authorization", header);
-            if (id != null && !inspect) req.Content = JsonContent.Create(new { includeText, text = "Compare my models", accountId = b.Id, model = "opus" });
+            if (id != null && !inspect) req.Content = JsonContent.Create(new { includeText, text = question, accountId = b.Id, model = "opus" });
             using var res = await client.SendAsync(req);
             var body = await res.Content.ReadAsStringAsync();
             Assert.AreEqual(status, (int)res.StatusCode, body);
@@ -139,7 +149,8 @@ public sealed partial class ManagementWriteTests
         Assert.AreEqual(0, gateway.Requests.Count);
         StringAssert.Contains(await Request(200, auth, cookie, own.Id), "text.delta");
         var call = gateway.Requests.Single();
-        Assert.AreEqual("propose_draft", call.Tools!.Single()["name"]!.ToString());
+        Assert.AreEqual("propose_draft", call.Tools!.First()["name"]!.ToString());
+        Assert.AreEqual(pilot ? 2 : 1, call.Tools!.Count);
         StringAssert.Contains(call.ModelId, "haiku");
         var payload = call.Messages.Single().ToString();
         foreach (var expected in new[] { "Owned", "Revision", "sonnet", "opus" }) StringAssert.Contains(payload, expected);
@@ -153,13 +164,13 @@ public sealed partial class ManagementWriteTests
         Assert.AreEqual(0, await db.Conversations.CountAsync());
         // Exercise real streamed tool input, cookie authentication, revision checks and SQL writes.
         meter.Turns = -20;
-        async IAsyncEnumerable<System.Text.Json.Nodes.JsonObject> Propose(string patch)
+        async IAsyncEnumerable<System.Text.Json.Nodes.JsonObject> Propose(string patch, string tool = "propose_draft")
         {
             await foreach (var ev in FakeClaudeGateway.ToolUse("review"))
             {
                 if (ev["content_block"] is System.Text.Json.Nodes.JsonObject block)
                 {
-                    block["name"] = "propose_draft";
+                    block["name"] = tool;
                     block["input"] = System.Text.Json.Nodes.JsonNode.Parse(patch);
                 }
                 yield return ev;
@@ -190,6 +201,88 @@ public sealed partial class ManagementWriteTests
                 : JsonContent.Create(new { proposalId = proposal, approve });
             using var response = await client.SendAsync(req);
             Assert.AreEqual(expected, (int)response.StatusCode, await response.Content.ReadAsStringAsync());
+        }
+        if (pilot)
+        {
+            const string page = "https://docs.example.org/guide";
+            var foreign = new KnowledgeLibrary { Name = "Foreign library", AccountId = b.Id };
+            db.Add(foreign);
+            await db.SaveChangesAsync();
+            async Task<Guid> Knowledge(string action, string? source, bool valid = true,
+                string name = "Pilot", string question = "Add https://docs.example.org/guide to Pilot")
+            {
+                var patch = JsonSerializer.Serialize(new { action, library = name, source },
+                    new JsonSerializerOptions { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull });
+                gateway.Script = (_, _) => Propose(patch, "propose_knowledge");
+                var output = await Request(200, auth, cookie, own.Id, question: question);
+                var context = gateway.Requests.Last().Messages.Last().ToString();
+                Assert.IsFalse(context.Contains("Foreign library") || context.Contains("provider-only"));
+                if (!valid)
+                {
+                    StringAssert.Contains(output, "Nothing saved");
+                    return Guid.Empty;
+                }
+                StringAssert.Contains(output, "event: draft.review", output);
+                var card = JsonDocument.Parse(await Request(200, auth, cookie)).RootElement.GetProperty("proposal");
+                Assert.AreEqual(action, card.GetProperty("action").GetString());
+                return card.GetProperty("id").GetGuid();
+            }
+            await Knowledge("assign", null, false, "Foreign library");
+            await Knowledge("add_page", "https://docs.example.org/invented", false);
+            await Knowledge("add_page", "http://localhost", false);
+            var declined = await Knowledge("add_page", page);
+            await Decide(declined, false, 200);
+            await Decide(declined, true, 409);
+            var add = await Knowledge("add_page", page);
+            Assert.AreEqual(0, await db.KnowledgeLibraries.CountAsync(l => l.AccountId == a.Id));
+            await Decide(add, true, 401, login: second);
+            await Decide(add, true, 200);
+            await Decide(add, true, 409);
+            var library = await db.KnowledgeLibraries.AsNoTracking().Include(l => l.Sources).SingleAsync(l => l.AccountId == a.Id);
+            var added = library.Sources.Single();
+            Assert.IsTrue(added.SyncQueued && !added.VisitorEligible && added.CrawlDepth == 0);
+            Assert.AreEqual(page, added.SeedUrl);
+            var assign = await Knowledge("assign", null);
+            Assert.AreEqual(0, await db.AgentKnowledgeLibraries.CountAsync());
+            await Decide(assign, false, 200);
+            Assert.AreEqual(0, await db.AgentKnowledgeLibraries.CountAsync());
+            await Decide(await Knowledge("assign", null), true, 200);
+            async Task<AgentKnowledgeLibrary> Link() => await db.AgentKnowledgeLibraries.AsNoTracking().SingleAsync();
+            Assert.AreEqual(draft.Id, (await Link()).AgentId);
+            Assert.IsNull((await Link()).VisitorGrantId);
+            await Knowledge("approve", page, false);
+            var libraries = sp.GetRequiredService<KnowledgeLibraries>();
+            for (var tick = 0; tick < 2; tick++)
+            {
+                sp.GetRequiredService<BlabboDbContext>().ChangeTracker.Clear();
+                await db.KnowledgeLibraries.Where(l => l.Id == library.Id).ExecuteUpdateAsync(u =>
+                    u.SetProperty(l => l.NextSyncCheckUtc, (DateTime?)null));
+                await libraries.AdvancePendingSyncAsync(a.Id, library.Id, default);
+            }
+            var staleGrant = await Knowledge("approve", page);
+            await db.KnowledgeSources.Where(s => s.Id == added.Id)
+                .ExecuteUpdateAsync(u => u.SetProperty(s => s.ApprovalVersion, s => s.ApprovalVersion + 1));
+            await Decide(staleGrant, true, 412);
+            await Decide(await Knowledge("approve", page), false, 200);
+            var grant = await Knowledge("approve", "docs.example.org");
+            Assert.IsNull((await Link()).VisitorGrantId);
+            Assert.IsFalse((await db.KnowledgeSources.AsNoTracking().SingleAsync()).VisitorEligible);
+            await Decide(grant, true, 200);
+            await Decide(grant, true, 409);
+            Assert.IsNotNull((await Link()).VisitorGrantId);
+            Assert.IsTrue((await db.KnowledgeSources.AsNoTracking().SingleAsync()).VisitorEligible);
+            Assert.AreEqual(0, (await KnowledgeVisitorAccess.CurrentReadsAsync(db, a.Id, draft.Id, [library.Id], default)).Count);
+            Assert.AreEqual(0, (await KnowledgeVisitorAccess.CurrentReadsAsync(db, a.Id, own.Id, [library.Id], default)).Count);
+            var serviceDb = sp.GetRequiredService<BlabboDbContext>();
+            serviceDb.ChangeTracker.Clear();
+            var approvedDraft = await sp.GetRequiredService<AgentDraftService>().FindAsync(a.Id, own.Id, default);
+            var publish = await sp.GetRequiredService<AgentDraftService>()
+                .PublishAsync(a.Id, own.Id, approvedDraft!.ConcurrencyStamp, default);
+            Assert.IsTrue(publish.Success, string.Join(", ", publish.Errors));
+            var read = (await KnowledgeVisitorAccess.CurrentReadsAsync(db, a.Id, own.Id, [library.Id], default)).Single();
+            Assert.AreEqual(added.Id, read.SourceId);
+            Assert.AreEqual(3, await db.ManagementEvents.CountAsync(e => e.Operation.StartsWith("help.knowledge.")));
+            return;
         }
         var rejected = await Review();
         await Decide(rejected, false, 200);
